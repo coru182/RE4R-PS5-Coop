@@ -146,6 +146,7 @@ static void crash_report(uint64_t mem, Arena *h) {
             uint64_t v = h->fault_stack[i]; char n[16]; snprintf(n, sizeof n, "stack+%x", i * 8);
             if ((v >= base && v < base + TEXT_END) || (v >= mem + A_IMAGE && v < mem + A_HOOKS)) where(mem, v, n);
         }
+        for (int i = 0; i < 24 && h->fault_calls[i]; i++) where(mem, h->fault_calls[i], "called from");
     } else for (int i = 0; i < 48; i += 4) say("  %016llx %016llx %016llx %016llx", (unsigned long long)h->fault_ctx[i], (unsigned long long)h->fault_ctx[i + 1], (unsigned long long)h->fault_ctx[i + 2], (unsigned long long)h->fault_ctx[i + 3]);
     uint32_t one = 1; put(mem + offsetof(Arena, fault_ack), &one, 4);
 }

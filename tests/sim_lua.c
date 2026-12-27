@@ -166,6 +166,7 @@ static uint64_t f_dev(void *c, uint64_t l) { (void)c; return devs[l == dlist[1]]
 static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == devs[1]]; }
 static uint64_t f_link(void *c, uint64_t s, uint64_t u, uint64_t p) { (void)c; (void)s; given_to[u & 1] = p; return 1; }
 static uint64_t f_button(void) { return calls % 250 > 200 ? 8 : 0; }
+static uint64_t look[2];                                    /* a component that has not started yet, and one that has */
 static void coop(void) {                                     /* what the game would call by itself */
     static uint64_t head; if (!asked || !same[T_HEAD]) return;
     if (!act) { head = same[T_HEAD]; act = obj(T_ACT, 0x200); w64(act + 0x68, head); }
@@ -174,6 +175,8 @@ static void coop(void) {                                     /* what the game wo
     float *d = (float *)(uintptr_t)(act + 0x30); double l = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
     if (*(uint8_t *)(uintptr_t)(act + 0x20) && (l < .98 || l > 1.02)) { puts("DIRECTION IS NOT A UNIT VECTOR"); bad++; }
     ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x2338190))(ctx, head, act);
+    if (!look[0]) { look[0] = obj(T_LOOK, 0x200); look[1] = obj(T_LOOK, 0x200); w64(look[1] + 0x88, obj(T_HEAD, 0x1000)); }
+    ((void (*)(void *, uint64_t))(void *)(g + 0x40a48c0))(ctx, look[calls % 50 != 0]);      /* the real one: crashes without its character */
     uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10); w64(arr + 0x20, shared(T_P2)); w64(arr + 0x28, cond);
     ((void (*)(void *, uint64_t))(void *)(g + 0x19d0320))(ctx, cmgr);
     if (*(uint64_t *)(uintptr_t)(arr + 0x20) != cond) { static int n; if (n++ > 400) { puts("PLAYER 2 IS FIRST IN THE LIST"); bad++; } }

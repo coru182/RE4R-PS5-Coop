@@ -12,7 +12,7 @@ o=lambda m,ty:f'{M[m]}:o{t(ty)}'
 v=lambda m,n:f'{M[m]}:v{n}'
 GO='via.GameObject::'
 here=os.path.dirname(os.path.abspath(__file__))
-types=dict(T_HPC='chainsaw.HitPoint',T_STR='System.String',T_TR='via.Transform',T_GO='via.GameObject',T_COND='chainsaw.ChCommonPlContext',T_CM='chainsaw.CharacterManager',T_PM='chainsaw.PlayerManager',T_SCENE='via.Scene',T_RT='System.RuntimeType',T_P2='chainsaw.PlayerBaseContext',T_HEAD='chainsaw.CharacterHeadUpdater',T_ACT='chainsaw.BehaviorTreeScriptAction_RequestDirectionBase',T_PAD='via.hid.GamePadDevice',T_DEV='share.hid.Device',T_DEVS='System.Collections.Generic.List`1<share.hid.Device>',T_LIST='System.Collections.Generic.List`1<chainsaw.CharacterContext>')
+types=dict(T_HPC='chainsaw.HitPoint',T_STR='System.String',T_TR='via.Transform',T_GO='via.GameObject',T_COND='chainsaw.ChCommonPlContext',T_CM='chainsaw.CharacterManager',T_PM='chainsaw.PlayerManager',T_SCENE='via.Scene',T_RT='System.RuntimeType',T_P2='chainsaw.PlayerBaseContext',T_HEAD='chainsaw.CharacterHeadUpdater',T_ACT='chainsaw.BehaviorTreeScriptAction_RequestDirectionBase',T_PAD='via.hid.GamePadDevice',T_DEV='share.hid.Device',T_LOOK='chainsaw.PlayerLookAt',T_DEVS='System.Collections.Generic.List`1<share.hid.Device>',T_LIST='System.Collections.Generic.List`1<chainsaw.CharacterContext>')
 meths=dict(M_CHAR='System.Char::ToString(System.Char)',M_PAD='System.String::PadLeft(System.Int32)',M_SUB='System.String::Substring(System.Int32)',M_STR='System.String::ToString()',M_TNAME='System.RuntimeType::get_FullName()')
 open(here+'/sim_types.h','w').write('enum { '+', '.join(f'{k} = {T[n]}' for k,n in types.items())+', '+', '.join(f'{k} = {M[n]}' for k,n in meths.items())+', T_ARR = %d };\n'%arr)
 L=[f"{M['System.Activator::CreateInstance(System.Type)']}:n0",o('via.SceneManager::get_CurrentScene()','via.Scene'),o('via.SceneManager::get_MainView()','via.SceneView'),o('via.SceneView::get_PrimaryCamera()','via.Camera'),
@@ -24,7 +24,7 @@ L=[f"{M['System.Activator::CreateInstance(System.Type)']}:n0",o('via.SceneManage
 C='chainsaw.CharacterContext::';H='chainsaw.HitPoint::';K='chainsaw.CharacterManager::'
 R=[H+'get_DefaultHitPoint()',H+'get_CurrentHitPoint()',H+'get_NoDamage()',H+'addDamage(System.Int32)',C+'get_HitPoint()',C+'get_BodyGameObject()',C+'get_Position()',C+'get_KindID()',
  K+'getPlayerContextRef()',K+'getPartnerContextRef()',K+'getControlTarget(chainsaw.CharacterControlIndex)',K+'get_ControlTargets()',K+'get_PlayerManager()',K+'get_PlayerContextList()',K+'get_PartnerContextList()',
- 'AppSingleton`1<chainsaw.CharacterManager>::get_Instance()','System.Collections.Generic.List`1<chainsaw.CharacterContext>::get_Count()','System.Collections.Generic.List`1<chainsaw.CharacterContext>::get_Item(System.Int32)','System.Object::GetType()','via.GameObject::get_Name()','System.Array::get_Length()']
+ 'AppSingleton`1<chainsaw.CharacterManager>::get_Instance()','System.Collections.Generic.List`1<chainsaw.CharacterContext>::get_Count()','System.Collections.Generic.List`1<chainsaw.CharacterContext>::get_Item(System.Int32)','System.Object::GetType()','chainsaw.PlayerLookAt::requestCameraLookAt()','via.GameObject::get_Name()','System.Array::get_Length()']
 B=0x6a10250
 print('FIXED='+','.join(L)); print('REAL='+','.join('%x'%(E[n]+B) for n in R))
 # the co-op script needs more of the game: same names, on top of the previous list

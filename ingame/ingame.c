@@ -83,11 +83,16 @@ static void on_fault(int sig, void *info, void *uc) {
     if (!__atomic_exchange_n(&once, 1, __ATOMIC_SEQ_CST)) {
         memcpy(A->fault_ctx, uc, sizeof A->fault_ctx);
         memcpy(&A->fault_addr, (uint8_t *)info + 24, 8);
-        for (int k = 2; k + 27 < 48; k++) {              /* saved registers: rip, cs=0x43, rflags, rsp, ss=0x3b */
+        for (int k = 11; k + 4 < 48; k++) {              /* saved registers: rip, cs=0x43, rflags, rsp, ss=0x3b */
             const uint64_t *c = A->fault_ctx + k;
             if (c[1] != 0x43 || c[4] != 0x3b) continue;
             uint64_t sp = c[3];
             if (sp > 0x10000 && sp < 1ull << 47 && !(sp & 7)) memcpy(A->fault_stack, (void *)(uintptr_t)sp, sizeof A->fault_stack);
+            uint64_t bp = c[-11], low = sp;                  /* who called whom: each frame points to the previous one */
+            for (int i = 0; i < 24 && bp >= low && bp < sp + 0x20000 && !(bp & 7); i++) {
+                const uint64_t *f = (const uint64_t *)(uintptr_t)bp;
+                A->fault_calls[i] = f[1]; low = bp + 16; bp = f[0];
+            }
             break;
         }
         __atomic_store_n(&A->fault, (uint32_t)sig, __ATOMIC_SEQ_CST);

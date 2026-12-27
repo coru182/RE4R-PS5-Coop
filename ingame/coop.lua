@@ -214,6 +214,17 @@ sdk.hook(sdk.find_type_definition("chainsaw.CharacterHeadUpdater"):get_method("s
     end
 end, nil)
 
+---------------------------------------------------------------- the frame player 2 gets a controller
+-- Taking control adds a PlayerLookAt component to the body, and the body uses it in that same frame, before the
+-- component has started and found its character. Player 1 avoids it by getting control before it can move.
+local LOOK_HEAD = 0x88                          -- PlayerLookAt.HeadUpdater
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerLookAt"):get_method("requestCameraLookAt"), function(args)
+    local a = sdk.to_managed_object(args[2])
+    if a and a:read_qword(LOOK_HEAD) ~= 0 then return end
+    C.early = (C.early or 0) + 1
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+
 ---------------------------------------------------------------- directions of player 2, relative to camera 2
 local DIR, INTENSITY, HEAD, WHICH = 0x20, 0x60, 0x68, 0x70       -- fields of the behaviour tree action
 local BY_CAMERA, BY_COMMAND = 4, 5
@@ -471,8 +482,8 @@ end
 local function report()
     local cm = manager()
     local list = cm:call("get_PlayerContextList")
-    log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d; stick %.2f %.2f", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
-        tostring(list and list:call("get_Count")), C.swaps, C.moves, C.looks, C.stolen, C.x, C.y))
+    log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; stick %.2f %.2f", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
+        tostring(list and list:call("get_Count")), C.swaps, C.moves, C.looks, C.stolen, C.early or 0, C.x, C.y))
 end
 re.on_pre_application_entry("UpdateBehavior", function()
     C.n = C.n + 1
@@ -497,7 +508,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     end
     if C.n % 30 == 0 and ready > 0 then try("controllers", pads) end
     if ready >= 16 and C.p1 and (C.play or S.stage == "waiting") and C.n % 5 == 0 then try("spawn", spawn_step) end
-    if C.n % 300 == 0 and ready >= 16 and C.p1 and (C.reports or 0) < 60 then C.reports = (C.reports or 0) + 1 try("report", report) end
+    if C.n % ((C.reports or 0) < 12 and C.p2 and 60 or 300) == 0 and ready >= 16 and C.p1 and (C.reports or 0) < 60 then C.reports = (C.reports or 0) + 1 try("report", report) end
     try("control", control)
 end)
 re.on_application_entry("LateUpdateBehavior", function()
@@ -505,7 +516,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("camera 2", aim_camera)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 1. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 2. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

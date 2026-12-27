@@ -29,7 +29,7 @@ typedef struct {
     uint32_t nfiles; volatile uint32_t out_state, out_len; char out_name[64];   /* out_state: 0 free, 1 ready to be saved */
     volatile uint32_t state, frames, errors, log_len, busy, types, calls, exceptions, hooks, missed, unloaded, filtered, stop, stopped, entries;
     volatile uint32_t last_call, last_hook, last_event;    /* black box: what was running */
-    volatile uint32_t fault, fault_ack; uint64_t fault_ctx[48], fault_stack[48], fault_addr;
+    volatile uint32_t fault, fault_ack; uint64_t fault_ctx[48], fault_stack[48], fault_calls[24], fault_addr;
     uint64_t base, f_sigaction, f_usleep;
     volatile uint64_t heap_used, heap_peak;
     volatile uint64_t cyc_sum[2], cyc_max[2], cyc_n[2];   /* [0] in the menu, [1] in game */

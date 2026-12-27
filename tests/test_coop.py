@@ -3,7 +3,7 @@ import subprocess, tempfile, os, shutil
 from concurrent.futures import ThreadPoolExecutor
 exe=os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","re4coop_pc")
 base=os.environ["COOP"]; assert base.endswith(":v0")
-CASES=(("ok",base,("Player 2 is here","requesting player 2: kind","ray tracing option: 0","controller 29 given to user 2: true","user 1 has 28 (1 devices), user 2 has 29 (1 devices)","image 1: camera only","image 2: tones","camera 2: ToneMapping, ","image 6: everything","interfaces on output","pointer, 0 nearby), 0 skipped"),()),
+CASES=(("ok",base,("Player 2 is here","requesting player 2: kind","ray tracing option: 0","controller 29 given to user 2: true","user 1 has 28 (1 devices), user 2 has 29 (1 devices)","image 1: camera only","image 2: tones","camera 2: ToneMapping, ","image 6: everything","interfaces on output","early looks","pointer, 0 nearby), 0 skipped"),("early looks 0",)),
  ("ok",base[:-1]+"3",("turning ray tracing off","@Turn ray tracing off"),("screen split",)),
  ("noplayer",base,("RESULT: done listening",),("requesting player 2","screen split")))
 def one(c):
