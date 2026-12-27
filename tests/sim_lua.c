@@ -30,7 +30,7 @@ static uint64_t A(const void *p) { return (uint64_t)(uintptr_t)p; }
 static uint64_t obj(uint32_t type, size_t n) { uint64_t *vt = calloc(4, 8), *o = calloc(1, n); vt[1] = A(types_at) + type * 0x48ull; o[0] = A(vt + 1); o[1] = 1; return A(o); }
 static uint32_t *hp;
 static int *cm_count;
-static uint64_t cond_slot, cond, hpc2, the_go;
+static uint64_t cond_slot, cond, hpc2, the_go, plist, cmgr;
 #include "sim_types.h"
 /* Engine parts: reference counter, thread context, resources and frame stages. */
 static volatile long taken, given, res_made;
@@ -92,10 +92,10 @@ static void objects(void) {
     cond = obj(T_COND, 0x1000); memcpy((void *)(uintptr_t)(cond + 0x60), pos, 12); w64(cond + 0x148, hpc);
     uint64_t up = A(calloc(1, 64)); w64(up + 0x10, go); w64(cond + 0x258, up);
     uint64_t cm = obj(T_CM, 0x400), list = obj(T_LIST, 0x40), arr = obj(T_ARR, 0x40), slots = obj(T_ARR, 0x40);
-    w64(arr + 0x10, A(types_at) + T_COND * 0x48ull); w64(arr + 0x18, 1ull << 32); cond_slot = arr + 0x20;
+    w64(arr + 0x10, A(types_at) + T_COND * 0x48ull); w64(arr + 0x18, 2ull << 32); cond_slot = arr + 0x20;
     w64(slots + 0x10, A(types_at) + T_COND * 0x48ull); w64(slots + 0x18, 3ull << 32);
     w64(list + 0x10, arr); w64(cm + 0x20, slots); w64(cm + 0x90, list); w64(cm + 0x98, obj(T_LIST, 0x40)); w64(cm + 0x40, obj(T_PM, 0x100));
-    cm_count = (int *)(uintptr_t)(list + 0x18);
+    cm_count = (int *)(uintptr_t)(list + 0x18); plist = list; cmgr = cm;
     w64(A(g) + 0x10f68b20, cm);                              /* CharacterManager.get_Instance */
     uint64_t app = A(calloc(1, 0x40000)), sm = A(calloc(1, 0x1000)), scene = obj(T_SCENE, 0x181000);
     w64(sm + 0x90, scene);
@@ -125,8 +125,7 @@ static uint64_t f_sub(void *c, uint64_t t, int64_t n) { (void)c; (void)t; (void)
 static uint64_t f_same(void *c, uint64_t t) { (void)c; return t; }
 static uint64_t f_tname(void *c, uint64_t t) { (void)c; (void)t; static const char n[] = "via.GameObject"; uint64_t o = str_new(sizeof n - 1); for (size_t i = 0; i < sizeof n - 1; i++) ((uint16_t *)(uintptr_t)(o + 0x14))[i] = (uint16_t)n[i]; return o; }
 static uint64_t f_nada(void) { return 0; }
-static uint32_t new_type;
-static uint64_t f_new(void) { uint64_t o = obj(new_type, 0x200); *(int *)(uintptr_t)(o + 8) = -1; w64(o + 0x10, A(g) + 0xbfc70da); w64(o + 0x50, 0x42003); return o; }   /* +0x10: the fixed empty string the real constructor sets */
+static uint64_t f_new(void *c, uint64_t t) { (void)c; uint64_t o = obj((uint32_t)*(uint64_t *)(uintptr_t)(t + 0xF0), 0x200); *(int *)(uintptr_t)(o + 8) = -1; w64(o + 0x10, A(g) + 0xbfc70da); w64(o + 0x50, 0x42003); return o; }   /* +0x10: the fixed empty string the real constructor sets */
 /* The real addChild rule (0x22ff3f0): neither the same child nor two siblings with the same name. */
 static volatile long kids, refused;
 static volatile long prios, badprio;
@@ -142,6 +141,42 @@ static uint64_t f_addchild(void *c, uint64_t view, uint64_t o) {
     }
     if (kids < 4096) { v[kids] = view; k[kids] = o; kids++; e_ref(o); }
     return 1;
+}
+/* ---- co-op: player 2 exists from the moment it is requested, and enters the list ahead of player 1 */
+static uint64_t same[N_TYPES], comps[N_TYPES], act;
+static int asked;
+static uint64_t shared(uint32_t t) {                         /* always the same object for a type */
+    if (!same[t]) { same[t] = obj(t, 0x1000); if (t == T_P2) memcpy((void *)(uintptr_t)(same[t] + 0x10), (void *)(uintptr_t)(cond + 0x10), 0xff0); }
+    return same[t];
+}
+static uint64_t f_ask(void) {
+    asked = 1; uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10);
+    w64(arr + 0x20, shared(T_P2)); w64(arr + 0x28, cond); *cm_count = 2; return 0;
+}
+static uint64_t f_drop(void) { asked = 0; uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10); w64(arr + 0x20, cond); *cm_count = 1; return 0; }
+static uint64_t f_ctx(void) { return asked ? shared(T_P2) : 0; }
+static uint64_t f_comp(void *c, uint64_t go, uint64_t t) { (void)c; (void)go; uint64_t i; memcpy(&i, (void *)(uintptr_t)(t + 0xF0), 8); if (i >= N_TYPES) return 0; if (!comps[i]) comps[i] = obj((uint32_t)i, 0x1000); return comps[i]; }
+static uint64_t f_vec(float *o, void *c, uint64_t t) { (void)c; (void)t; o[0] = .3f; o[1] = .9f; return A(o); }
+/* two controllers, 28 and 29; the game gives the first one to user 0 and nothing to user 1 */
+static uint64_t pad[2], dlist[2], devs[2], given_to[2];
+static uint64_t f_padat(void *c, uint64_t l, uint64_t i) { (void)c; (void)l; return i < 2 ? pad[i] : 0; }
+static uint64_t f_uid(void *c, uint64_t p) { (void)c; return p == pad[1] ? 29 : 28; }
+static uint64_t f_devs(void *c, uint64_t s, uint64_t u) { (void)c; (void)s; return (uint32_t)u < 2 ? dlist[(uint32_t)u] : 0; }
+static uint64_t f_dev(void *c, uint64_t l) { (void)c; return devs[l == dlist[1]]; }
+static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == devs[1]]; }
+static uint64_t f_link(void *c, uint64_t s, uint64_t u, uint64_t p) { (void)c; (void)s; given_to[u & 1] = p; return 1; }
+static uint64_t f_button(void) { return calls % 250 > 200 ? 8 : 0; }
+static void coop(void) {                                     /* what the game would call by itself */
+    static uint64_t head; if (!asked || !same[T_HEAD]) return;
+    if (!act) { head = same[T_HEAD]; act = obj(T_ACT, 0x200); w64(act + 0x68, head); }
+    uint32_t which = 4 + (calls & 1); memcpy((void *)(uintptr_t)(act + 0x70), &which, 4); w64(act + 0x20, 0);
+    ((void (*)(void *, uint64_t))(void *)(g + 0x23e3620))(ctx, act);
+    float *d = (float *)(uintptr_t)(act + 0x30); double l = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if (*(uint8_t *)(uintptr_t)(act + 0x20) && (l < .98 || l > 1.02)) { puts("DIRECTION IS NOT A UNIT VECTOR"); bad++; }
+    ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x2338190))(ctx, head, act);
+    uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10); w64(arr + 0x20, shared(T_P2)); w64(arr + 0x28, cond);
+    ((void (*)(void *, uint64_t))(void *)(g + 0x19d0320))(ctx, cmgr);
+    if (*(uint64_t *)(uintptr_t)(arr + 0x20) != cond) { static int n; if (n++ > 400) { puts("PLAYER 2 IS FIRST IN THE LIST"); bad++; } }
 }
 static void spare(uint8_t *real, uint64_t at, int deep) {
     if (at >= TEXT_END || real[at] || !deep) return;
@@ -173,20 +208,30 @@ static void redirect(uint8_t *mt) {
     const struct { uint32_t m; void *f; } to[] = {{M_CHAR, f_char}, {M_PAD, f_pad}, {M_SUB, f_sub}, {M_STR, f_same}, {M_TNAME, f_tname}};
     for (size_t j = 0; j < 5; j++) if (to[j].m) point(mt, to[j].m, to[j].f);
     /* FIXED: "method:oTYPE" always the same object, "vN" a number, "nTYPE" a new object each time (local) */
+    for (int i = 0; i < 2; i++) { pad[i] = obj(T_PAD, 0x200); dlist[i] = obj(T_DEVS, 0x40); devs[i] = obj(T_DEV, 0x200); }
+    given_to[0] = pad[0];
     uint8_t *made = mmap(NULL, 65536, 7, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     for (char *f = getenv("FIXED"); f && *f; f = strchr(f, ',') ? strchr(f, ',') + 1 : NULL) {
         unsigned m, v; char k;
         if (sscanf(f, "%u:%c%u", &m, &k, &v) != 3) break;
         uint64_t x = k == 'o' ? v == T_GO ? the_go : obj(v, 0x1000) : v; void *at = made;
         if (k == 'a') { x = obj(T_ARR, 0x40); w64(x + 0x10, A(types_at) + v * 0x48ull); w64(x + 0x18, 1ull << 32); w64(x + 0x20, obj(v, 0x1000)); }   /* one-element list */
-        if (k == 'n') { new_type = v; at = f_new; }
+        if (k == 's') x = shared(v);
+        if (k == 'd') x = obj(T_GO, 0x100);                  /* an object of its own */
+        if (k == 'n') at = f_new;
+        else if (k == 'r') at = f_ask;
+        else if (k == 'z') at = f_drop;
+        else if (k == 'q') at = f_ctx;
+        else if (k == 'c') at = f_comp;
+        else if (k == 'w') at = f_vec;
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
         point(mt, m, at);
     }
-    uint64_t *all = calloc(N_TYPES, 8), one = obj(T_RT, 0x100);
-    for (uint32_t i = 0; i < N_TYPES; i++) all[i] = one;
+    uint64_t *all = calloc(N_TYPES, 8);
+    for (uint32_t i = 0; i < N_TYPES; i++) { all[i] = obj(T_RT, 0x100); w64(all[i] + 0xF0, i); }
     w64(A(g) + 0x10f68d00, A(all));
 }
 static void load_live(const char *p) {
@@ -213,6 +258,7 @@ static void *loop(void *x) {
         if (frame[3]) { bad++; frame[3] = 0; }          /* the core must clean up its own exceptions */
         if (cond_slot && i == 1500 && strcmp(mode, "noplayer")) { w64(cond_slot, cond); *cm_count = 1; }
         if (hp && i == 2400 && !strcmp(mode, "blow")) ((void (*)(void *, uint64_t, int))(void *)(g + 0x8170a0))(ctx, A(hp) - 0x10, 350);
+        coop();
         for (int k = 0; entries && k < 6; k++) { uint8_t *e = entries + (40 + k * 7) * 0xD0; uint64_t f, o, adj; memcpy(&f, e + 8, 8); memcpy(&o, e, 8); memcpy(&adj, e + 0x10, 8); o += adj;
             if (f & 1) memcpy(&f, (void *)(uintptr_t)(*(uint64_t *)(uintptr_t)o + f - 1), 8);       /* the engine calls it this way */
             ((void (*)(void *))(uintptr_t)f)((void *)(uintptr_t)o); }

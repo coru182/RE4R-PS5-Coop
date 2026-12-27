@@ -1,0 +1,532 @@
+-- Split-screen co-op for RE4. Player 2 is a second playable character created with the game's own spawner
+-- and driven by the second controller; the script adds a camera, splits the screen and keeps both apart.
+-- Lines starting with @ are shown as console notifications.
+local max, min, abs, sin, cos, sqrt, pi = math.max, math.min, math.abs, math.sin, math.cos, math.sqrt, math.pi
+local PAD = { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, L2 = 512, R2 = 2048 }
+local GROUP, INDEX = 2, 9                       -- context id of player 2; player 1 uses 2/0, and 2/4 and 2/5 are taken
+local PURPOSE, SLOT = 2, 1                      -- use purpose "game", and the control slot of the second player
+local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
+local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0 }
+__coop = C
+
+---------------------------------------------------------------- helpers
+local told = {}
+local function try(name, f, ...)                -- an error does not stop the rest; each one is logged up to 3 times
+    local ok, a, b = pcall(f, ...)
+    if ok then return a, b end
+    local e = name .. ": " .. tostring(a)
+    told[e] = (told[e] or 0) + 1
+    if told[e] <= 3 then log.info("ERROR " .. e) end
+end
+local function comp(go, t) return go and go:call("getComponent(System.Type)", sdk.typeof(t)) end
+local function addr(o) return o and o:get_address() or 0 end
+local function hold(o) return o and o:add_ref() end
+local SMT = sdk.find_type_definition("via.SceneManager")
+local function native(m) return sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), SMT, m) end
+local function single(n) return sdk.get_managed_singleton(n) end
+local function manager() return single("chainsaw.CharacterManager") end
+local function vec(p) return string.format("%.2f %.2f %.2f", p.x, p.y, p.z) end
+local function is_p2(ctx)
+    if not ctx then return false end
+    if C.p2 and addr(ctx) == addr(C.p2) then return true end
+    local id = ctx:call("get_ID")
+    return id ~= nil and id:call("get_Category") == 0 and id:call("get_Kind") == 0 and id:call("get_Group") == GROUP and id:call("get_Index") == INDEX
+end
+
+---------------------------------------------------------------- player 1
+local function player1()
+    local cm = manager()
+    local list = cm and cm:call("get_PlayerContextList")
+    for i = 0, (list and list:call("get_Count") or 0) - 1 do
+        local c = list:call("get_Item", i)
+        if c and not is_p2(c) then
+            local h = c:call("get_HitPoint")
+            if h and h:call("get_DefaultHitPoint") > 0 and h:call("get_CurrentHitPoint") > 0 and c:call("get_BodyGameObject") then return c end
+        end
+    end
+end
+-- The game rebuilds this list every frame and treats its first entry as the player.
+sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("onFrameHeadUpdate"), nil, function(ret)
+    if not C.p2 then return ret end
+    local list = manager():call("get_PlayerContextList")
+    if list and list:call("get_Count") > 1 and addr(list:call("get_Item", 0)) == addr(C.p2) then
+        local items = sdk.to_managed_object(list:read_qword(0x10))
+        local a, b = items:read_qword(0x20), items:read_qword(0x28)
+        items:write_qword(0x20, b) items:write_qword(0x28, a)
+        C.swaps = C.swaps + 1
+    end
+    return ret
+end)
+
+---------------------------------------------------------------- controllers
+local PADS = sdk.find_type_definition("via.hid.GamePad")
+local function connected()
+    local devs, out = sdk.call_native_func(nil, PADS, "get_ConnectingDevices"), {}
+    for i = 0, (devs and devs:call("get_Count") or 0) - 1 do
+        local d = devs:call("get_Item", i)
+        if d and d:call("get_DeviceKind") == 1 and d:call("get_Merged") ~= true and d:call("get_DeviceKindDetails") ~= 1 then
+            out[#out + 1] = { id = d:call("get_UniqueId"), pad = d }
+        end
+    end
+    return out
+end
+local function linked(sys, user)                -- controller the game has assigned to that user
+    local list = sys:call("GetDeviceList(share.hid.User)", user)
+    local many = list and list:call("get_Count") or 0
+    for i = 0, many - 1 do
+        local d = list:call("get_Item", i)
+        local n = d and d:call("get_NativeDevice")
+        if n and n:call("get_DeviceKind") == 1 then return n:call("get_UniqueId"), many end
+    end
+    return nil, many
+end
+local LINK = "linkDevice(share.hid.User, via.hid.NativeDeviceBase)"
+local function pads()
+    local sys = single("share.hid.DeviceSystem")
+    if not sys then return end
+    local all = connected()
+    local u1, n1 = linked(sys, 0)
+    local u2, n2 = linked(sys, 1)
+    local ids = {}
+    for i, p in ipairs(all) do ids[i] = tostring(p.id) end
+    local s = string.format("connected %s; user 1 has %s (%d devices), user 2 has %s (%d devices)", table.concat(ids, ", "), tostring(u1), n1, tostring(u2), n2)
+    if s ~= C.pads_s then C.pads_s = s log.info("controllers: " .. s) end
+    if not C.id1 and u1 then C.id1 = u1 end
+    local one, two
+    for _, p in ipairs(all) do
+        if p.id == C.id1 then one = p elseif not two or p.id == C.id2 then two = p end
+    end
+    C.pad = two and hold(two.pad) or nil
+    if not two then return end
+    C.id2 = two.id
+    if (C.links or 0) >= 6 then return end
+    if n2 == 0 then
+        if C.made then return end
+        C.made = true
+        sys:call("createDevice(share.hid.User)", 1)
+        log.info("created the device of user 2")
+    elseif u2 ~= C.id2 then
+        C.links = (C.links or 0) + 1
+        log.info("controller " .. tostring(C.id2) .. " given to user 2: " .. tostring(sys:call(LINK, 1, two.pad)))
+    end
+    if one and u1 ~= C.id1 then
+        C.links = (C.links or 0) + 1
+        log.info("controller " .. tostring(C.id1) .. " given back to user 1: " .. tostring(sys:call(LINK, 0, one.pad)))
+    end
+end
+
+---------------------------------------------------------------- creating player 2, as the game does with its own
+local S = { stage = "idle", t = 0, tries = 0 }
+local function go_to(stage) S.stage, S.t = stage, os.clock() end
+local function side_of_p1()
+    local p, q = C.p1:call("get_Position"), C.p1:call("get_Rotation")
+    local x = q * Vector3f.new(1, 0, 0)
+    return Vector3f.new(p.x + x.x * 0.9, p.y + 0.05, p.z + x.z * 0.9), q
+end
+local function bring()
+    local p, q = side_of_p1()
+    C.p2:call("setTransform(via.vec3, via.Quaternion)", p, q)
+    C.p2:call("set_CurrentStageID", C.p1:call("get_CurrentStageID"))
+end
+local function request()
+    local cm = manager()
+    if not S.id then
+        S.id = sdk.create_instance("chainsaw.ContextID"):add_ref_permanent()
+        S.id:call("setRegion(chainsaw.ContextID.EntityCategory, System.Int32, System.Int32, System.Int32)", 0, 0, GROUP, INDEX)
+        log.info("player 2 id: " .. tostring(S.id:call("get_String")))
+    end
+    if cm:call("getContextRef(chainsaw.ContextID)", S.id) then
+        log.info("@Player 2 could not be created: its id is already in use.")
+        return go_to("failed")
+    end
+    S.kind, S.costume = C.p1:call("get_KindID"), C.p1:call("get_CostumePresetID")
+    log.info(string.format("requesting player 2: kind %s, costume %s", tostring(S.kind), tostring(S.costume)))
+    go_to("waiting")
+    cm:call("get_CostumeManager"):call("addRef(chainsaw.CharacterKindID, System.UInt32)", S.kind, S.costume)
+    S.head = cm:call("requestCreateHead(chainsaw.ContextID, chainsaw.CharacterKindID, chainsaw.CharacterUsePurposeFlag)", S.id, S.kind, PURPOSE)
+    for _, m in ipairs(sdk.find_type_definition("chainsaw.CharacterManager"):get_methods()) do
+        if m:get_name() == "requestCreateBody" then S.body = m:call(cm, S.id, S.kind, PURPOSE, nil) end
+    end
+    cm:call("requestSpawn(chainsaw.ContextID, chainsaw.ContextID, chainsaw.CharacterKindID, chainsaw.CharacterUsePurposeFlag, System.UInt32)", S.id, S.id, S.kind, PURPOSE, S.costume)
+    log.info(string.format("requested: head %s, body %s", tostring(S.head), tostring(S.body)))
+end
+local function remove(why)                      -- undoes request(), in the same order as the game
+    log.info("removing player 2: " .. why)
+    local cm, id = manager(), S.id
+    C.p2, C.head = nil, nil
+    if cm and S.kind then
+        try("release costume", function() cm:call("get_CostumeManager"):call("release(chainsaw.CharacterKindID, System.UInt32)", S.kind, S.costume) end)
+        try("suspend", function() cm:call("requestSuspend(chainsaw.ContextID)", id) end)
+        if S.body then try("destroy body", function() cm:call("requestDestroyBody(System.Int32)", S.body) end) end
+        if S.head then try("destroy head", function() cm:call("requestDestroyHead(System.Int32)", S.head) end) end
+    end
+    S.kind, S.head, S.body, S.told = nil, nil, nil, nil
+    go_to("gone")
+end
+local function describe(c)
+    local h = c:call("get_HitPoint")
+    return string.format("%s, valid %s, head %s, body %s, health %s/%s, user %s, stage %s, at %s", c:get_type_definition():get_full_name(), tostring(c:call("get_Valid")), tostring(c:call("get_HeadUpdater") ~= nil),
+        tostring(c:call("get_BodyUpdater") ~= nil), tostring(h and h:call("get_CurrentHitPoint")), tostring(h and h:call("get_DefaultHitPoint")), tostring(c:call("get_DeviceUser")), tostring(c:call("get_CurrentStageID")), vec(c:call("get_Position")))
+end
+local function adopt(c)
+    C.p2, C.head = hold(c), addr(c:call("get_HeadUpdater"))
+    log.info("player 2 created: " .. describe(c))
+    try("health", function()
+        local h, full = c:call("get_HitPoint"), C.p1:call("get_HitPoint"):call("get_DefaultHitPoint")
+        if h:call("get_DefaultHitPoint") <= 0 then h:call("initHitPoint(System.Int32)", full) end
+        h:call("set_Invincible", true) h:call("set_NoDeath", true)
+    end)
+    try("place", bring)
+    C.yaw, C.dist, S.asks = nil, nil, 0
+    log.info("@Player 2 is here. Move with the second controller.")
+    go_to("ready")
+end
+local function spawn_step()
+    if S.stage == "idle" then return request() end
+    if S.stage == "gone" and os.clock() - S.t > 5 then
+        S.tries = S.tries + 1
+        if S.tries <= 10 then go_to("idle") else go_to("failed") end
+    elseif S.stage == "waiting" then
+        local c = manager():call("getContextRef(chainsaw.ContextID)", S.id)
+        if c and not S.told then S.told = true log.info("context: " .. describe(c)) end
+        if c and c:call("get_Valid") == true and c:call("get_HeadUpdater") and c:call("get_BodyUpdater") and c:call("get_BodyGameObject") then return adopt(c) end
+        if os.clock() - S.t > 45 then
+            log.info("@Player 2 did not appear. Only the split screen will be tested.")
+            if c then log.info("last state: " .. describe(c)) end
+            remove("timeout") go_to("failed")
+        end
+    elseif S.stage == "ready" then              -- the game ignores this while the head is still changing mode, so ask again
+        local u = C.p2:call("get_DeviceUser")
+        if u ~= C.user2 then C.user2 = u log.info("player 2 reads user " .. tostring(u)) end
+        if u ~= SLOT and C.n % 60 == 0 and (S.asks or 0) < 30 then
+            S.asks = (S.asks or 0) + 1
+            manager():call("requestControl(chainsaw.ContextID, chainsaw.CharacterControlIndex, System.Int32)", S.id, SLOT, 0)
+        end
+    end
+end
+
+---------------------------------------------------------------- keeping player 2 away from the camera of player 1
+sdk.hook(sdk.find_type_definition("chainsaw.CharacterHeadUpdater"):get_method("setCameraController"), function(args)
+    if S.stage ~= "waiting" and S.stage ~= "ready" or sdk.to_int64(args[3]) == 0 then return end
+    if is_p2(sdk.to_managed_object(args[2]):call("get_Context")) then
+        args[3] = sdk.to_ptr(0)
+        C.stolen = C.stolen + 1
+    end
+end, nil)
+
+---------------------------------------------------------------- directions of player 2, relative to camera 2
+local DIR, INTENSITY, HEAD, WHICH = 0x20, 0x60, 0x68, 0x70       -- fields of the behaviour tree action
+local BY_CAMERA, BY_COMMAND = 4, 5
+sdk.hook(sdk.find_type_definition("chainsaw.BehaviorTreeScriptAction_RequestDirectionBase"):get_method("updateDirection"), function(args)
+    local st = thread.get_hook_storage()
+    st.act = nil
+    if not C.head or not C.yaw then return end
+    local a = sdk.to_managed_object(args[2])
+    if a and a:read_qword(HEAD) == C.head then st.act = a end
+end, function(ret)
+    local a = thread.get_hook_storage().act
+    if not a then return ret end
+    local which, x, z = a:read_dword(WHICH), sin(C.yaw), cos(C.yaw)
+    if which == BY_COMMAND and C.m > 0 then
+        local dx, dz = x * C.y - z * C.x, z * C.y + x * C.x
+        local l = sqrt(dx * dx + dz * dz)
+        a:write_byte(DIR, 1)
+        a:write_float(DIR + 0x10, dx / l) a:write_float(DIR + 0x14, 0) a:write_float(DIR + 0x18, dz / l)
+        a:write_float(INTENSITY, C.m)
+        C.moves = C.moves + 1
+    elseif which == BY_CAMERA then
+        local k = cos(C.pitch)
+        a:write_byte(DIR, 1)
+        a:write_float(DIR + 0x10, x * k) a:write_float(DIR + 0x14, sin(C.pitch)) a:write_float(DIR + 0x18, z * k)
+        a:write_float(INTENSITY, 1)
+        C.looks = C.looks + 1
+    end
+    return ret
+end)
+
+---------------------------------------------------------------- what the script itself reads from the second controller
+local cam = {}
+local prev = 0
+local function dead(v) return abs(v) < 0.18 and 0 or v end
+local function control()
+    if not C.pad then C.m = 0 return end
+    local b, l, r = C.pad:call("get_Button") or 0, C.pad:call("get_AxisL"), C.pad:call("get_AxisR")
+    local down = b & ~prev
+    prev = b
+    if b ~= 0 and b ~= C.b_seen and (C.nb or 0) < 40 then C.b_seen, C.nb = b, (C.nb or 0) + 1 log.info("player 2 button: " .. b) end
+    local dt = min(0.05, max(0.005, os.clock() - (C.t or os.clock())))
+    C.t = os.clock()
+    C.x, C.y = dead(l.x), dead(l.y)
+    C.m = min(1, sqrt(C.x * C.x + C.y * C.y))
+    C.aim = b & PAD.L2 ~= 0
+    if C.yaw then
+        local k = C.aim and 1.3 or 2.6
+        C.yaw = (C.yaw - dead(r.x) * k * dt) % (2 * pi)
+        C.pitch = max(-1.0, min(0.9, C.pitch + dead(r.y) * k * 0.7 * dt))
+    end
+    if down & PAD.DOWN ~= 0 and C.p2 then try("bring", bring) end
+    local k = (down & PAD.RIGHT ~= 0 and 1 or 0) - (down & PAD.LEFT ~= 0 and 1 or 0)
+    if k ~= 0 and cam.on and not cam.show then C.mode = (C.mode - 1 + k) % C.modes + 1 log.info("image " .. C.mode) end
+end
+
+---------------------------------------------------------------- second camera
+local PLAIN = { ["System.Single"] = true, ["System.Boolean"] = true, ["System.Int32"] = true, ["System.UInt32"] = true, ["System.Byte"] = true, ["System.UInt16"] = true, ["System.Int16"] = true,
+    ["via.vec2"] = true, ["via.vec3"] = true, ["via.vec4"] = true, ["via.Color"] = true }
+local function plain(t)
+    local n = t:get_full_name()
+    if PLAIN[n] then return true end
+    if n:find("ResourceHolder$") and not n:find("RenderTarget") then return true end
+    local p = t:get_parent_type()
+    return p ~= nil and p:get_full_name() == "System.Enum"
+end
+local function copy(from, to)                   -- copies the plain settings between two components of the same type
+    local td, k, bad = from:get_type_definition(), 0, 0
+    while td and td:get_full_name() ~= "via.Component" do
+        local get = {}
+        for _, m in ipairs(td:get_methods()) do
+            local n = m:get_name()
+            if n:sub(1, 4) == "get_" and m:get_num_params() == 0 then get[n:sub(5)] = m end
+        end
+        for _, m in ipairs(td:get_methods()) do
+            local n = m:get_name()
+            local g = n:sub(1, 4) == "set_" and m:get_num_params() == 1 and get[n:sub(5)]
+            if g and plain(m:get_param_types()[1]) then
+                local ok = pcall(function()
+                    local v = g:call(from)
+                    if v ~= nil then m:call(to, v) k = k + 1 end
+                end)
+                if not ok then bad = bad + 1 end
+            end
+        end
+        td = td:get_parent_type()
+    end
+    return k, bad
+end
+-- Ray tracing does not support two cameras: each component updates the same character skins from its own
+-- thread and the game crashes. Volumetric fog and lens flares are left out as a precaution.
+local SKIP = { ExperimentalRayTrace = true, RayTraceLensFlare = true, VolumetricFog = true, VolumetricFogControl = true, FakeLensflare = true,
+    RenderOutput = true, CaptureToTexture = true, CapturePlane = true, RenderTargetHandles = true, StereoCelestialSphereView = true }
+local function rect(l, t, r, b)
+    local v = ValueType.new(sdk.find_type_definition("via.Rect"))
+    v:set_field("l", l + 0.0) v:set_field("t", t + 0.0) v:set_field("r", r + 0.0) v:set_field("b", b + 0.0)
+    return v
+end
+local function main_camera()
+    local v = native("get_MainView")
+    local c = v and v:call("get_PrimaryCamera")
+    local go = c and c:call("get_GameObject")
+    if not go or (cam.go and addr(go) == addr(cam.go)) then return nil end
+    return go, c, comp(go, "via.render.RenderOutput")
+end
+-- Effects are added step by step, to find out which ones a second camera accepts.
+local MODES = {
+    { "camera only", {} },
+    { "tone mapping", { ToneMapping = true } },
+    { "tone mapping and color", { ToneMapping = true, LDRPostProcess = true } },
+    { "all but tone mapping and color", nil, { ToneMapping = true, LDRPostProcess = true } },
+    { "everything", nil, {} },
+    { "camera only, placed on camera 1", {} },
+}
+C.mode, C.modes = 1, #MODES
+local function numbers(tag, c, ro)
+    try("numbers of " .. tag, function()
+        local t = c:call("get_GameObject"):call("get_Transform")
+        local q, r = t:call("get_Rotation"), ro:call("get_Region")
+        log.info(string.format("%s: at %s, rotation %.3f %.3f %.3f %.3f, fov %s, near %s, far %s, aspect %s, type %s/%s", tag, vec(t:call("get_Position")), q.x, q.y, q.z, q.w, tostring(c:call("get_FOV")),
+            tostring(c:call("get_NearClipPlane")), tostring(c:call("get_FarClipPlane")), tostring(c:call("get_AspectRatio")), tostring(c:call("get_CameraType")), tostring(c:call("get_ProjectionType"))))
+        log.info(string.format("%s: output %s, region %.2f %.2f %.2f %.2f, quality %s, scale %s, interleave %s, own layer %s, clipping %s, manual aspect %s, cutscene %s", tag, tostring(ro:call("get_RenderOutputID")),
+            r:get_field("l"), r:get_field("t"), r:get_field("r"), r:get_field("b"), tostring(ro:call("get_ImageQuality")), tostring(ro:call("get_HorizontalScreenScale")), tostring(ro:call("get_Interleave")),
+            tostring(ro:call("get_UseCustomSceneLayer")), tostring(ro:call("get_ClipingEnable")), tostring(ro:call("get_ManualAspectUse")), tostring(ro:call("get_Cutscene"))))
+    end)
+end
+local function build(mgo, mcam)
+    local mode = MODES[C.mode]
+    local go = sdk.find_type_definition("via.GameObject"):get_method("create(System.String, via.Folder)"):call(nil, "re4coop_camera2", mgo:call("get_Folder"))
+    cam.go = go:add_ref()
+    cam.tr = go:call("get_Transform"):add_ref()
+    local c = go:call("createComponent(System.Type)", sdk.typeof("via.Camera"))
+    cam.c = c:add_ref()
+    log.info(string.format("camera 2: %d settings, %d failed", copy(mcam, c)))
+    local ro = go:call("createComponent(System.Type)", sdk.typeof("via.render.RenderOutput"))
+    cam.ro = ro:add_ref()
+    ro:call("set_RenderOutputID", 1)
+    ro:call("set_Region", rect(0.5, 0, 1, 1))
+    local all, names = mgo:call("get_Components"), {}
+    for _, x in ipairs(all and all:get_elements() or {}) do
+        local n = x:get_type_definition():get_full_name()
+        names[#names + 1] = n
+        local s = n:match("^via%.render%.(%w+)$")
+        if s and not SKIP[s] and (mode[2] and mode[2][s] or mode[3] and not mode[3][s]) then
+            try("camera 2, " .. s, function()
+                local y = go:call("createComponent(System.Type)", sdk.typeof(n))
+                if y then log.info(string.format("camera 2: %s, %d settings, %d failed", s, copy(x, y))) end
+            end)
+        end
+    end
+    if not C.listed then C.listed = true log.info("camera 1 has: " .. table.concat(names, ", ")) end
+    local pv = native("get_MainView"):call("get_PrimaryCamera")
+    log.info("main camera after creating camera 2: " .. tostring(pv and pv:call("get_GameObject"):call("get_Name")))
+end
+local rays = { t = 0, n = 0 }
+local function rays_off()                       -- true once ray tracing is off and some frames have passed
+    local om = single("chainsaw.OptionManager")
+    if not om then return false end
+    local v = om:call("getCurrentOptionValue(chainsaw.option.OptionID)", RAYTRACE)
+    if rays.v ~= v then rays.v = v log.info("ray tracing option: " .. tostring(v)) end
+    if v ~= 0 and C.n - rays.t > 60 then
+        if rays.n < 4 then
+            rays.t, rays.n = C.n, rays.n + 1
+            local how = rays.n <= 2 and "requestSetCurrentOptionValue" or "setCurrentOptionValue"
+            log.info("turning ray tracing off, " .. how)
+            om:call(how .. "(chainsaw.option.OptionID, System.Int32)", RAYTRACE, 0)
+        elseif not rays.told then
+            rays.told = true
+            log.info("@Turn ray tracing off in the game's options. The screen will not be split until then.")
+        end
+    end
+    return v == 0 and (rays.n == 0 or C.n - rays.t > 45)
+end
+local moved = {}                                -- interfaces that would have been drawn on player 2's half
+local function interfaces(on)
+    if not on then
+        for _, g in pairs(moved) do pcall(g.call, g, "set_RenderOutputID", 1) end
+        moved = {}
+        return
+    end
+    local sc = native("get_CurrentScene")
+    local all = sc and sc:call("findComponents(System.Type)", sdk.typeof("via.gui.GUI"))
+    for _, g in ipairs(all and all:get_elements() or {}) do
+        if g:call("get_RenderOutputID") == 1 then
+            local go = g:call("get_GameObject")
+            if go and not tostring(go:call("get_Name")):find("re4coop", 1, true) then
+                g:call("set_RenderOutputID", 2)
+                moved[addr(g)] = g:add_ref()
+            end
+        end
+    end
+end
+local function split(on)
+    if on and not (cam.go and cam.mode ~= C.mode) then
+        local mgo, mcam, mro = main_camera()
+        if not mro then return end
+        if cam.go and cam.go:call("get_Valid") ~= true then cam = {} log.info("camera 2 went away with the scene") end
+        if cam.fail or not cam.go and (C.n < (C.wait or 0) or not rays_off()) then return end
+        if not cam.go then
+            cam.mode = C.mode
+            local ok, e = pcall(build, mgo, mcam)
+            if not ok then
+                cam.fail = true
+                log.info("ERROR camera 2: " .. tostring(e))
+                log.info("@The second camera could not be built. You can keep playing in full screen.")
+                if cam.go then cam.go:call("set_DrawSelf", false) end
+                return
+            end
+        end
+        local id = mro:call("get_RenderOutputID")
+        if id ~= 2 then
+            cam.mro, C.main_id = mro:add_ref(), id
+            mro:call("set_RenderOutputID", 2)
+        end
+        if mro:call("get_Region"):get_field("r") > 0.6 then mro:call("set_Region", rect(0, 0, 0.5, 1)) end
+        cam.c:call("set_NearClipPlane", mcam:call("get_NearClipPlane")) cam.c:call("set_FarClipPlane", mcam:call("get_FarClipPlane"))
+        cam.fov = cam.fov or mcam:call("get_FOV")
+        if not cam.on then cam.on = true cam.go:call("set_DrawSelf", true) log.info("screen split, image " .. C.mode .. ": " .. MODES[C.mode][1]) cam.show = C.n + 40 end
+        if cam.show and C.n > cam.show then cam.show = nil numbers("camera 1", mcam, mro) numbers("camera 2", cam.c, cam.ro) end
+        if C.n % 90 == 0 or not cam.gui then cam.gui = true interfaces(true) end
+    elseif cam.on then
+        cam.on, cam.gui = false, false
+        local _, _, mro = main_camera()
+        mro = mro or cam.mro
+        if mro then mro:call("set_Region", rect(0, 0, 1, 1)) mro:call("set_RenderOutputID", C.main_id or 1) end
+        if cam.go:call("get_Valid") == true then cam.ro:call("set_Region", rect(0, 0, 0, 0)) cam.go:call("set_DrawSelf", false) end
+        interfaces(false)
+        log.info("full screen")
+        if cam.go:call("get_Valid") == true then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, cam.go) end
+        cam = {}
+        C.wait = C.n + 30
+    end
+end
+local function aim_camera()
+    if not cam.on then return end
+    local who = C.p2 or C.p1
+    if not who then return end
+    local mgo = main_camera()
+    local mt = mgo and mgo:call("get_Transform")
+    if not C.yaw then                           -- start looking where player 1 looks; cameras look along their -Z axis
+        if not mt then return end
+        local z = mt:call("get_AxisZ")
+        C.yaw, C.pitch = math.atan(-z.x, -z.z), -0.12
+    end
+    if C.mode == 6 then
+        if mt then cam.tr:call("set_Position", mt:call("get_Position")) cam.tr:call("set_Rotation", mt:call("get_Rotation")) end
+        return
+    end
+    local p = who:call("get_Position")
+    local want = C.aim and 1.05 or 2.1
+    C.dist = (C.dist or want) + (want - (C.dist or want)) * 0.18
+    local cp = cos(C.pitch)
+    local fx, fy, fz = sin(C.yaw) * cp, sin(C.pitch), cos(C.yaw) * cp
+    local rx, rz, side = -cos(C.yaw), sin(C.yaw), 0.42
+    cam.tr:call("set_Position", Vector3f.new(p.x + rx * side - fx * C.dist, p.y + 1.5 - fy * C.dist, p.z + rz * side - fz * C.dist))
+    local a, b = math.atan(-fx, -fz) / 2, -math.asin(max(-1, min(1, -fy))) / 2
+    cam.tr:call("set_Rotation", Quaternion.new(cos(a) * cos(b), cos(a) * sin(b), sin(a) * cos(b), -sin(a) * sin(b)))
+    if cam.fov then cam.c:call("set_FOV", cam.fov) end
+end
+
+---------------------------------------------------------------- every frame
+local ready = 0
+local function playing()                        -- cutscenes, shops, photo mode and the inventory need the whole screen
+    local s = single("chainsaw.CameraSystem")
+    local c = s and s:call("get_MainCameraController")
+    local t = c and c:call("get_BusyCameraType")
+    if t ~= C.kind then C.kind = t log.info("camera type: " .. tostring(t)) end
+    return t ~= nil and t >= 0 and t <= 5
+end
+local function report()
+    local cm = manager()
+    local list = cm:call("get_PlayerContextList")
+    log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d; stick %.2f %.2f", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
+        tostring(list and list:call("get_Count")), C.swaps, C.moves, C.looks, C.stolen, C.x, C.y))
+end
+re.on_pre_application_entry("UpdateBehavior", function()
+    C.n = C.n + 1
+    if C.n % 15 == 0 then
+        local c = try("player 1", player1)
+        ready = c and ready + 1 or 0
+        if c and C.p1 and addr(c) ~= addr(C.p1) then
+            log.info("player 1 changed")
+            if S.stage == "ready" or S.stage == "waiting" then try("remove", remove, "player 1 changed") end
+            ready = 1
+        end
+        C.p1 = c and hold(c) or C.p1
+        C.missing = c and 0 or (C.missing or 0) + 1
+        if C.missing == 8 and S.stage == "ready" then try("remove", remove, "player 1 is gone") end
+        if C.missing >= 8 then C.p1 = nil end
+        if C.p2 and try("player 2", function() return C.p2:call("get_Valid") end) ~= true then
+            C.lost = (C.lost or 0) + 1
+            if C.lost > 8 then try("remove", remove, "it is no longer valid") end
+        else C.lost = 0 end
+        if ready == 12 then __in_game() __draw.play = true log.info("player 1: " .. describe(C.p1)) end
+        C.play = ready >= 16 and try("camera", playing) == true
+    end
+    if C.n % 30 == 0 and ready > 0 then try("controllers", pads) end
+    if ready >= 16 and C.p1 and (C.play or S.stage == "waiting") and C.n % 5 == 0 then try("spawn", spawn_step) end
+    if C.n % 300 == 0 and ready >= 16 and C.p1 and (C.reports or 0) < 60 then C.reports = (C.reports or 0) + 1 try("report", report) end
+    try("control", control)
+end)
+re.on_application_entry("LateUpdateBehavior", function()
+    if C.n % 5 == 0 then try("screen", split, C.play == true and C.p1 ~= nil and (S.stage == "ready" or S.stage == "failed")) end
+    try("camera 2", aim_camera)
+end)
+re.on_frame(function()
+    if C.n == 1 then log.info("@Co-op test 1. Load a save you can afford to lose and do not save over it.") end
+    if C.n % 1800 == 0 and C.n > 0 then
+        local h, m, k, a, x = __stats()
+        log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
+    end
+    if not cam.on then return end
+    imgui.push_font_size(26)
+    draw.text("P1", 24, 24, 0xFFFFFFFF)
+    draw.text("P2   image " .. C.mode .. " of " .. C.modes .. (C.pad and "" or "   (second controller missing)") .. (C.p2 and "" or "   (no character)"), 984, 24, 0xFF60FF60)
+    imgui.pop_font_size()
+end)

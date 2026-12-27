@@ -12,10 +12,10 @@ o=lambda m,ty:f'{M[m]}:o{t(ty)}'
 v=lambda m,n:f'{M[m]}:v{n}'
 GO='via.GameObject::'
 here=os.path.dirname(os.path.abspath(__file__))
-types=dict(T_HPC='chainsaw.HitPoint',T_STR='System.String',T_TR='via.Transform',T_GO='via.GameObject',T_COND='chainsaw.ChCommonPlContext',T_CM='chainsaw.CharacterManager',T_PM='chainsaw.PlayerManager',T_SCENE='via.Scene',T_RT='System.RuntimeType',T_LIST='System.Collections.Generic.List`1<chainsaw.CharacterContext>')
+types=dict(T_HPC='chainsaw.HitPoint',T_STR='System.String',T_TR='via.Transform',T_GO='via.GameObject',T_COND='chainsaw.ChCommonPlContext',T_CM='chainsaw.CharacterManager',T_PM='chainsaw.PlayerManager',T_SCENE='via.Scene',T_RT='System.RuntimeType',T_P2='chainsaw.PlayerBaseContext',T_HEAD='chainsaw.CharacterHeadUpdater',T_ACT='chainsaw.BehaviorTreeScriptAction_RequestDirectionBase',T_PAD='via.hid.GamePadDevice',T_DEV='share.hid.Device',T_DEVS='System.Collections.Generic.List`1<share.hid.Device>',T_LIST='System.Collections.Generic.List`1<chainsaw.CharacterContext>')
 meths=dict(M_CHAR='System.Char::ToString(System.Char)',M_PAD='System.String::PadLeft(System.Int32)',M_SUB='System.String::Substring(System.Int32)',M_STR='System.String::ToString()',M_TNAME='System.RuntimeType::get_FullName()')
 open(here+'/sim_types.h','w').write('enum { '+', '.join(f'{k} = {T[n]}' for k,n in types.items())+', '+', '.join(f'{k} = {M[n]}' for k,n in meths.items())+', T_ARR = %d };\n'%arr)
-L=[f"{M['System.Activator::CreateInstance(System.Type)']}:n{t('via.gui.Text')}",o('via.SceneManager::get_CurrentScene()','via.Scene'),o('via.SceneManager::get_MainView()','via.SceneView'),o('via.SceneView::get_PrimaryCamera()','via.Camera'),
+L=[f"{M['System.Activator::CreateInstance(System.Type)']}:n0",o('via.SceneManager::get_CurrentScene()','via.Scene'),o('via.SceneManager::get_MainView()','via.SceneView'),o('via.SceneView::get_PrimaryCamera()','via.Camera'),
  o('via.Component::get_GameObject()','via.GameObject'),o(GO+'create(System.String, via.Folder)','via.GameObject'),
  o(GO+'createComponent(System.Type)','via.gui.GUI'),o(GO+'getComponent(System.Type)','via.render.RenderOutput'),v(GO+'get_Valid()',1),
  o('via.gui.GUI::get_Asset()','via.gui.GUIResourceHolder'),v('via.gui.GUI::get_Ready()',1),o('via.gui.GUI::get_View()','via.gui.View'),
@@ -24,6 +24,20 @@ L=[f"{M['System.Activator::CreateInstance(System.Type)']}:n{t('via.gui.Text')}",
 C='chainsaw.CharacterContext::';H='chainsaw.HitPoint::';K='chainsaw.CharacterManager::'
 R=[H+'get_DefaultHitPoint()',H+'get_CurrentHitPoint()',H+'get_NoDamage()',H+'addDamage(System.Int32)',C+'get_HitPoint()',C+'get_BodyGameObject()',C+'get_Position()',C+'get_KindID()',
  K+'getPlayerContextRef()',K+'getPartnerContextRef()',K+'getControlTarget(chainsaw.CharacterControlIndex)',K+'get_ControlTargets()',K+'get_PlayerManager()',K+'get_PlayerContextList()',K+'get_PartnerContextList()',
- 'AppSingleton`1<chainsaw.CharacterManager>::get_Instance()','System.Collections.Generic.List`1<chainsaw.CharacterContext>::get_Count()','System.Object::GetType()','via.GameObject::get_Name()','System.Array::get_Length()']
+ 'AppSingleton`1<chainsaw.CharacterManager>::get_Instance()','System.Collections.Generic.List`1<chainsaw.CharacterContext>::get_Count()','System.Collections.Generic.List`1<chainsaw.CharacterContext>::get_Item(System.Int32)','System.Object::GetType()','via.GameObject::get_Name()','System.Array::get_Length()']
 B=0x6a10250
 print('FIXED='+','.join(L)); print('REAL='+','.join('%x'%(E[n]+B) for n in R))
+# the co-op script needs more of the game: same names, on top of the previous list
+c=lambda m,k,n=0:f'{M[m]}:{k}{n}'
+P2=t('chainsaw.PlayerBaseContext'); HU=t('chainsaw.CharacterHeadUpdater'); PADL='via.hid.GamePad.WrappedArrayContainer_ConnectingDevices'; ID='chainsaw.ContextID::'
+D='via.hid.NativeDeviceBase::'; DL='System.Collections.Generic.List`1<share.hid.Device>::'
+X=[c(GO+'create(System.String, via.Folder)','d'),c(GO+'createComponent(System.Type)','c'),c(GO+'getComponent(System.Type)','c'),c(GO+'get_Components()','a',t('via.render.ToneMapping')),
+ c(K+'getContextRef(chainsaw.ContextID)','q'),next(f'{M[m]}:r0' for m in M if m.startswith(K+'requestSpawn(') and m.count(',')==4 and 'UInt32)' in m),c(K+'requestSuspend(chainsaw.ContextID)','z'),
+ o(K+'get_CostumeManager()','chainsaw.CostumeManager'),c(C+'get_HeadUpdater()','s',HU),o(C+'get_BodyUpdater()','chainsaw.CharacterBodyUpdater'),v(C+'get_Valid()',1),c('chainsaw.CharacterHeadUpdater::get_Context()','s',P2),
+ o('chainsaw.Context::get_ID()','chainsaw.ContextID'),o('via.GameObject::get_Transform()','via.Transform'),
+ o('via.hid.GamePad::get_ConnectingDevices()',PADL),v(PADL+'::get_Count()',2),c(PADL+'::get_Item(System.Int32)','l',0),v(D+'get_DeviceKind()',1),v(D+'get_DeviceKindDetails()',8),c(D+'get_UniqueId()','l',1),
+ c('share.hid.DeviceSystem::GetDeviceList(share.hid.User)','l',2),v(DL+'get_Count()',1),c(DL+'get_Item(System.Int32)','l',3),c('share.hid.Device::get_NativeDevice()','l',4),c('share.hid.DeviceSystem::linkDevice(share.hid.User, via.hid.NativeDeviceBase)','l',5),
+ c('via.hid.GamePadDevice::get_AxisL()','w'),c('via.hid.GamePadDevice::get_AxisR()','w'),c('via.hid.GamePadDevice::get_Button()','l',6),
+ o('AppSingleton`1<share.hid.DeviceSystem>::get_Instance()','share.hid.DeviceSystem'),o('chainsaw.OptionManager::get_Instance()','chainsaw.OptionManager'),o('AppSingleton`1<chainsaw.CameraSystem>::get_Instance()','chainsaw.CameraSystem'),
+ o('chainsaw.CameraSystem::get_MainCameraController()','chainsaw.MainCameraController'),v('chainsaw.OptionManager::getCurrentOptionValue(chainsaw.option.OptionID)',0)]
+print('COOP='+','.join(L+X))

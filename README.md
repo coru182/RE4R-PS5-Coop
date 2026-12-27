@@ -13,7 +13,7 @@
 </p>
 
 > [!WARNING]
-> **Not playable yet.** The runtime works on console; the co-op itself is being written.
+> **Not playable yet.** The runtime works on console. The first co-op script runs in the simulated game and has not been confirmed on console.
 
 ## What this is
 
@@ -27,7 +27,7 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Lua inside the game, calling functions, reading and writing fields | Works on console, 0.16 ms per frame |
 | Function hooks | Works on console |
 | On-screen drawing with the game's own GUI | Works on console |
-| Second character, second controller, split screen | In development |
+| Second character, second controller, split screen | First version, not yet tested on console |
 
 ## Requirements
 

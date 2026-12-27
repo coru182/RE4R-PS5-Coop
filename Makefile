@@ -63,12 +63,17 @@ build/ingame.so: $(CORE_SRC) ingame/runtime.c $(wildcard core/*.h ingame/*.h)
 
 LOADER_SRC := payload/loader.c payload/blob.S ingame/bridge.S
 LOADER_DEP := build/ingame.so $(wildcard ingame/*.lua payload/*.h ingame/*.h)
+# One loader, two scripts: the co-op, which stays until the game closes, and a self test that detaches.
+COOP := -DNAME='"re4coop"' -DVERSION='"1"' -DSCRIPT='"ingame/coop.lua"'
 SELF := -DNAME='"re4lua"' -DVERSION='"1"' -DSCRIPT='"ingame/selftest.lua"' -DDETACH=1
 SIM  := -DNO_BLACK_BOX -Ihost -Iingame $(LOADER_SRC) tests/sim_lua.c host/image.c -lpthread -lm -ldl
 re4lua_pc: tests/sim_lua.c tests/sim_types.h host/image.c $(LOADER_SRC) $(LOADER_DEP)
 	$(CC) $(CFLAGS) $(SELF) -DWAIT_S=$(WAIT) -o $@ $(SIM)
-test-core: re4lua_pc
+re4coop_pc: tests/sim_lua.c tests/sim_types.h host/image.c $(LOADER_SRC) $(LOADER_DEP)
+	$(CC) $(CFLAGS) $(COOP) -DWAIT_S=$(WAIT) -o $@ $(SIM)
+test-core: re4lua_pc re4coop_pc
 	python3 tests/test_lua.py
+	python3 tests/test_coop.py
 
 # ---- PS5 payloads ---------------------------------------------------------
 PS5_FLAGS := -std=gnu11 -O2 -Wall -Wextra -Icore -Ipayload -Iingame
@@ -76,7 +81,10 @@ PS5_FLAGS := -std=gnu11 -O2 -Wall -Wextra -Icore -Ipayload -Iingame
 CHECK_SDK = @$(OBJDUMP) -d $@ --no-show-raw-insn | grep -q '0x14230000' || { echo "ERROR: this SDK does not support firmware 14.23, use a newer one"; exit 1; }
 .DELETE_ON_ERROR:
 
-payloads: re4lua.elf re4hook.elf re4dump.elf
+payloads: re4coop.elf re4lua.elf re4hook.elf re4dump.elf
+re4coop.elf: $(LOADER_SRC) payload/plat_ps5.c $(LOADER_DEP)
+	$(PS5_CC) $(PS5_FLAGS) $(COOP) -o $@ $(LOADER_SRC) payload/plat_ps5.c
+	$(CHECK_SDK)
 re4lua.elf: $(LOADER_SRC) payload/plat_ps5.c $(LOADER_DEP)
 	$(PS5_CC) $(PS5_FLAGS) $(SELF) -DWAIT_S=900 -o $@ $(LOADER_SRC) payload/plat_ps5.c
 	$(CHECK_SDK)
@@ -86,7 +94,7 @@ re4hook.elf: payload/hook_probe.c payload/plat_ps5.c $(wildcard payload/*.h)
 re4dump.elf: payload/tdb_dump.c payload/plat_ps5.c core/tdb.c $(HEADERS)
 	$(PS5_CC) $(PS5_FLAGS) -o $@ $(filter %.c,$^)
 	$(CHECK_SDK)
-send: re4lua.elf
+send: re4coop.elf
 	nc -w 3 $(PS5_HOST) $(PS5_PORT) < $<
 
 clean:

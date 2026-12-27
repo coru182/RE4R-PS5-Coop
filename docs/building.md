@@ -18,6 +18,7 @@ make payloads PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
 
 | Payload | Purpose |
 |---|---|
+| `re4coop.elf` | The co-op, in development. Stays with the game until it closes. Turns the game's ray tracing option off |
 | `re4lua.elf` | Self test of the runtime: reads, writes, hooks, drawing. Puts everything back and detaches |
 | `re4dump.elf` | Read-only. Saves a snapshot of the type database to `/data/re4core/tdb_live.bin` |
 | `re4hook.elf` | Hooks one harmless function for four seconds, counts its calls and restores it |
@@ -33,7 +34,7 @@ On an untested setup, run `re4dump.elf` first, then `re4hook.elf`, and only then
 | `EBOOT` | The decrypted executable |
 | `LIVE` | `tdb_live.bin`, from `re4dump.elf` |
 | `WRAPPERS` | The 10839 invocation wrapper pointers at executable+0xc7d48f0, relocated to base 0 |
-| `FIXED`, `REAL` | Printed by `tests/sim_setup.py` |
+| `FIXED`, `REAL`, `COOP` | Printed by `tests/sim_setup.py` |
 
 ```sh
 make re4list && ./re4list tdb_live.bin > listing.txt

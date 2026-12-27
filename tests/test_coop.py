@@ -1,0 +1,20 @@
+# Runs the co-op script inside the simulated game. Same variables as test_lua.py, plus COOP.
+import subprocess, tempfile, os, shutil
+from concurrent.futures import ThreadPoolExecutor
+exe=os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","re4coop_pc")
+base=os.environ["COOP"]; assert base.endswith(":v0")
+CASES=(("ok",base,("Player 2 is here","requesting player 2: kind","ray tracing option: 0","controller 29 given to user 2: true","user 1 has 28 (1 devices), user 2 has 29 (1 devices)","image 1: camera only","image 2: tone mapping","camera 2: ToneMapping, ","camera 2: at ","pointer, 0 nearby), 0 skipped"),()),
+ ("ok",base[:-1]+"3",("turning ray tracing off","@Turn ray tracing off"),("screen split",)),
+ ("noplayer",base,("RESULT: done listening",),("requesting player 2","screen split")))
+def one(c):
+    with tempfile.TemporaryDirectory() as d:
+        shutil.copy(os.environ["WRAPPERS"],d+"/wrappers.bin")
+        return subprocess.run([exe],env={**os.environ,"MODE":c[0],"OUT":d,"FIXED":c[1]},capture_output=True,text=True)
+ok=True
+with ThreadPoolExecutor(3) as p:
+    for (m,_,yes,no),r in zip(CASES,p.map(one,CASES)):
+        miss=[t for t in yes if t not in r.stdout]+["not "+t for t in no if t in r.stdout]+[l for l in r.stdout.split("\n") if "ERROR" in l or "CRASH" in l or "TOO OFTEN" in l or "UNIT VECTOR" in l or "FIRST IN" in l][:6]
+        g=r.returncode in (0,6) and not miss; ok&=g
+        print("OK " if g else "FAIL","coop:",m,yes[0],*miss,sep=" ")
+        if not g or os.environ.get("SHOW"): print(r.returncode,r.stdout[-9000:],r.stderr)
+raise SystemExit(not ok)
