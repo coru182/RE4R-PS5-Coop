@@ -13,7 +13,7 @@
 </p>
 
 > [!WARNING]
-> **Not playable yet.** The runtime works on console. The first co-op script runs in the simulated game and has not been confirmed on console.
+> **Not playable yet.** On console the second character appears, the screen splits and the second controller turns its camera. Walking with the second controller is being tested.
 
 ## What this is
 
@@ -27,7 +27,8 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Lua inside the game, calling functions, reading and writing fields | Works on console, 0.16 ms per frame |
 | Function hooks | Works on console |
 | On-screen drawing with the game's own GUI | Works on console |
-| Second character, second controller, split screen | First version, not yet tested on console |
+| Second character, split screen | Works on console |
+| Second controller | Camera works on console; movement fixed in version 3, not yet tested on console |
 
 ## Requirements
 

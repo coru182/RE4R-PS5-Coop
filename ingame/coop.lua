@@ -2,11 +2,11 @@
 -- and driven by the second controller; the script adds a camera, splits the screen and keeps both apart.
 -- Lines starting with @ are shown as console notifications.
 local max, min, abs, sin, cos, sqrt, pi = math.max, math.min, math.abs, math.sin, math.cos, math.sqrt, math.pi
-local PAD = { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, L2 = 512, R2 = 2048 }
+local PAD = { L2 = 512, STICKS = 4096 | 8192 }  -- both sticks pressed: bring player 2 back
 local GROUP, INDEX = 2, 9                       -- context id of player 2; player 1 uses 2/0, and 2/4 and 2/5 are taken
 local PURPOSE, SLOT = 2, 1                      -- use purpose "game", and the control slot of the second player
 local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
-local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0 }
+local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0 }
 __coop = C
 
 ---------------------------------------------------------------- helpers
@@ -76,7 +76,7 @@ local function linked(sys, user)                -- controller the game has assig
     for i = 0, many - 1 do
         local d = list:call("get_Item", i)
         local n = d and d:call("get_NativeDevice")
-        if n and n:call("get_DeviceKind") == 1 then return n:call("get_UniqueId"), many end
+        if n and n:call("get_DeviceKind") == 1 then return n:call("get_UniqueId"), many, d end
     end
     return nil, many
 end
@@ -86,7 +86,8 @@ local function pads()
     if not sys then return end
     local all = connected()
     local u1, n1 = linked(sys, 0)
-    local u2, n2 = linked(sys, 1)
+    local u2, n2, d2 = linked(sys, 1)
+    C.dev = d2 and u2 ~= u1 and hold(d2) or nil
     local ids = {}
     for i, p in ipairs(all) do ids[i] = tostring(p.id) end
     local s = string.format("connected %s; user 1 has %s (%d devices), user 2 has %s (%d devices)", table.concat(ids, ", "), tostring(u1), n1, tostring(u2), n2)
@@ -225,6 +226,21 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerLookAt"):get_method("requestCa
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
 
+---------------------------------------------------------------- the commands of player 2
+-- Each character asks for the commands of its own user, but on PS5 the game ignores that user and reads the first
+-- DualSense it finds, so player 1 would drive both characters. For the second user the same step is done here with
+-- the right device; without one the commands stay empty, because the game has already cleared them.
+local FEED = "updateSub(share.hid.Device, share.hid.Command, System.Boolean)"
+sdk.hook(sdk.find_type_definition("share.hid.Command"):get_method("updateKeyAssign"), function(args)
+    if sdk.to_int64(args[4]) & 0xFFFFFFFF ~= SLOT then return end
+    local keys = sdk.to_managed_object(args[3])
+    if C.dev and keys then
+        try("commands", keys.call, keys, FEED, C.dev, sdk.to_managed_object(args[2]), false)
+        C.fed = C.fed + 1
+    end
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+
 ---------------------------------------------------------------- directions of player 2, relative to camera 2
 local DIR, INTENSITY, HEAD, WHICH = 0x20, 0x60, 0x68, 0x70       -- fields of the behaviour tree action
 local BY_CAMERA, BY_COMMAND = 4, 5
@@ -275,9 +291,7 @@ local function control()
         C.yaw = (C.yaw - dead(r.x) * k * dt) % (2 * pi)
         C.pitch = max(-1.0, min(0.9, C.pitch + dead(r.y) * k * 0.7 * dt))
     end
-    if down & PAD.DOWN ~= 0 and C.p2 then try("bring", bring) end
-    local k = (down & PAD.RIGHT ~= 0 and 1 or 0) - (down & PAD.LEFT ~= 0 and 1 or 0)
-    if k ~= 0 and cam.on and not cam.show then C.mode = (C.mode - 1 + k) % C.modes + 1 log.info("image " .. C.mode) end
+    if down & PAD.STICKS ~= 0 and b & PAD.STICKS == PAD.STICKS and C.p2 then try("bring", bring) log.info("player 2 brought back") end
 end
 
 ---------------------------------------------------------------- second camera
@@ -290,9 +304,12 @@ local function plain(t)
     local p = t:get_parent_type()
     return p ~= nil and p:get_full_name() == "System.Enum"
 end
-local function copy(from, to)                   -- copies the plain settings between two components of the same type
-    local td, k, bad = from:get_type_definition(), 0, 0
-    while td and td:get_full_name() ~= "via.Component" do
+local LISTS = {}
+local function settings(td)                     -- get_X and set_X pairs of a type and its parents, looked up once
+    local key = td:get_full_name()
+    if LISTS[key] then return LISTS[key] end
+    local out = {}
+    while td and td:get_full_name() ~= "via.Component" and td:get_full_name() ~= "System.Object" do
         local get = {}
         for _, m in ipairs(td:get_methods()) do
             local n = m:get_name()
@@ -301,17 +318,61 @@ local function copy(from, to)                   -- copies the plain settings bet
         for _, m in ipairs(td:get_methods()) do
             local n = m:get_name()
             local g = n:sub(1, 4) == "set_" and m:get_num_params() == 1 and get[n:sub(5)]
-            if g and plain(m:get_param_types()[1]) then
-                local ok = pcall(function()
-                    local v = g:call(from)
-                    if v ~= nil then m:call(to, v) k = k + 1 end
-                end)
-                if not ok then bad = bad + 1 end
+            local t = g and m:get_param_types()[1]
+            if t and plain(t) then
+                local tn = t:get_full_name()
+                out[#out + 1] = { g, m, tn:find("ResourceHolder$") and "resource" or not tn:find("^via%.vec") and tn ~= "via.Color", n:sub(5) }
             end
         end
         td = td:get_parent_type()
     end
+    LISTS[key] = out
+    return out
+end
+local function copy(from, to)                   -- copies the plain settings between two objects of the same type
+    local k, bad = 0, 0
+    for _, a in ipairs(settings(from:get_type_definition())) do
+        local ok = pcall(function()
+            local v = a[1]:call(from)
+            if v ~= nil then a[2]:call(to, v) k = k + 1 end
+        end)
+        if not ok then bad = bad + 1 end
+    end
     return k, bad
+end
+local function path(r) return r and tostring(r:call("get_ResourcePath")) or "" end
+local function follow(from, to)                 -- the game changes exposure and color from place to place: pass on what changed
+    for _, a in ipairs(settings(from:get_type_definition())) do
+        if a[3] then
+            local v, w = a[1]:call(from), a[1]:call(to)
+            local new = v ~= w
+            if a[3] == "resource" then new = v ~= nil and path(v) ~= path(w) end
+            if v ~= nil and new then
+                a[2]:call(to, v)
+                C.follows = (C.follows or 0) + 1
+                if C.follows <= 40 then log.info("camera 2 follows " .. a[4] .. ": " .. (a[3] == "resource" and path(v) or tostring(v))) end
+            end
+        end
+    end
+end
+local function color(from, to)                  -- the color grading hangs from LDRPostProcess as an object of its own
+    local a, b = from:call("get_ColorCorrect"), to:call("get_ColorCorrect")
+    if not a or not b or a:read_qword(0x18) == 0 or b:read_qword(0x18) == 0 then log.info("no color correction to copy") return end    -- 0x18: the block that holds the values
+    log.info(string.format("camera 2: color correction, %d settings, %d failed", copy(a, b)))
+    log.info(string.format("color: on %s, tables %s | %s | %s, blend %s, %s", tostring(a:call("get_Enabled")), path(a:call("get_ColorCube0")), path(a:call("get_ColorCube1")), path(a:call("get_ColorCube2")),
+        tostring(a:call("get_ColorCubeBlendRate")), tostring(a:call("get_BlendRate"))))
+    try("linear color", function()
+        local n = a:call("get_LinearParamsCount")
+        log.info("linear color steps: " .. tostring(n))
+        if n > 0 and n <= 8 then
+            b:call("set_LinearParamsCount", n)
+            for i = 0, n - 1 do
+                local v = a:call("getLinearParamsAt(System.UInt32)", i)
+                if v then b:call("setLinearParamsAt(System.UInt32, via.render.ColorCorrectLinearParams)", i, v) end
+            end
+        end
+    end)
+    return a:add_ref(), b:add_ref()
 end
 -- Ray tracing does not support two cameras: each component updates the same character skins from its own
 -- thread and the game crashes. Volumetric fog and lens flares are left out as a precaution.
@@ -333,16 +394,6 @@ local function main_camera()
     if not go then return nil end
     return go, c, comp(go, "via.render.RenderOutput")
 end
--- Effects are added step by step, to find out which ones a second camera accepts.
-local MODES = {
-    { "camera only", {} },
-    { "tones", { ToneMapping = true } },
-    { "tones and color", { ToneMapping = true, LDRPostProcess = true } },
-    { "all but color", nil, { LDRPostProcess = true } },
-    { "all but tones", nil, { ToneMapping = true } },
-    { "everything", nil, {} },
-}
-C.mode, C.modes = 1, #MODES
 local function numbers(tag, c, ro)
     try("numbers of " .. tag, function()
         local t = c:call("get_GameObject"):call("get_Transform")
@@ -355,7 +406,6 @@ local function numbers(tag, c, ro)
     end)
 end
 local function build(mgo, mcam)
-    local mode = MODES[C.mode]
     local go = sdk.find_type_definition("via.GameObject"):get_method("create(System.String, via.Folder)"):call(nil, "re4coop_camera2", mgo:call("get_Folder"))
     cam.go = go:add_ref()
     cam.tr = go:call("get_Transform"):add_ref()
@@ -366,15 +416,21 @@ local function build(mgo, mcam)
     cam.ro = ro:add_ref()
     ro:call("set_RenderOutputID", 2)            -- output 1 is the main camera for the game: it has to stay with player 1
     ro:call("set_Region", rect(0.5, 0, 1, 1))
+    cam.same = {}
     local all, names = mgo:call("get_Components"), {}
     for _, x in ipairs(all and all:get_elements() or {}) do
         local n = x:get_type_definition():get_full_name()
         names[#names + 1] = n
         local s = n:match("^via%.render%.(%w+)$")
-        if s and not SKIP[s] and (mode[2] and mode[2][s] or mode[3] and not mode[3][s]) then
+        if s and not SKIP[s] then
             try("camera 2, " .. s, function()
                 local y = go:call("createComponent(System.Type)", sdk.typeof(n))
                 if y then log.info(string.format("camera 2: %s, %d settings, %d failed", s, copy(x, y))) end
+                if y and s == "ToneMapping" then cam.same[#cam.same + 1] = { x:add_ref(), y:add_ref() } end
+                if y and s == "LDRPostProcess" then
+                    local a, b = color(x, y)
+                    if a then cam.same[#cam.same + 1] = { a, b } end
+                end
             end)
         end
     end
@@ -413,13 +469,15 @@ local function outputs()                        -- for the report: which output 
     log.info("interfaces outside output 1: " .. table.concat(some, " "))
 end
 local function split(on)
-    if on and not (cam.go and cam.mode ~= C.mode) then
+    if on then
         local mgo, mcam, mro = main_camera()
         if not mro then return end
         if cam.go and cam.go:call("get_Valid") ~= true then cam = {} log.info("camera 2 went away with the scene") end
         if cam.fail or not cam.go and (C.n < (C.wait or 0) or not rays_off()) then return end
         if not cam.go then
-            cam.mode = C.mode
+            -- the field of view is horizontal: half the width needs a narrower one to keep the same height
+            local f, wide = mcam:call("get_FOV"), mcam:call("get_AspectRatio")
+            cam.fov = wide > 1.2 and math.deg(2 * math.atan(math.tan(math.rad(f) / 2) / 2)) or f
             local ok, e = pcall(build, mgo, mcam)
             if not ok then
                 cam.fail = true
@@ -433,11 +491,10 @@ local function split(on)
         if mro:call("get_RenderOutputID") ~= 1 then mro:call("set_RenderOutputID", 1) end
         if mro:call("get_Region"):get_field("r") > 0.6 then mro:call("set_Region", rect(0, 0, 0.5, 1)) end
         cam.c:call("set_NearClipPlane", mcam:call("get_NearClipPlane")) cam.c:call("set_FarClipPlane", mcam:call("get_FarClipPlane"))
-        cam.fov = cam.fov or mcam:call("get_FOV")
-        if not cam.on then cam.on = true cam.go:call("set_DrawSelf", true) log.info("screen split, image " .. C.mode .. ": " .. MODES[C.mode][1]) cam.show = C.n + 40 end
+        if not cam.on then cam.on = true cam.go:call("set_DrawSelf", true) C.view = 0.5 log.info("screen split") cam.show = C.n + 40 end
         if cam.show and C.n > cam.show then cam.show = nil if not C.outs then C.outs = true try("outputs", outputs) end numbers("camera 1", mcam, mro) numbers("camera 2", cam.c, cam.ro) end
     elseif cam.on then
-        cam.on = false
+        cam.on, C.view = false, nil
         local _, _, mro = main_camera()
         if mro then mro:call("set_Region", rect(0, 0, 1, 1)) end
         if cam.go:call("get_Valid") == true then cam.ro:call("set_Region", rect(0, 0, 0, 0)) cam.go:call("set_DrawSelf", false) end
@@ -482,8 +539,10 @@ end
 local function report()
     local cm = manager()
     local list = cm:call("get_PlayerContextList")
-    log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; stick %.2f %.2f", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
-        tostring(list and list:call("get_Count")), C.swaps, C.moves, C.looks, C.stolen, C.early or 0, C.x, C.y))
+    local l = C.dev and C.dev:call("get_AxisL")
+    local axis = l and string.format("%.2f %.2f", l.x, l.y) or "none"
+    log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
+        tostring(list and list:call("get_Count")), C.swaps, C.moves, C.looks, C.stolen, C.early or 0, C.fed, C.x, C.y, axis))
 end
 re.on_pre_application_entry("UpdateBehavior", function()
     C.n = C.n + 1
@@ -513,10 +572,14 @@ re.on_pre_application_entry("UpdateBehavior", function()
 end)
 re.on_application_entry("LateUpdateBehavior", function()
     if C.n % 5 == 0 then try("screen", split, C.play == true and C.p1 ~= nil and (S.stage == "ready" or S.stage == "failed")) end
+    if cam.on and cam.same and C.n % 10 == 0 then
+        local p = cam.same[C.n // 10 % #cam.same + 1]
+        if p and cam.go:call("get_Valid") == true and cam.mgo and cam.mgo:call("get_Valid") == true then try("colors", follow, p[1], p[2]) end
+    end
     try("camera 2", aim_camera)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 2. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 3. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
@@ -524,6 +587,6 @@ re.on_frame(function()
     if not cam.on then return end
     imgui.push_font_size(26)
     draw.text("P1", 24, 24, 0xFFFFFFFF)
-    draw.text("P2   image " .. C.mode .. " of " .. C.modes .. (C.pad and "" or "   (second controller missing)") .. (C.p2 and "" or "   (no character)"), 984, 24, 0xFF60FF60)
+    draw.text("P2" .. (C.pad and "" or "   (second controller missing)") .. (C.p2 and "" or "   (no character)"), 984, 24, 0xFF60FF60)
     imgui.pop_font_size()
 end)

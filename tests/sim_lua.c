@@ -166,12 +166,16 @@ static uint64_t f_dev(void *c, uint64_t l) { (void)c; return devs[l == dlist[1]]
 static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == devs[1]]; }
 static uint64_t f_link(void *c, uint64_t s, uint64_t u, uint64_t p) { (void)c; (void)s; given_to[u & 1] = p; return 1; }
 static uint64_t f_button(void) { return calls % 250 > 200 ? 8 : 0; }
+static uint64_t cmd[2], keys;
+static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t last) { (void)c; if (k != keys || d != devs[1] || given_to[1] != pad[1] || to != cmd[1] || (last & 1)) { puts("WRONG CONTROLLER"); bad++; } return 0; }
 static uint64_t look[2];                                    /* a component that has not started yet, and one that has */
 static void coop(void) {                                     /* what the game would call by itself */
     static uint64_t head; if (!asked || !same[T_HEAD]) return;
     if (!act) { head = same[T_HEAD]; act = obj(T_ACT, 0x200); w64(act + 0x68, head); }
     uint32_t which = 4 + (calls & 1); memcpy((void *)(uintptr_t)(act + 0x70), &which, 4); w64(act + 0x20, 0);
     ((void (*)(void *, uint64_t))(void *)(g + 0x23e3620))(ctx, act);
+    if (!keys) { keys = obj(T_KEYS, 0x100); for (int i = 0; i < 2; i++) cmd[i] = obj(T_CMD, 0x100); }
+    for (uint64_t u = 0; u < 2; u++) ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x29de830))(ctx, cmd[u], keys, u);
     float *d = (float *)(uintptr_t)(act + 0x30); double l = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
     if (*(uint8_t *)(uintptr_t)(act + 0x20) && (l < .98 || l > 1.02)) { puts("DIRECTION IS NOT A UNIT VECTOR"); bad++; }
     ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x2338190))(ctx, head, act);
@@ -219,6 +223,7 @@ static void redirect(uint8_t *mt) {
         if (sscanf(f, "%u:%c%u", &m, &k, &v) != 3) break;
         uint64_t x = k == 'o' ? v == T_GO ? the_go : obj(v, 0x1000) : v; void *at = made;
         if (k == 'a') { x = obj(T_ARR, 0x40); w64(x + 0x10, A(types_at) + v * 0x48ull); w64(x + 0x18, 1ull << 32); w64(x + 0x20, obj(v, 0x1000)); }   /* one-element list */
+        if (k == 'o' && v == T_COLOR) w64(x + 0x18, obj(v, 0x100));
         if (k == 's') x = shared(v);
         if (k == 'd') x = obj(T_GO, 0x100);                  /* an object of its own */
         if (k == 'n') at = f_new;
@@ -227,7 +232,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }

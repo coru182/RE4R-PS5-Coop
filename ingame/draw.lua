@@ -319,7 +319,9 @@ end
 local function layers()
     local out, r, b = main_out()
     if not out then return false end
-    local split = out == 1 and (r < 0.9 or b < 0.9)
+    local half = __coop and __coop.view                      -- share of the screen player 1 has while the co-op splits it
+    if half then out, r, b = 1, half, 1 end
+    local split = half ~= nil
     local want = split and { { 1, 0, 0, r, b }, r < 0.9 and { 2, r, 0, 1, 1 } or { 2, 0, b, 1, 1 } } or { { UI.full or 31, 0, 0, 1, 1 } }
     for i = 1, 2 do
         local w, h = want[i], hosts[i]

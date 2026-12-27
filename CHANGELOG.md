@@ -8,4 +8,5 @@
 - Build check that reads data only, before anything is written
 - `re4coop`, first version of the co-op: second character, second controller and split screen
 - `re4coop` 2: fixed a crash the moment the second character received its controller. The body asked a component that had not started yet where to look
+- `re4coop` 3: player 2 walks with its own controller. On PS5 the game reads the first controller for every character, whatever user it asks for. Camera 2 now has the same field of view and color grading as camera 1, and each half has its own label
 - `re4lua`, a self test that puts everything back and detaches
