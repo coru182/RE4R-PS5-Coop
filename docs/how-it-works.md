@@ -36,7 +36,7 @@ The engine keeps a table with one entry per frame stage (`UpdateBehavior`, `Late
 - **Player 2** is a second playable character requested from the game's own `CharacterManager`, with its own context id, and assigned to the second control slot, so it reads the second controller natively.
 - **The camera** of player 1 is protected: when player 2's head asks for the main camera controller, it gets none. Its movement and look directions are rewritten to follow camera 2.
 - **The player list** is rebuilt by the game every frame, and its first entry is treated as the player. If player 2 lands there, both entries are swapped.
-- **The split** gives each camera its own render output and half of the screen. Interfaces are moved to player 1's output. Cutscenes, shops and the inventory go back to full screen.
+- **The split** gives each camera its own render output and half of the screen. Output 1 defines the game's main camera and carries its interfaces, so it stays with player 1. Cutscenes, shops and the inventory go back to full screen.
 - **Ray tracing** has to be off: with two cameras, both passes update the same character skins at the same time.
 
 ## Drawing

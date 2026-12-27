@@ -319,8 +319,8 @@ end
 local function layers()
     local out, r, b = main_out()
     if not out then return false end
-    local split = out == 2 and (r < 0.9 or b < 0.9)
-    local want = split and { { 2, 0, 0, r, b }, r < 0.9 and { 1, r, 0, 1, 1 } or { 1, 0, b, 1, 1 } } or { { UI.full or 31, 0, 0, 1, 1 } }
+    local split = out == 1 and (r < 0.9 or b < 0.9)
+    local want = split and { { 1, 0, 0, r, b }, r < 0.9 and { 2, r, 0, 1, 1 } or { 2, 0, b, 1, 1 } } or { { UI.full or 31, 0, 0, 1, 1 } }
     for i = 1, 2 do
         local w, h = want[i], hosts[i]
         if h and h.go:call("get_Valid") ~= true then hosts[i], h = nil, nil end

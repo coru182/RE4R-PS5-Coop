@@ -315,17 +315,21 @@ local function main_camera()
     local v = native("get_MainView")
     local c = v and v:call("get_PrimaryCamera")
     local go = c and c:call("get_GameObject")
-    if not go or (cam.go and addr(go) == addr(cam.go)) then return nil end
+    if cam.go and (not go or addr(go) == addr(cam.go)) then      -- never take camera 2 for the main one
+        if cam.mgo and cam.mgo:call("get_Valid") == true then return cam.mgo, cam.mcam, cam.mro end
+        return nil
+    end
+    if not go then return nil end
     return go, c, comp(go, "via.render.RenderOutput")
 end
 -- Effects are added step by step, to find out which ones a second camera accepts.
 local MODES = {
     { "camera only", {} },
-    { "tone mapping", { ToneMapping = true } },
-    { "tone mapping and color", { ToneMapping = true, LDRPostProcess = true } },
-    { "all but tone mapping and color", nil, { ToneMapping = true, LDRPostProcess = true } },
+    { "tones", { ToneMapping = true } },
+    { "tones and color", { ToneMapping = true, LDRPostProcess = true } },
+    { "all but color", nil, { LDRPostProcess = true } },
+    { "all but tones", nil, { ToneMapping = true } },
     { "everything", nil, {} },
-    { "camera only, placed on camera 1", {} },
 }
 C.mode, C.modes = 1, #MODES
 local function numbers(tag, c, ro)
@@ -349,7 +353,7 @@ local function build(mgo, mcam)
     log.info(string.format("camera 2: %d settings, %d failed", copy(mcam, c)))
     local ro = go:call("createComponent(System.Type)", sdk.typeof("via.render.RenderOutput"))
     cam.ro = ro:add_ref()
-    ro:call("set_RenderOutputID", 1)
+    ro:call("set_RenderOutputID", 2)            -- output 1 is the main camera for the game: it has to stay with player 1
     ro:call("set_Region", rect(0.5, 0, 1, 1))
     local all, names = mgo:call("get_Components"), {}
     for _, x in ipairs(all and all:get_elements() or {}) do
@@ -386,24 +390,16 @@ local function rays_off()                       -- true once ray tracing is off 
     end
     return v == 0 and (rays.n == 0 or C.n - rays.t > 45)
 end
-local moved = {}                                -- interfaces that would have been drawn on player 2's half
-local function interfaces(on)
-    if not on then
-        for _, g in pairs(moved) do pcall(g.call, g, "set_RenderOutputID", 1) end
-        moved = {}
-        return
-    end
+local function outputs()                        -- for the report: which output each interface uses (31 = both halves)
     local sc = native("get_CurrentScene")
-    local all = sc and sc:call("findComponents(System.Type)", sdk.typeof("via.gui.GUI"))
+    local all, k, some = sc and sc:call("findComponents(System.Type)", sdk.typeof("via.gui.GUI")), {}, {}
     for _, g in ipairs(all and all:get_elements() or {}) do
-        if g:call("get_RenderOutputID") == 1 then
-            local go = g:call("get_GameObject")
-            if go and not tostring(go:call("get_Name")):find("re4coop", 1, true) then
-                g:call("set_RenderOutputID", 2)
-                moved[addr(g)] = g:add_ref()
-            end
-        end
+        local id, go = g:call("get_RenderOutputID"), g:call("get_GameObject")
+        k[id] = (k[id] or 0) + 1
+        if id ~= 1 and go and #some < 30 then some[#some + 1] = tostring(go:call("get_Name")) .. "=" .. tostring(id) end
     end
+    for id, n in pairs(k) do log.info("interfaces on output " .. tostring(id) .. ": " .. n) end
+    log.info("interfaces outside output 1: " .. table.concat(some, " "))
 end
 local function split(on)
     if on and not (cam.go and cam.mode ~= C.mode) then
@@ -422,24 +418,18 @@ local function split(on)
                 return
             end
         end
-        local id = mro:call("get_RenderOutputID")
-        if id ~= 2 then
-            cam.mro, C.main_id = mro:add_ref(), id
-            mro:call("set_RenderOutputID", 2)
-        end
+        if not cam.mro then cam.mgo, cam.mcam, cam.mro = mgo:add_ref(), mcam:add_ref(), mro:add_ref() end
+        if mro:call("get_RenderOutputID") ~= 1 then mro:call("set_RenderOutputID", 1) end
         if mro:call("get_Region"):get_field("r") > 0.6 then mro:call("set_Region", rect(0, 0, 0.5, 1)) end
         cam.c:call("set_NearClipPlane", mcam:call("get_NearClipPlane")) cam.c:call("set_FarClipPlane", mcam:call("get_FarClipPlane"))
         cam.fov = cam.fov or mcam:call("get_FOV")
         if not cam.on then cam.on = true cam.go:call("set_DrawSelf", true) log.info("screen split, image " .. C.mode .. ": " .. MODES[C.mode][1]) cam.show = C.n + 40 end
-        if cam.show and C.n > cam.show then cam.show = nil numbers("camera 1", mcam, mro) numbers("camera 2", cam.c, cam.ro) end
-        if C.n % 90 == 0 or not cam.gui then cam.gui = true interfaces(true) end
+        if cam.show and C.n > cam.show then cam.show = nil if not C.outs then C.outs = true try("outputs", outputs) end numbers("camera 1", mcam, mro) numbers("camera 2", cam.c, cam.ro) end
     elseif cam.on then
-        cam.on, cam.gui = false, false
+        cam.on = false
         local _, _, mro = main_camera()
-        mro = mro or cam.mro
-        if mro then mro:call("set_Region", rect(0, 0, 1, 1)) mro:call("set_RenderOutputID", C.main_id or 1) end
+        if mro then mro:call("set_Region", rect(0, 0, 1, 1)) end
         if cam.go:call("get_Valid") == true then cam.ro:call("set_Region", rect(0, 0, 0, 0)) cam.go:call("set_DrawSelf", false) end
-        interfaces(false)
         log.info("full screen")
         if cam.go:call("get_Valid") == true then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, cam.go) end
         cam = {}
@@ -456,10 +446,6 @@ local function aim_camera()
         if not mt then return end
         local z = mt:call("get_AxisZ")
         C.yaw, C.pitch = math.atan(-z.x, -z.z), -0.12
-    end
-    if C.mode == 6 then
-        if mt then cam.tr:call("set_Position", mt:call("get_Position")) cam.tr:call("set_Rotation", mt:call("get_Rotation")) end
-        return
     end
     local p = who:call("get_Position")
     local want = C.aim and 1.05 or 2.1
