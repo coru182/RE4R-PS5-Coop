@@ -1,0 +1,275 @@
+/* Simulated game for re4lua. A thread calls the function with known arguments and checks that
+ * nothing changes: registers, xmm, stack. With EBOOT it loads the real game data.
+ * With LIVE (tdb_live.bin) it runs real game functions on objects built here.
+ * MODE: ok | hit | exception | noplayer | nomem | lowmem | other | dirty | nofunc */
+#include <dlfcn.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <ucontext.h>
+#include "image.h"
+#include "game_version.h"
+static uint8_t *g;
+static const char *mode = "ok";
+static volatile unsigned long calls, bad, blows;
+static void *m_mmap(void *a, size_t n, int p, int f, int fd, long o) {
+    if (f != 0x1002 || fd != -1 || p != 3 || a) bad++;
+    if (!strcmp(mode, "nomem") || (!strcmp(mode, "lowmem") && n > (16u << 20))) return MAP_FAILED;
+    char *r = mmap(NULL, n + 0x4000, p, MAP_PRIVATE | MAP_ANONYMOUS, fd, o);   /* 16 KB pages like the console */
+    return (void *)(((uintptr_t)r + 0x3fff) & ~0x3fffull);
+}
+/* ---- fake objects shaped like the real ones */
+static uint64_t ctx[64], frame[16], mapped;
+static uint8_t *types_at;
+static void w64(uint64_t a, uint64_t v) { memcpy((void *)(uintptr_t)a, &v, 8); }
+static uint64_t A(const void *p) { return (uint64_t)(uintptr_t)p; }
+static uint64_t obj(uint32_t type, size_t n) { uint64_t *vt = calloc(4, 8), *o = calloc(1, n); vt[1] = A(types_at) + type * 0x48ull; o[0] = A(vt + 1); o[1] = 1; return A(o); }
+static uint32_t *hp;
+static int *cm_count;
+static uint64_t cond_slot, cond, hpc2, the_go;
+#include "sim_types.h"
+/* Engine parts: reference counter, thread context, resources and frame stages. */
+static volatile long taken, given, res_made;
+static uint8_t *entries;
+static __thread void *my_ctx;
+static void e_ref(uint64_t o) { int *r = (int *)(uintptr_t)(o + 8); if (__atomic_fetch_add(r, 0, 5) < 0) *r = 1; __atomic_fetch_add(r, 1, 5); __atomic_fetch_add(&taken, 1, 5); }
+static void e_rel(uint64_t o) { int *r = (int *)(uintptr_t)(o + 8); if (__atomic_sub_fetch(r, 1, 5) < 0) { puts("OVER-RELEASED"); bad++; } __atomic_fetch_add(&given, 1, 5); }
+static void *e_ctx(uint64_t vm, int k) { if (vm != 0x51D || k != -1) bad++; return my_ctx; }
+static uint64_t e_res(uint64_t mgr, uint64_t info, const uint16_t *p) { if (mgr != 0x20000 || !info || !p[0]) bad++; res_made++; return A(calloc(1, 64)); }
+static void jump(uint64_t off, void *to) { uint8_t c[12] = {0x48, 0xB8}; memcpy(c + 2, &to, 8); c[10] = 0xFF; c[11] = 0xE0; memcpy(g + off, c, 12); }
+static volatile unsigned long moments;
+static int inside;
+static uint16_t heap0[16];
+static void e_begin(void *c) { (void)c; if (inside++) bad++; }
+static void e_end(void *c) { if (--inside || ((int *)c)[0x1e] || ((int *)c)[0x1f]) bad++; }
+static void e_locals(void *c) { (void)c; if (inside != 1) bad++; }
+static void e_moment(void *e) { (void)e; moments++; }
+static void motor(uint64_t app) {
+    /* the game's wrapper table: filled in by the loader, so it is supplied separately */
+    char fn[300]; snprintf(fn, sizeof fn, "%s/wrappers.bin", getenv("OUT"));
+    FILE *ft = fopen(fn, "rb"); static uint64_t tb[10839];
+    if (!ft || fread(tb, 8, 10839, ft) != 10839) { puts("wrappers.bin is missing"); _exit(96); }
+    fclose(ft);
+    for (uint64_t i = 1; i < 10839; i++) w64(A(g) + 0xc7d48f0 + i * 8, tb[i] + A(g));
+    jump(0x69d4280, e_ref); jump(0x69d46b0, e_rel); jump(0x69d4100, e_ctx); jump(0x6a1e1d0, e_res);
+    jump(0x69fe490, e_begin); jump(0x69fe4d0, e_end); jump(0x69ff150, e_locals);
+    w64(A(g) + 0x10f1e680, 0x51D); w64(A(g) + 0x10f1e630, 0x20000);
+    for (uint8_t *p = g + 0xadd0000; p < g + 0xc0c0000; p++) if (!p[-1] && !strncmp((char *)p, "via.motion.MotionBankResource", 30)) { uint64_t *ti = calloc(12, 8), *l = calloc(4, 8); ti[4] = A(p); l[0] = l[1] = A(ti); w64(A(g) + 0x10f79e18, A(l)); w64(A(g) + 0x10f79e20, 2); break; }
+    static const char *const n[] = {"UpdateBehavior", "UpdateMotion", "UpdateConstraintsBegin", "LateUpdateBehavior", "BeginRendering", "EndRendering"};
+    jump(UPDATE_AT + 0x40, e_moment);
+    entries = (uint8_t *)(uintptr_t)app + 0x700;
+    for (int i = 0; i < 6; i++) {
+        uint8_t *e = entries + (40 + i * 7) * 0xD0; char *s = NULL; size_t l = strlen(n[i]) + 1;
+        for (uint8_t *p = g + 0xadd0000; p < g + 0xc0c0000 && !s; p++) if (p[-1] == 0 && !memcmp(p, n[i], l)) s = (char *)p;
+        if (!s) { printf("name not found %s\n", n[i]); bad++; }
+        w64(A(e) + 8, A(g) + UPDATE_AT + 0x40); w64(A(e) + 0x18, A(s));
+        if (i == 3) {                                        /* one registered as a C++ virtual method */
+            uint64_t *vt = calloc(8, 8), *o = calloc(4, 8); vt[5] = A(g) + UPDATE_AT + 0x40; o[1] = A(vt);
+            w64(A(e), A(o)); w64(A(e) + 0x10, 8); w64(A(e) + 8, 5 * 8 + 1);
+        }
+    }
+}
+static void objects(void) {
+    types_at = g + TDB_AT + 0; uint64_t off; memcpy(&off, g + TDB_AT + 0x60, 8); types_at += off;
+    static const uint32_t with[] = {T_HPC, T_CM};            /* fields start at 0x10 */
+    for (int i = 0; i < 2; i++) { uint64_t *vt = calloc(4, 8); vt[0] = 0x10; vt[1] = A(types_at) + with[i] * 0x48ull; w64(A(types_at) + with[i] * 0x48ull + 0x40, A(vt + 1)); }
+    uint64_t hpc = obj(T_HPC, 0x200); hp = (uint32_t *)(uintptr_t)(hpc + 0x10); hp[0] = 1200; hp[1] = 1200;
+    hpc2 = obj(T_HPC, 0x200); *(int *)(uintptr_t)(hpc2 + 0x10) = 1000;
+    uint64_t name = obj(T_STR, 64); uint32_t len = 6; memcpy((void *)(uintptr_t)(name + 0x10), &len, 4);
+    static const uint16_t txt[] = {'p','l',0xF1,0xD83D,0xDE00,'0'}; memcpy((void *)(uintptr_t)(name + 0x14), txt, 12);
+    static uint64_t guard = 0x1234567890ull;                 /* stack protector: set by the system on console */
+    w64(A(g) + 0xc70ea38, A(&guard));
+    /* "exception": get_DefaultHitPoint records an error in the context, as the game does */
+    static const uint8_t thr[] = {0x48,0x8B,0x47,0x50, 0x48,0x89,0x70,0x18, 0x31,0xC0, 0xC3};
+    if (!strcmp(mode, "exception")) memcpy(g + 0x430b60, thr, sizeof thr);
+    uint64_t tr = obj(T_TR, 0x400), go = obj(T_GO, 0x100);
+    float pos[4] = {1.25f, -2.5f, 33.75f, 0}; memcpy((void *)(uintptr_t)(tr + 0x30), pos, 16); (void)tr;
+    the_go = go; w64(go + 0x20, 1); w64(go + 0x30, name);
+    cond = obj(T_COND, 0x1000); memcpy((void *)(uintptr_t)(cond + 0x60), pos, 12); w64(cond + 0x148, hpc);
+    uint64_t up = A(calloc(1, 64)); w64(up + 0x10, go); w64(cond + 0x258, up);
+    uint64_t cm = obj(T_CM, 0x400), list = obj(T_LIST, 0x40), arr = obj(T_ARR, 0x40), slots = obj(T_ARR, 0x40);
+    w64(arr + 0x10, A(types_at) + T_COND * 0x48ull); w64(arr + 0x18, 1ull << 32); cond_slot = arr + 0x20;
+    w64(slots + 0x10, A(types_at) + T_COND * 0x48ull); w64(slots + 0x18, 3ull << 32);
+    w64(list + 0x10, arr); w64(cm + 0x20, slots); w64(cm + 0x90, list); w64(cm + 0x98, obj(T_LIST, 0x40)); w64(cm + 0x40, obj(T_PM, 0x100));
+    cm_count = (int *)(uintptr_t)(list + 0x18);
+    w64(A(g) + 0x10f68b20, cm);                              /* CharacterManager.get_Instance */
+    uint64_t app = A(calloc(1, 0x40000)), sm = A(calloc(1, 0x1000)), scene = obj(T_SCENE, 0x181000);
+    w64(sm + 0x90, scene);
+    motor(app);
+    w64(A(g) + 0x10f1e640, app); w64(A(g) + 0x10f1e648, sm);
+}
+/* Another character keeps getting hit from another thread while Lua works. */
+static uint64_t ctx2[64], frame2[16];
+static void *fight(void *x) {
+    (void)x;
+    ctx2[0x50 / 8] = A(frame2);
+    void (*dmg)(void *, uint64_t, int) = (void *)(g + 0x8170a0);
+    int *h = (int *)(uintptr_t)(hpc2 + 0x10);
+    for (;; blows++) {
+        h[1] = 1000;
+        dmg(ctx2, hpc2, 7);
+        if (h[1] != 993 || frame2[3]) bad++;                 /* hooks must not change other characters' hits */
+        usleep(300);
+    }
+    return NULL;
+}
+/* Game functions that need the running engine: replaced here. */
+static uint64_t str_new(size_t n) { uint64_t o = obj(T_STR, 0x18 + n * 2); uint32_t k = (uint32_t)n; memcpy((void *)(uintptr_t)(o + 0x10), &k, 4); uint16_t *w = (uint16_t *)(uintptr_t)(o + 0x14); for (size_t i = 0; i < n; i++) w[i] = ' '; return o; }
+static uint64_t f_char(void *c, uint64_t ch) { (void)c; uint64_t o = str_new(1); *(uint16_t *)(uintptr_t)(o + 0x14) = (uint16_t)ch; return o; }
+static uint64_t f_pad(void *c, uint64_t t, int64_t n) { (void)c; (void)t; return str_new((size_t)(int)n); }
+static uint64_t f_sub(void *c, uint64_t t, int64_t n) { (void)c; (void)t; (void)n; return str_new(0); }
+static uint64_t f_same(void *c, uint64_t t) { (void)c; return t; }
+static uint64_t f_tname(void *c, uint64_t t) { (void)c; (void)t; static const char n[] = "via.GameObject"; uint64_t o = str_new(sizeof n - 1); for (size_t i = 0; i < sizeof n - 1; i++) ((uint16_t *)(uintptr_t)(o + 0x14))[i] = (uint16_t)n[i]; return o; }
+static uint64_t f_nada(void) { return 0; }
+static uint32_t new_type;
+static uint64_t f_new(void) { uint64_t o = obj(new_type, 0x200); *(int *)(uintptr_t)(o + 8) = -1; w64(o + 0x10, A(g) + 0xbfc70da); w64(o + 0x50, 0x42003); return o; }   /* +0x10: the fixed empty string the real constructor sets */
+/* The real addChild rule (0x22ff3f0): neither the same child nor two siblings with the same name. */
+static volatile long kids, refused;
+static volatile long prios, badprio;
+static uint64_t f_prio(void *c, uint64_t o, uint64_t p) { (void)c; prios++; if ((p & 0xFFFF) == 0 || (p & 0xFFFF) > 0x1FFF) badprio++; uint16_t v = (uint16_t)p; memcpy((void *)(uintptr_t)(o + 0x4a), &v, 2); return 0; }
+static uint64_t f_addchild(void *c, uint64_t view, uint64_t o) {
+    static uint64_t v[4096], k[4096]; (void)c;
+    uint64_t a; memcpy(&a, (void *)(uintptr_t)(o + 0x10), 8); if (!a) a = A(g) + 0xbfc70da;
+    for (long i = 0; i < kids; i++) if (v[i] == view) {
+        uint64_t b; memcpy(&b, (void *)(uintptr_t)(k[i] + 0x10), 8); if (!b) b = A(g) + 0xbfc70da;
+        const uint16_t *x = (void *)(uintptr_t)a, *y = (void *)(uintptr_t)b;
+        while (*x && *x == *y) x++, y++;
+        if (k[i] == o || *x == *y) { refused++; return 0; }
+    }
+    if (kids < 4096) { v[kids] = view; k[kids] = o; kids++; e_ref(o); }
+    return 1;
+}
+static void spare(uint8_t *real, uint64_t at, int deep) {
+    if (at >= TEXT_END || real[at] || !deep) return;
+    real[at] = 1;
+    for (uint64_t i = at; i < at + 0x180; i++) if ((g[i] & 0xFE) == 0xE8) { int32_t d; memcpy(&d, g + i + 1, 4); spare(real, i + 5 + (int64_t)d, deep - 1); }
+}
+/* Replacement functions live far away: they are reached through a jump placed right after the executable. */
+static uint8_t *stub;
+static void point(uint8_t *mt, uint32_t m, void *f) {
+    jump((uint64_t)(stub - g), f);
+    int32_t e = (int32_t)((int64_t)(stub - g) - (int64_t)ENC_BASE); stub += 16;
+    memcpy(mt + m * 12ull + 8, &e, 4);
+}
+static void redirect(uint8_t *mt) {
+    static const uint8_t nada[] = {0xB8,0,0,0,0,0x0F,0x1F,0x00,0xC3};
+    uint8_t *real = calloc(1, 0xadd0000), *keep = calloc(1, 0xadd0000);      /* also what those functions call internally */
+    stub = g + 0x111e0000; jump((uint64_t)(stub - g), f_nada);
+    int32_t zero = (int32_t)((int64_t)(stub - g) - (int64_t)ENC_BASE); stub += 16;
+    for (char *r = getenv("REAL"); r && *r; r = strchr(r, ',') ? strchr(r, ',') + 1 : "") { uint64_t a = strtoull(r, NULL, 16); keep[a] = 1; spare(real, a, 5); }
+    keep[UPDATE_AT] = 1;
+    for (uint32_t i = 0; i < N_METH; i++) {
+        int32_t e; memcpy(&e, mt + i * 12ull + 8, 4);
+        if (!e) continue;
+        uint64_t v = ENC_BASE + (int64_t)e;
+        if (v >= TEXT_END || keep[v]) continue;
+        /* the rest stay in place, empty: they can be hooked, and shared ones remain shared */
+        if (real[v]) memcpy(mt + i * 12ull + 8, &zero, 4); else memcpy(g + v, nada, sizeof nada);
+    }
+    const struct { uint32_t m; void *f; } to[] = {{M_CHAR, f_char}, {M_PAD, f_pad}, {M_SUB, f_sub}, {M_STR, f_same}, {M_TNAME, f_tname}};
+    for (size_t j = 0; j < 5; j++) if (to[j].m) point(mt, to[j].m, to[j].f);
+    /* FIXED: "method:oTYPE" always the same object, "vN" a number, "nTYPE" a new object each time (local) */
+    uint8_t *made = mmap(NULL, 65536, 7, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    for (char *f = getenv("FIXED"); f && *f; f = strchr(f, ',') ? strchr(f, ',') + 1 : NULL) {
+        unsigned m, v; char k;
+        if (sscanf(f, "%u:%c%u", &m, &k, &v) != 3) break;
+        uint64_t x = k == 'o' ? v == T_GO ? the_go : obj(v, 0x1000) : v; void *at = made;
+        if (k == 'a') { x = obj(T_ARR, 0x40); w64(x + 0x10, A(types_at) + v * 0x48ull); w64(x + 0x18, 1ull << 32); w64(x + 0x20, obj(v, 0x1000)); }   /* one-element list */
+        if (k == 'n') { new_type = v; at = f_new; }
+        else if (k == 'h') at = f_addchild;
+        else if (k == 'p') at = f_prio;
+        else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
+        point(mt, m, at);
+    }
+    uint64_t *all = calloc(N_TYPES, 8), one = obj(T_RT, 0x100);
+    for (uint32_t i = 0; i < N_TYPES; i++) all[i] = one;
+    w64(A(g) + 0x10f68d00, A(all));
+}
+static void load_live(const char *p) {
+    DumpHeader h; FILE *f = fopen(p, "rb");
+    if (!f || fread(&h, sizeof h, 1, f) != 1) { puts("could not open LIVE"); _exit(97); }
+    uint8_t *t = g + TDB_AT;
+    if (fread(t, 1, h.size, f) != h.size) _exit(97);
+    fclose(f); mapped = h.mapbase;
+    for (unsigned o = 0x58; o <= 0xE0; o += 8) { uint64_t v; memcpy(&v, t + o, 8); if (v >= h.tdb) { v -= h.tdb; memcpy(t + o, &v, 8); } }
+    uint64_t mo, to; memcpy(&mo, t + 0x70, 8); memcpy(&to, t + 0x60, 8);
+    for (uint32_t i = 0; i < N_TYPES; i++) memset(t + to + i * 0x48ull + 0x40, 0, 8);
+    objects();
+    redirect(t + mo);
+}
+static void *loop(void *x) {
+    (void)x;
+    double (*f)(long, long, long, long, long, long, double, double) = (void *)(g + UPDATE_AT);
+    my_ctx = ctx; ctx[0x60 / 8] = A(heap0);
+    ctx[0x50 / 8] = A(frame);
+    long c = (long)A(ctx);
+    for (long i = 1;; i++) {
+        double r = f(c, 2, 3, 4, 5, 6, 1.5, i);
+        if (r != (double)(c + 20) + 1.5 + i) bad++;
+        if (frame[3]) { bad++; frame[3] = 0; }          /* the core must clean up its own exceptions */
+        if (cond_slot && i == 1500 && strcmp(mode, "noplayer")) { w64(cond_slot, cond); *cm_count = 1; }
+        if (hp && i == 2400 && !strcmp(mode, "blow")) ((void (*)(void *, uint64_t, int))(void *)(g + 0x8170a0))(ctx, A(hp) - 0x10, 350);
+        for (int k = 0; entries && k < 6; k++) { uint8_t *e = entries + (40 + k * 7) * 0xD0; uint64_t f, o, adj; memcpy(&f, e + 8, 8); memcpy(&o, e, 8); memcpy(&adj, e + 0x10, 8); o += adj;
+            if (f & 1) memcpy(&f, (void *)(uintptr_t)(*(uint64_t *)(uintptr_t)o + f - 1), 8);       /* the engine calls it this way */
+            ((void (*)(void *))(uintptr_t)f)((void *)(uintptr_t)o); }
+        calls++;
+        usleep(4000);
+    }
+    return NULL;
+}
+static void crash(int s, siginfo_t *si, void *u) { ucontext_t *c = u; printf("CRASH signal %d addr %p rip game+0x%llx\n", s, si->si_addr, (unsigned long long)(c->uc_mcontext.gregs[REG_RIP] - (long long)g)); for (int i = 0; i < 40; i++) { uint64_t v = ((uint64_t *)c->uc_mcontext.gregs[REG_RSP])[i]; if (v > A(g) && v < A(g) + TEXT_END) printf(" stack %x game+0x%llx\n", i * 8, (unsigned long long)(v - A(g))); } fflush(stdout); _exit(98); }
+static double body(long a, long b, long c, long d, long e, long f, double x, double y) { return (double)(a + b + c + d + e + f) + x + y; }
+static void init(void) {
+    if (g) return;
+    if (getenv("MODE")) mode = getenv("MODE");
+    struct sigaction sa = {0}; sa.sa_sigaction = crash; sa.sa_flags = SA_SIGINFO; sigaction(SIGSEGV, &sa, 0); sigaction(SIGILL, &sa, 0); sigaction(SIGBUS, &sa, 0); sigaction(SIGTRAP, &sa, 0);
+    g = mmap(NULL, 0x11400000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    Image im;
+    if (getenv("EBOOT") && !image_load(&im, getenv("EBOOT"))) { for (int i = 0; i < im.n; i++) if (im.seg[i].va < 0x111d0000) memcpy(g + im.seg[i].va, im.seg[i].data, im.seg[i].size); image_free(&im); }
+    if (getenv("LIVE")) load_live(getenv("LIVE"));
+    uint8_t *t = g + TDB_AT;
+    uint32_t h[5] = {0x424454, 71, 0, N_TYPES, N_METH};
+    if (!strcmp(mode, "other")) h[3]++;
+    if (!strcmp(mode, "original")) memset(g + MARK_AT, 0, 16);
+    memcpy(t, h, sizeof h);
+    uint64_t tab; memcpy(&tab, t + 0x70, 8);
+    if (!tab) { tab = 0x100; memcpy(t + 0x70, &tab, 8); }
+    uint64_t go = (uint64_t)(uintptr_t)body;
+    /* same prologue as the real function; then calls body with the arguments intact */
+    uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
+    memcpy(code + 10, &go, 8); memcpy(g + UPDATE_AT, code, sizeof code);
+    if (!strcmp(mode, "dirty")) g[SLOT_AT] = 9;
+    pthread_t p; pthread_create(&p, NULL, loop, NULL);
+    if (hpc2 && strcmp(mode, "exception")) pthread_create(&p, NULL, fight, NULL);
+}
+int plat_games(Proc *o, int max) { (void)max; init(); o->pid = 5; strcpy(o->title, "PPSA04288"); return 1; }
+uint64_t plat_mapbase(int pid) { (void)pid; return (uint64_t)(uintptr_t)g; }
+int plat_regions(int p, Region *o, int m) { (void)p; (void)o; (void)m; return -1; }
+bool plat_read(int pid, uint64_t a, void *b, size_t n) { (void)pid; memcpy(b, (void *)(uintptr_t)a, n); return true; }
+bool plat_peek(int pid, uint64_t a, void *b, size_t n) { return plat_read(pid, a, b, n); }
+int plat_write(int how, int pid, uint64_t a, const void *b, size_t n) {
+    (void)pid;
+    if (how != 3) return 1;
+    if ((a & 4095) + n > 4096) return -110;
+    if (n == 8) __atomic_store_n((uint64_t *)(uintptr_t)a, *(const uint64_t *)b, __ATOMIC_SEQ_CST); else memcpy((void *)(uintptr_t)a, b, n);
+    return 0;
+}
+uint64_t plat_sym(int pid, const char *n) {
+    (void)pid;
+    if (!strcmp(n, "mmap")) return (uint64_t)(uintptr_t)m_mmap;
+    if (!strcmp(mode, "nofunc") && !strcmp(n, "strtod")) return 0;
+    static void *lm;
+    if (!lm) lm = dlopen("libm.so.6", RTLD_NOW | RTLD_GLOBAL);
+    void *f = dlsym(RTLD_DEFAULT, n);
+    return (uint64_t)(uintptr_t)(f ? f : dlsym(lm, n));
+}
+int plat_exec(int pid, uint64_t a, size_t n) { (void)pid; return mprotect((void *)(uintptr_t)a, n, 7); }
+int plat_protection(int p, uint64_t a) { (void)p; (void)a; return 7; }
+const char *plat_reader(void) { return "sim"; }
+uint32_t plat_firmware(void) { return 0x14230000; }
+void plat_notify(const char *m) { printf("[notify] %s\n", m); if (g) { printf("game calls %lu, other hits %lu, damaged %lu, stages %lu, retained %ld, released %ld, resources %ld\n", calls, blows, bad, moments, taken, given, res_made); printf("children %ld, rejected %ld, priorities %ld, invalid %ld\n", kids, refused, prios, badprio); if (bad) _exit(99); } }
+const char *plat_dir(void) { return getenv("OUT"); }

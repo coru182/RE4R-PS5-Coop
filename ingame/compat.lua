@@ -1,0 +1,1 @@
+-- Runs before everything else. RE4 needs no adjustments of its own yet.

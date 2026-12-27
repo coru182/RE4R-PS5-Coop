@@ -1,0 +1,15 @@
+/build/
+/re4host
+/re4list
+/relocate_pc
+/re4*_pc
+*.elf
+__pycache__/
+
+# Never commit game files, memory snapshots or third-party mod files.
+*.bin
+*.zip
+/mod/
+/data/
+/datos/
+core_report.txt
