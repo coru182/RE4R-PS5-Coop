@@ -165,15 +165,48 @@ static uint64_t f_devs(void *c, uint64_t s, uint64_t u) { (void)c; (void)s; retu
 static uint64_t f_dev(void *c, uint64_t l) { (void)c; return devs[l == dlist[1]]; }
 static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == devs[1]]; }
 static uint64_t f_link(void *c, uint64_t s, uint64_t u, uint64_t p) { (void)c; (void)s; given_to[u & 1] = p; return 1; }
-static uint64_t f_button(void) { return calls % 250 > 200 ? 8 : 0; }
+static uint64_t f_button(void) { return calls % 250 > 200 ? 8 : calls % 250 > 100 ? 512 : 0; }
 static uint64_t cmd[2], keys;
 static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t last) { (void)c; if (k != keys || d != devs[1] || given_to[1] != pad[1] || to != cmd[1] || (last & 1)) { puts("WRONG CONTROLLER"); bad++; } return 0; }
+/* menus: interface 9 is always open, 53 (pause) from time to time */
+static uint64_t f_open(void *c, uint64_t m, uint64_t k) { (void)c; (void)m; k = (uint32_t)k; return k == 9 || (k == 53 && calls % 1200 > 1000); }
+/* inventories: player 1 carries two items, player 2 must receive copies of them */
+static uint64_t cases[2], items[2], twins[2], equipped;
+static int copies;
+static uint64_t f_case(void) { static int n; for (int i = 0; i < 2; i++) if (!cases[i]) cases[i] = obj(T_CASE, 0x200); return cases[n++ != 0]; }
+static uint64_t f_save(void) {
+    uint64_t s = obj(T_SAVE, 0x100), a = obj(T_ARR, 0x60); w64(s + 0x38, a);
+    w64(a + 0x10, A(types_at) + T_SLOT * 0x48ull); w64(a + 0x18, 3ull << 32);          /* the third slot is empty */
+    for (int i = 0; i < 2; i++) { uint64_t e = obj(T_SLOT, 0x40); items[i] = obj(T_WEAPON, 0x80); w64(e + 0x10, items[i]); w64(a + 0x20 + i * 8, e); }
+    return s;
+}
+static uint64_t f_twin(void *c, uint64_t x) { (void)c; if (x != items[copies & 1]) { puts("WRONG ITEM"); bad++; } return twins[copies++ & 1] = obj(T_WEAPON, 0x80); }
+static uint64_t f_apply(void *c, uint64_t to, uint64_t s) {
+    uint64_t a = *(uint64_t *)(uintptr_t)(s + 0x38); (void)c;
+    for (int i = 0; i < 2; i++) if (*(uint64_t *)(uintptr_t)(*(uint64_t *)(uintptr_t)(a + 0x20 + i * 8) + 0x10) != twins[i] || !twins[i]) { puts("ITEM NOT COPIED"); bad++; }
+    if (to != cases[1]) { puts("WRONG INVENTORY"); bad++; }
+    return 0;
+}
+static uint64_t f_equip(void) { equipped++; return 0; }
+static void shoot(uint64_t head) {                           /* what aiming and firing would call */
+    static uint64_t shot, gun, bomb; static float out[8] __attribute__((aligned(16)));
+    if (!shot) { shot = obj(T_SHOT, 0x200); w64(shot + 0x28, head); gun = obj(T_GUN, 0x200); w64(gun + 0x68, shared(T_GEAR)); bomb = obj(T_THROW, 0x200); }
+    memset(out, 0, sizeof out);
+    ((void (*)(void *, uint64_t, uint64_t, float *, float *))(void *)(g + 0x2a0c970))(ctx, shot, 0, out, out + 4);
+    double l = out[4] * out[4] + out[5] * out[5] + out[6] * out[6] + out[7] * out[7];
+    if (l != 0 && (l < .98 || l > 1.02 || out[0] != out[0])) { puts("SHOT DIRECTION IS WRONG"); bad++; }
+    ((void (*)(void *, uint64_t))(void *)(g + 0x49154d0))(ctx, gun);
+    ((void (*)(void *, uint64_t))(void *)(g + 0x3aae780))(ctx, head);
+    ((void (*)(float *, void *, uint64_t))(void *)(g + 0x550a3d0))(out, ctx, bomb);
+    if (!*(uint64_t *)(uintptr_t)(bomb + 0xF0)) { static int n; if (n++ > 400) { puts("THROWN WEAPON WITHOUT CAMERA"); bad++; } }
+}
 static uint64_t look[2];                                    /* a component that has not started yet, and one that has */
 static void coop(void) {                                     /* what the game would call by itself */
     static uint64_t head; if (!asked || !same[T_HEAD]) return;
     if (!act) { head = same[T_HEAD]; act = obj(T_ACT, 0x200); w64(act + 0x68, head); }
     uint32_t which = 4 + (calls & 1); memcpy((void *)(uintptr_t)(act + 0x70), &which, 4); w64(act + 0x20, 0);
     ((void (*)(void *, uint64_t))(void *)(g + 0x23e3620))(ctx, act);
+    if (equipped) shoot(head);
     if (!keys) { keys = obj(T_KEYS, 0x100); for (int i = 0; i < 2; i++) cmd[i] = obj(T_CMD, 0x100); }
     for (uint64_t u = 0; u < 2; u++) ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x29de830))(ctx, cmd[u], keys, u);
     float *d = (float *)(uintptr_t)(act + 0x30); double l = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
@@ -232,7 +265,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
@@ -251,6 +284,9 @@ static void load_live(const char *p) {
     for (unsigned o = 0x58; o <= 0xE0; o += 8) { uint64_t v; memcpy(&v, t + o, 8); if (v >= h.tdb) { v -= h.tdb; memcpy(t + o, &v, 8); } }
     uint64_t mo, to; memcpy(&mo, t + 0x70, 8); memcpy(&to, t + 0x60, 8);
     for (uint32_t i = 0; i < N_TYPES; i++) memset(t + to + i * 0x48ull + 0x40, 0, 8);
+    for (int i = 0; i < 2; i++) {                            /* where the fields of these two start, as the running game knows it */
+        int32_t *vt = calloc(8, 8); vt[6] = 0x10; uint64_t v = A(vt + 8); memcpy(t + to + (i ? T_SLOT : T_SAVE) * 0x48ull + 0x40, &v, 8);
+    }
     objects();
     redirect(t + mo);
 }

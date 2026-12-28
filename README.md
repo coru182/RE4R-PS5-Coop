@@ -13,7 +13,7 @@
 </p>
 
 > [!WARNING]
-> **Not playable yet.** On console the second character appears, the screen splits and the second controller turns its camera. Walking with the second controller is being tested.
+> **Not playable yet.** On console the second character appears, the screen splits and each player walks with their own controller. Weapons for the second player are being tested.
 
 ## What this is
 
@@ -28,7 +28,8 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Function hooks | Works on console |
 | On-screen drawing with the game's own GUI | Works on console |
 | Second character, split screen | Works on console |
-| Second controller | Camera works on console; movement fixed in version 3, not yet tested on console |
+| Second controller, movement and camera | Works on console |
+| Full-screen menus, weapons for player 2 | Added in version 4, not yet tested on console |
 
 ## Requirements
 

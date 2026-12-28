@@ -6,7 +6,7 @@ local PAD = { L2 = 512, STICKS = 4096 | 8192 }  -- both sticks pressed: bring pl
 local GROUP, INDEX = 2, 9                       -- context id of player 2; player 1 uses 2/0, and 2/4 and 2/5 are taken
 local PURPOSE, SLOT = 2, 1                      -- use purpose "game", and the control slot of the second player
 local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
-local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0 }
+local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 __coop = C
 
 ---------------------------------------------------------------- helpers
@@ -154,7 +154,7 @@ end
 local function remove(why)                      -- undoes request(), in the same order as the game
     log.info("removing player 2: " .. why)
     local cm, id = manager(), S.id
-    C.p2, C.head = nil, nil
+    C.p2, C.head, C.gear, C.armed, C.armt = nil, nil, nil, nil, nil
     if cm and S.kind then
         try("release costume", function() cm:call("get_CostumeManager"):call("release(chainsaw.CharacterKindID, System.UInt32)", S.kind, S.costume) end)
         try("suspend", function() cm:call("requestSuspend(chainsaw.ContextID)", id) end)
@@ -270,6 +270,102 @@ end, function(ret)
     end
     return ret
 end)
+
+---------------------------------------------------------------- weapons of player 2
+-- Player 2 starts with an empty case. It is filled the way the game loads a saved one, from what player 1 carries
+-- at that moment; every item is a copy, so ammunition is not shared.
+local function carried(inv)
+    local id = inv:call("getEquippedItemId(chainsaw.EquipType)", 0)
+    local w = inv:call("getEquippedWeapon(chainsaw.EquipType)", 0)
+    return string.format("equipped item %s, ammunition %s", tostring(id), tostring(w and w:call("get_CurrentAmmoCount")))
+end
+local function arm()
+    local h1, h2 = C.p1:call("get_HeadUpdater"), C.p2:call("get_HeadUpdater")
+    local from, to = h1:call("get_InventoryController"), h2:call("get_InventoryController")
+    if not from or not to or addr(from) == addr(to) then log.info("player 2 has no case of its own: " .. addr(from) .. " " .. addr(to)) return end
+    log.info("player 1 carries: " .. carried(from))
+    local save = from:call("getSaveData")
+    local items = save and save:get_field("InventoryItems")
+    if not items then log.info("the case of player 1 could not be read") return end
+    local n = 0
+    for _, e in ipairs(items:get_elements()) do
+        local item = e and e:get_field("Item")
+        local twin = item and item:call("getCopy")
+        if item and not twin then log.info("an item could not be copied") return end
+        if twin then e:set_field("Item", twin) n = n + 1 end
+    end
+    log.info("items copied: " .. n)
+    to:call("applySaveData(chainsaw.InventorySaveDataBase)", save)
+    C.armed = true
+    log.info("player 2 carries: " .. carried(to))
+    local eq = h2:call("get_Equipment")
+    C.gear = addr(eq)
+    if eq then eq:call("requestEquipGun") end
+end
+local function gear()                           -- for the report
+    if not C.armed then return "unarmed" end
+    local h = C.p2:call("get_HeadUpdater")
+    return string.format("weapon %s, gun %s, %s; shots %d, sight %d, skipped %d", tostring(h:call("get_EquipWeaponID")), tostring(h:call("get_IsEquipGun")), carried(h:call("get_InventoryController")), C.shots, C.sights, C.skipped)
+end
+
+-- Aiming asks the camera of the character for a position and a direction, and player 2 has none. These steps
+-- would crash without it; they only serve the camera, the scope and the check that keeps guns off allies.
+local function mine_head(a) return a == C.head end
+local function skip(t, m, mine)
+    sdk.hook(sdk.find_type_definition(t):get_method(m), function(args)
+        if not C.head or not mine(sdk.to_int64(args[2])) then return end
+        C.skipped = C.skipped + 1
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end, nil)
+end
+skip("chainsaw.PlayerHeadUpdater", "castNPCCheckRay", mine_head)
+skip("chainsaw.PlayerHeadUpdater", "castActiveScopeRay", mine_head)
+skip("chainsaw.PlayerEquipment", "updateScopeWeapon", function(a) return a == C.gear end)
+skip("chainsaw.PlayerBehaviorTreeAction_BT_ResetCamera", "resetCameraMoveTarget", function(a)
+    local o = sdk.to_managed_object(sdk.to_ptr(a))
+    return o ~= nil and o:read_qword(0x20) == C.head
+end)
+-- Thrown weapons read the camera directly: lend them the one of player 1.
+local THROW_CAMERA = 0xF0                       -- ThrowingGrenadeGenerator.CameraController
+sdk.hook(sdk.find_type_definition("chainsaw.ThrowingGrenadeGenerator"):get_method("calcStartVec"), function(args)
+    local g = sdk.to_managed_object(args[3])          -- the first argument is where the result goes
+    if not g or g:read_qword(THROW_CAMERA) ~= 0 then return end
+    local s = single("chainsaw.CameraSystem")
+    local c = s and s:call("get_MainCameraController")
+    if c then g:write_qword(THROW_CAMERA, addr(c:add_ref_permanent())) end
+end, nil)
+
+local function sight(d)                         -- a point on the line of sight of camera 2, d metres past player 2
+    local k = C.dist + d
+    return C.eye.x + C.fwd.x * k, C.eye.y + C.fwd.y * k, C.eye.z + C.fwd.z * k
+end
+-- Where a shot starts and where it goes. The game takes both from the camera while the reticle is on screen.
+local SHOT_HEAD, BY_VIEW = 0x28, 0              -- BehaviorTreeAction_MFSM_GenerateShell.HeadUpdater, GenerateFollowTarget.Camera
+sdk.hook(sdk.find_type_definition("chainsaw.BehaviorTreeAction_MFSM_GenerateShell"):get_method("trySetupTransform(chainsaw.BehaviorTreeAction_MFSM_GenerateShell.GenerateFollowTarget, via.vec3, via.Quaternion)"), function(args)
+    if not C.head or not C.aim or not C.eye or sdk.to_int64(args[3]) & 0xFFFFFFFF ~= BY_VIEW then return end
+    local a = sdk.to_managed_object(args[2])
+    if not a or a:read_qword(SHOT_HEAD) ~= C.head then return end
+    local base, at, rot = a:get_address(), sdk.to_int64(args[4]), sdk.to_int64(args[5])
+    if at == 0 or rot == 0 then return end
+    local x, y, z = sight(0.3)
+    a:write_float(at - base, x) a:write_float(at - base + 4, y) a:write_float(at - base + 8, z)
+    local p, q = C.yaw / 2, -C.pitch / 2        -- shots leave along +Z
+    local o = rot - base
+    a:write_float(o, cos(p) * sin(q)) a:write_float(o + 4, sin(p) * cos(q)) a:write_float(o + 8, -sin(p) * sin(q)) a:write_float(o + 12, cos(p) * cos(q))
+    C.shots = C.shots + 1
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+-- The laser sight ends where the game last asked the gun to aim, if it did.
+local GUN_OWNER, GUN_AIM = 0x68, 0x140          -- Arms.OwnerEquipment, Gun.RequestAimPosition (has value, then the point)
+sdk.hook(sdk.find_type_definition("chainsaw.Gun"):get_method("castLaserSightTip"), function(args)
+    if not C.gear or not C.eye then return end
+    local g = sdk.to_managed_object(args[2])
+    if not g or g:read_qword(GUN_OWNER) ~= C.gear then return end
+    local x, y, z = sight(25)
+    g:write_float(GUN_AIM + 0x10, x) g:write_float(GUN_AIM + 0x14, y) g:write_float(GUN_AIM + 0x18, z)
+    g:write_byte(GUN_AIM, 1)
+    C.sights = C.sights + 1
+end, nil)
 
 ---------------------------------------------------------------- what the script itself reads from the second controller
 local cam = {}
@@ -468,12 +564,42 @@ local function outputs()                        -- for the report: which output 
     for id, n in pairs(k) do log.info("interfaces on output " .. tostring(id) .. ": " .. n) end
     log.info("interfaces outside output 1: " .. table.concat(some, " "))
 end
+---------------------------------------------------------------- menus
+-- The game draws its menus on the output of player 1, so half a screen would squeeze them: while one is open,
+-- player 1 gets the whole screen back. Numbers are chainsaw.GuiType.
+local MENUS = { 8, 9, 22, 34, 40, 41, 42, 43, 46, 48, 53, 56, 61, 69, 70, 73, 82, 83, 84, 107, 111, 112, 123, 124, 125, 131, 138 }
+local menu = { stuck = {} }
+local function menu_open()                      -- true, or nil; anything already open when play starts is ignored until it closes
+    local gm = single("chainsaw.GuiManager")
+    if not gm then return end
+    local open
+    for _, k in ipairs(MENUS) do
+        if gm:call("isOpenGui(chainsaw.GuiType, chainsaw.RenderOutputType)", k, 2) == true then
+            if not menu.known then menu.stuck[k] = true log.info("interface " .. k .. " was already open") end
+            if not menu.stuck[k] then open = open or k end
+        else menu.stuck[k] = nil end
+    end
+    menu.known = true
+    if open ~= menu.last then menu.last = open log.info(open and "menu open: " .. open or "menus closed") end
+    return open ~= nil
+end
+local function whole(on)                        -- full screen for player 1, keeping camera 2 for later
+    if cam.whole == on then return end
+    if cam.go:call("get_Valid") ~= true or not cam.mro or cam.mgo:call("get_Valid") ~= true then return end
+    cam.whole = on
+    cam.on, C.view = not on, not on and 0.5 or nil
+    cam.mro:call("set_Region", rect(0, 0, on and 1 or 0.5, 1))
+    cam.mro:call("set_RenderOutputID", on and cam.id0 or 1)
+    cam.ro:call("set_Region", on and rect(0, 0, 0, 0) or rect(0.5, 0, 1, 1))
+    cam.go:call("set_DrawSelf", not on)
+end
 local function split(on)
     if on then
         local mgo, mcam, mro = main_camera()
         if not mro then return end
         if cam.go and cam.go:call("get_Valid") ~= true then cam = {} log.info("camera 2 went away with the scene") end
-        if cam.fail or not cam.go and (C.n < (C.wait or 0) or not rays_off()) then return end
+        if cam.whole then return end
+        if cam.fail or not cam.go and (C.menu or C.n < (C.wait or 0) or not rays_off()) then return end
         if not cam.go then
             -- the field of view is horizontal: half the width needs a narrower one to keep the same height
             local f, wide = mcam:call("get_FOV"), mcam:call("get_AspectRatio")
@@ -487,16 +613,19 @@ local function split(on)
                 return
             end
         end
-        if not cam.mro then cam.mgo, cam.mcam, cam.mro = mgo:add_ref(), mcam:add_ref(), mro:add_ref() end
+        if not cam.mro then cam.mgo, cam.mcam, cam.mro, cam.id0 = mgo:add_ref(), mcam:add_ref(), mro:add_ref(), mro:call("get_RenderOutputID") end
         if mro:call("get_RenderOutputID") ~= 1 then mro:call("set_RenderOutputID", 1) end
         if mro:call("get_Region"):get_field("r") > 0.6 then mro:call("set_Region", rect(0, 0, 0.5, 1)) end
         cam.c:call("set_NearClipPlane", mcam:call("get_NearClipPlane")) cam.c:call("set_FarClipPlane", mcam:call("get_FarClipPlane"))
         if not cam.on then cam.on = true cam.go:call("set_DrawSelf", true) C.view = 0.5 log.info("screen split") cam.show = C.n + 40 end
         if cam.show and C.n > cam.show then cam.show = nil if not C.outs then C.outs = true try("outputs", outputs) end numbers("camera 1", mcam, mro) numbers("camera 2", cam.c, cam.ro) end
-    elseif cam.on then
+    elseif cam.on or cam.whole then
         cam.on, C.view = false, nil
         local _, _, mro = main_camera()
-        if mro then mro:call("set_Region", rect(0, 0, 1, 1)) end
+        if mro then
+            mro:call("set_Region", rect(0, 0, 1, 1))
+            if cam.id0 then mro:call("set_RenderOutputID", cam.id0) end
+        end
         if cam.go:call("get_Valid") == true then cam.ro:call("set_Region", rect(0, 0, 0, 0)) cam.go:call("set_DrawSelf", false) end
         log.info("full screen")
         if cam.go:call("get_Valid") == true then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, cam.go) end
@@ -521,7 +650,10 @@ local function aim_camera()
     local cp = cos(C.pitch)
     local fx, fy, fz = sin(C.yaw) * cp, sin(C.pitch), cos(C.yaw) * cp
     local rx, rz, side = -cos(C.yaw), sin(C.yaw), 0.42
-    cam.tr:call("set_Position", Vector3f.new(p.x + rx * side - fx * C.dist, p.y + 1.5 - fy * C.dist, p.z + rz * side - fz * C.dist))
+    
+    C.eye = { x = p.x + rx * side - fx * C.dist, y = p.y + 1.5 - fy * C.dist, z = p.z + rz * side - fz * C.dist }
+    C.fwd = { x = fx, y = fy, z = fz }
+    cam.tr:call("set_Position", Vector3f.new(C.eye.x, C.eye.y, C.eye.z))
     local a, b = math.atan(-fx, -fz) / 2, -math.asin(max(-1, min(1, -fy))) / 2
     cam.tr:call("set_Rotation", Quaternion.new(cos(a) * cos(b), cos(a) * sin(b), sin(a) * cos(b), -sin(a) * sin(b)))
     if cam.fov then cam.c:call("set_FOV", cam.fov) end
@@ -541,8 +673,8 @@ local function report()
     local list = cm:call("get_PlayerContextList")
     local l = C.dev and C.dev:call("get_AxisL")
     local axis = l and string.format("%.2f %.2f", l.x, l.y) or "none"
-    log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
-        tostring(list and list:call("get_Count")), C.swaps, C.moves, C.looks, C.stolen, C.early or 0, C.fed, C.x, C.y, axis))
+    log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s; %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
+        tostring(list and list:call("get_Count")), C.swaps, C.moves, C.looks, C.stolen, C.early or 0, C.fed, C.x, C.y, axis, C.p2 and try("gear", gear) or ""))
 end
 re.on_pre_application_entry("UpdateBehavior", function()
     C.n = C.n + 1
@@ -568,9 +700,16 @@ re.on_pre_application_entry("UpdateBehavior", function()
     if C.n % 30 == 0 and ready > 0 then try("controllers", pads) end
     if ready >= 16 and C.p1 and (C.play or S.stage == "waiting") and C.n % 5 == 0 then try("spawn", spawn_step) end
     if C.n % ((C.reports or 0) < 12 and C.p2 and 60 or 300) == 0 and ready >= 16 and C.p1 and (C.reports or 0) < 60 then C.reports = (C.reports or 0) + 1 try("report", report) end
+    -- one second after the split, so that a problem here is easy to tell apart in the report
+    if C.p2 and S.stage == "ready" and not C.armt and cam.on and C.user2 == SLOT then C.armt = C.n + 60 end
+    if C.armt and C.n == C.armt then try("weapons", arm) if not C.armed and (C.arms or 0) < 5 then C.arms, C.armt = (C.arms or 0) + 1, C.n + 120 end end
     try("control", control)
 end)
 re.on_application_entry("LateUpdateBehavior", function()
+    if C.n % 2 == 0 and ready >= 16 then
+        C.menu = try("menus", menu_open)
+        if cam.go and (cam.on or cam.whole) then try("full screen", whole, C.menu == true) end
+    end
     if C.n % 5 == 0 then try("screen", split, C.play == true and C.p1 ~= nil and (S.stage == "ready" or S.stage == "failed")) end
     if cam.on and cam.same and C.n % 10 == 0 then
         local p = cam.same[C.n // 10 % #cam.same + 1]
@@ -579,7 +718,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("camera 2", aim_camera)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 3. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 4. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
@@ -589,4 +728,8 @@ re.on_frame(function()
     draw.text("P1", 24, 24, 0xFFFFFFFF)
     draw.text("P2" .. (C.pad and "" or "   (second controller missing)") .. (C.p2 and "" or "   (no character)"), 984, 24, 0xFF60FF60)
     imgui.pop_font_size()
+    if C.aim and C.armed then                   -- where player 2 shoots: the middle of its half
+        draw.filled_circle(1440, 540, 5, 0xA0000000)
+        draw.filled_circle(1440, 540, 3, 0xFF60FF60)
+    end
 end)
