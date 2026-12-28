@@ -2,6 +2,14 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 22
+
+- The D-pad of each player changes its own weapons, and the list of shortcuts on the half of player 1 follows player 1 again. The game looks for the player of its interface by the kind of character and keeps the last one that matches, which was player 2
+- Adaptive triggers for player 2: the game works them out for the first player only; the same step is now done for player 2 with its own weapon and controller
+- Vibration for player 2: what its weapons and body cause goes to its controller, not to the one of player 1. The speaker of the controller is still missing
+- The room asked for an item of player 2 can no longer be mixed up with a question about the case of player 1 made at the same time
+- The report describes the pieces of the interface of the game the first times they are shown, to use them on the half of player 2
+
 ## 21
 
 - Fixed a crash of the game when player 2 was removed in the middle of an animation for two, such as the killing move of the chainsaw: when it ended, the game read the lists of a character that was already gone

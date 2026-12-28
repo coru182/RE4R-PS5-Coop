@@ -79,7 +79,9 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Player 2 breaking free of a grab | Not yet tested on console |
 | The game ending with both players down | Not yet tested on console |
 | Kicks for player 2 | Works on console; easier from version 21, not yet tested on console |
-| Warning to stop an attack with the knife, for player 2 | From version 21, not yet tested on console |
+| Warning to stop an attack with the knife, for player 2 | Shown on console |
+| Each player changing weapons with its own D-pad | Fixed in version 22, not yet tested on console |
+| Adaptive triggers and vibration for player 2 | From version 22, not yet tested on console; the speaker of the controller is missing |
 | Reticle of player 2, and arms that follow its camera | Works on console |
 | Panel of player 2 with health, weapon and ammunition | Works on console |
 | Deadly hits on player 2 not ending the game | Works on console; the chainsaw enemy goes on. A crash that could follow is fixed in version 21, not yet tested on console |

@@ -407,6 +407,45 @@ static void signs(void) {
     *(uint64_t *)(uintptr_t)(unit + 0x10) = sign;
     ((void (*)(void *, uint64_t))(void *)(g + 0x563c5f0))(ctx, unit);
 }
+/* the interface looks for its player, and the triggers and the vibration of player 2 go to its controller */
+static int hidden, pulled; static uint64_t vibs, shaker;
+static uint64_t f_observer(void *c, uint64_t o) { (void)c; hidden = *(uint32_t *)(uintptr_t)(shared(T_P2) + 0x38) == 0xFFFFFFFF; w64(o + 0x28, cond); return 0; }
+static uint64_t f_shake(void *c, uint64_t m, uint64_t id) {
+    (void)c; (void)m; uint64_t e = obj(T_SHAKE, 0x80), l = *(uint64_t *)(uintptr_t)(vibs + 0xA8), a = *(uint64_t *)(uintptr_t)(l + 0x10); uint32_t *n = (uint32_t *)(uintptr_t)(l + 0x18);
+    *(uint32_t *)(uintptr_t)(e + 0x18) = (uint32_t)id; w64(a + 0x20 + 8ull * (*n)++, e); return 0;
+}
+static uint64_t f_sound(void *c, uint64_t b, uint64_t i) { (void)b; (void)i; ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, float, float))(void *)(g + 0x60b8b80))(c, vibs, 5, 1, 0, -1, -1); return 0; }
+static uint64_t f_nothing(void) { return 0; }
+static uint64_t f_option(void *c, uint64_t x, uint64_t id) { (void)c; (void)x; return (uint32_t)id == 0x45; }
+static uint64_t f_pull(void *c, uint64_t d, uint64_t motor, uint64_t e, uint64_t f, uint64_t h, float power, float rate, float from, float to) {
+    (void)c; (void)e; (void)f; (void)h; if (d != devs[1] || motor > 1 || power != 0.5f || rate != 0 || from != 0.25f || to != 0.75f) { printf("WRONG TRIGGER %d %f %f %f %f\n", d == devs[1], power, rate, from, to); bad++; }
+    pulled++; return 1;
+}
+static uint64_t row(uint32_t n) { uint64_t a = obj(T_ARR, 0x20 + 8 * 16); *(uint32_t *)(uintptr_t)(a + 0x1C) = n; return a; }
+static uint32_t pad_of(int i) { uint64_t a = *(uint64_t *)(uintptr_t)(*(uint64_t *)(uintptr_t)(vibs + 0xA8) + 0x10); return *(uint32_t *)(uintptr_t)(*(uint64_t *)(uintptr_t)(a + 0x20 + 8ull * (uint32_t)i) + 0x14); }
+static void feel(void) {
+    static int n; static uint64_t info, call; n++;
+    if (n == 20) {
+        uint64_t o = obj(T_OBSERVER, 0x100), kind = *(uint32_t *)(uintptr_t)(shared(T_P2) + 0x38);
+        *(uint32_t *)(uintptr_t)(o + 0x14) = 1; ((void (*)(void *, uint64_t, float))(void *)(g + 0x4f57df0))(ctx, o, 0.016f);
+        if (!hidden || *(uint32_t *)(uintptr_t)(shared(T_P2) + 0x38) != kind) { puts("WRONG: PLAYER 2 SEEN BY THE INTERFACE"); bad++; }
+        vibs = obj(T_VIBS, 0x100); w64(vibs + 0xA8, obj(T_ROWS, 0x40)); w64(*(uint64_t *)(uintptr_t)(vibs + 0xA8) + 0x10, row(16));
+        uint64_t w = obj(T_WAVES, 0x40), v = obj(T_WAVE, 0x40), a = row(16); w64(vibs + 0x98, w); w64(w + 0x10, a); *(uint32_t *)(uintptr_t)(w + 0x18) = 1; w64(a + 0x20, v); *(uint32_t *)(uintptr_t)(v + 0x1C) = 9; *(uint32_t *)(uintptr_t)(v + 0x28) = 333;
+        shaker = obj(T_SHAKER, 0x100); info = obj(T_ASKED, 0x200); w64(info + 0xB8, 77);
+        call = obj(T_CALL, 0x60); w64(call + 0x18, 77); *(uint32_t *)(uintptr_t)(call + 0x34) = 333;
+        uint64_t pm = shared(T_PM), t = row(2); w64(pm + 0x30, t);
+        for (int i = 0; i < 2; i++) { uint64_t q = obj(T_FORCE, 0x40); w64(t + 0x20 + 8ull * (uint32_t)i, q); float *f = (float *)(uintptr_t)(q + 0x10); f[0] = 0.5f; f[1] = 0.1f; f[2] = 0.25f; f[3] = 0.75f; }
+        ((void (*)(void *, uint64_t))(void *)(g + 0x43f2c30))(ctx, pm);
+    }
+    if (n == 40) {                              /* one of nobody, one of player 2, and one of a recording */
+        void (*sound)(void *, uint64_t, uint64_t) = (void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x3a837f0);
+        w64(info + 0xB0, obj(T_GO, 0x100)); sound(ctx, shaker, info);
+        w64(info + 0xB0, the_go); sound(ctx, shaker, info);
+        ((void (*)(void *, uint64_t))(void *)(g + 0x60aaf80))(ctx, info);
+        ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x60bc200))(ctx, vibs, call);
+    }
+    if (n == 60) { printf("vibrations: controllers %u %u %u, triggers %d\n", pad_of(0), pad_of(1), *(uint32_t *)(uintptr_t)(*(uint64_t *)(uintptr_t)(vibs + 0xA8) + 0x18) > 2 ? pad_of(2) : 99, pulled); fflush(stdout); }
+}
 static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (arming()) { if (!nospace++) return 0; if (bagged < 4) bag[bagged++] = i; return 1; } if (casting()) stored += 20; else if (i != bullet || !x) { puts("WRONG ITEM TAKEN"); bad++; } if (dropped_kind == 800) stored += 20; return 1; }
 static uint64_t f_sum(void) { return 21 + (uint64_t)stored; }
 static void pick(void) {
@@ -438,6 +477,7 @@ static void enemies(uint64_t head) {
     static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "mortal")) step = 8; if (!step && !strcmp(mode, "sawn")) step = 12; if (casting()) { static int n; if (n++ == 100) { ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x874910))(ctx, cmgr, obj(T_SAVED, 0x40)); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x2111ba0))(ctx, cmgr, obj(T_LOADED, 0x40)); } return; } if (!step && !strcmp(mode, "first")) step = 20;
     if (arming()) { arms(); return; }
     if (!strcmp(mode, "signs")) { signs(); return; }
+    if (!strcmp(mode, "feel")) { feel(); return; }
     if (!strcmp(mode, "melee")) { kick(head); pick(); return; }
     if (!strcmp(mode, "grab")) { if (calls > 2420) grabbed(head); return; }
     int *h = (int *)(uintptr_t)(hpp2 + 0x10); uint8_t *flags = (uint8_t *)(uintptr_t)(hpp2 + 0x18);
@@ -538,7 +578,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
@@ -548,6 +588,13 @@ static void redirect(uint8_t *mt) {
             at = f_area; memcpy(code + 10, &at, 8); memcpy(g + 0x4ea58e0, code, sizeof code); continue;
         }
         point(mt, m, at);
+    }
+    if (the_go) {                                            /* the ones the script hooks and that need more of the game than there is here */
+        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x60bc200, f_nothing}, {0x43f2c30, f_nothing}};
+        for (unsigned i = 0; i < sizeof own / sizeof *own; i++) {
+            uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
+            memcpy(code + 10, &own[i].to, 8); memcpy(g + own[i].at, code, sizeof code);
+        }
     }
     uint64_t *all = calloc(N_TYPES, 8);
     for (uint32_t i = 0; i < N_TYPES; i++) { all[i] = obj(T_RT, 0x100); w64(all[i] + 0xF0, i); }

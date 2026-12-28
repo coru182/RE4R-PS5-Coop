@@ -14,7 +14,8 @@ CASES=(("ok",base,("Player 2 is here","requesting player 2: kind","ray tracing o
  ("cast",base,("costume of Ada: kind 380000, number 160198385, 1 files, found","costume of Ashley: none here","player 2 can look like: Ada","Player 2 will look like Ada","removing player 2: another character",", looking like Ada","costume of player 2: Ada","player 2 looks like Ada after","the game was saved in slot 3: case of player 2 saved too","the game loaded slot 3: player 2 has a case of its own there","case of player 2 as it was: 0 taken out, 30 put in, 0 without room"),()),
  ("fetch",base,("costume of Ada: kind 200032, number 160198385","Player 2 will look like Ada","costume of player 2: Ada"),("lua error",)),
  ("signs",base,("an animation for two ended after the other character was gone","warnings of player 2: found","player 2 is warned: parry 2, dodge nil, knife true"),()),
- ("arms",base,("Co-op test 21 with weapons","test weapons: room made, kinds of item taken out: 0","test weapons: shotgun in the case, ammunition 7 of 9","test weapons: submachine gun in the case","equips 274995456","test weapons: the game sees endless ammunition","player 2 has weapon "),("did NOT fit",)),
+ ("feel",base[:-2]+"l54",("the interface of the game follows player 1","trigger of player 2, 1: power 0.50, rate 0.10, from 0.25 to 0.75","vibration of player 2 goes to controller 1","vibrations: controllers 0 1 1, triggers 2"),()),
+ ("arms",base,("Co-op test 22 with weapons","test weapons: room made, kinds of item taken out: 0","test weapons: shotgun in the case, ammunition 7 of 9","test weapons: submachine gun in the case","equips 274995456","test weapons: the game sees endless ammunition","player 2 has weapon "),("did NOT fit",)),
  ("noplayer",base,("RESULT: done listening",),("requesting player 2","screen split")))
 def one(c):
     with tempfile.TemporaryDirectory() as d:

@@ -661,6 +661,208 @@ end, function(ret)
 end)
 end
 
+---------------------------------------------------------------- the interface of player 1 follows player 1
+-- When the game sets up the panel, the list of shortcuts and the rest of the interface, it looks for its player by the
+-- kind of character and keeps the last one that matches. Player 2 is of the same kind and comes later in the list, so
+-- the shortcuts on the half of player 1 followed the D-pad of player 2, and the ones of player 1 never showed. The kind
+-- of player 2 is hidden during that step.
+do
+local PHASE, WHO, KIND, SETUP = 0x14, 0x28, 0x38, 1      -- PlayerGuiObserver.Observer: _CurrPhase, _SelfPlayerContext; Context.KindID
+local seen = 0
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerGuiObserver.Observer"):get_method("onLateUpdate"), function(args)
+    local st = thread.get_hook_storage()
+    st.kind = nil
+    if not C.p2 then return end
+    local o = sdk.to_managed_object(args[2])
+    if not o or o:read_dword(PHASE) ~= SETUP then return end
+    st.o, st.c, st.kind = o, C.p2, C.p2:read_dword(KIND)
+    st.c:write_dword(KIND, 0xFFFFFFFF)
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if not st.kind then return ret end
+    st.c:write_dword(KIND, st.kind)
+    seen = seen + 1
+    local who = st.o:read_qword(WHO)
+    if seen <= 20 then log.info("the interface of the game follows " .. (who == 0 and "nobody yet" or who == addr(st.c) and "player 2, which is WRONG" or "player 1")) end
+    return ret
+end)
+-- For the report: who changes weapon with the D-pad, and in which case.
+local n = 0
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("execSwitchWeaponShortcut"), function(args)
+    local st, who = thread.get_hook_storage(), sdk.to_int64(args[2])
+    st.h = nil
+    if not C.head or n >= 60 then return end
+    n = n + 1
+    st.h, st.dir, st.who = sdk.to_managed_object(args[2]), sdk.to_int64(args[3]) & 0xFF, who == C.head and 2 or who == C.head1 and 1 or 0
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if not st.h then return ret end
+    local ok = st.h:call("checkSwitchWeaponShortcut")
+    local case = st.h:call("get_InventoryController")
+    local other = st.who == 1 and C.p2 or C.p1
+    local theirs = other and other:call("get_HeadUpdater")
+    theirs = theirs and theirs:call("get_InventoryController")
+    log.info(string.format("D-pad of player %d, direction %d: allowed %s, case %s, weapon item %s", st.who, st.dir, tostring(ok), case and addr(case) ~= addr(theirs) and "of its own" or "SHARED",
+        tostring(case and case:call("getEquippedItemId(chainsaw.EquipType)", 0))))
+    return ret
+end)
+end
+
+---------------------------------------------------------------- triggers and vibration of the controller of player 2
+do
+local feel = { mine = {}, ids = {}, waves = {}, shakes = 0 }
+C.feel = feel
+local GEAR = 0x68                               -- Arms.OwnerEquipment
+local function owned(go)                        -- does this object belong to player 2: itself, what hangs from it, or its weapon
+    local a = addr(go)
+    if a == 0 or not C.body then return false end
+    if feel.body ~= C.body or C.n - (feel.at or 0) > 600 then feel.body, feel.at, feel.mine, feel.ids = C.body, C.n, {}, {} end
+    local r = feel.mine[a]
+    if r == nil then
+        r = a == C.body or a == feel.head
+        local w = not r and comp(go, "chainsaw.Arms")
+        if w then r = C.gear ~= nil and w:read_qword(GEAR) == C.gear end
+        local t, left = not r and not w and go:call("get_Transform"), 8
+        while t and left > 0 and not r do
+            t, left = t:call("get_Parent"), left - 1
+            r = t ~= nil and addr(t:call("get_GameObject")) == C.body
+        end
+        feel.mine[a] = r
+    end
+    return r
+end
+-- Triggers: the game works them out for the first player of its list only. The same step, for player 2 and its controller.
+local PARAMS, MODE, OPTION = 0x30, 0x28, 0x45   -- PlayerManager.AdaptiveTriggerFeedbackParams, AdaptiveFeedBackControlMode; the option of the game
+local PULL = { [0] = 0x78, [1] = 0x80 }         -- share.hid.Device: left and right trigger, value at 0x14
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerManager"):get_method("updateAdaptiveFeedBack"), function(args)
+    thread.get_hook_storage().pm = args[2]
+end, function(ret)
+    if not C.p2 or not C.armed or not C.dev or not C.play or C.two.down then return ret end
+    try("triggers", function()
+        local pm = sdk.to_managed_object(thread.get_hook_storage().pm)
+        local opt = single("chainsaw.OptionManager")
+        if not pm or pm:read_dword(MODE) ~= 0 or not opt or opt:call("getCurrentOptionValue(chainsaw.option.OptionID)", OPTION) == 0 then return end
+        if pm:call("updatePlayerAdaptiveFeedBackParam(chainsaw.PlayerBaseContext)", C.p2) ~= true then return end
+        local list = pm:read_qword(PARAMS)
+        list = list ~= 0 and sdk.to_managed_object(sdk.to_ptr(list))
+        for i = 0, list and min(list:read_dword(0x1C), 2) - 1 or -1 do
+            local p = list:read_qword(0x20 + i * 8)
+            p = p ~= 0 and sdk.to_managed_object(sdk.to_ptr(p))
+            if p then
+                local power, rate, from, to = p:read_float(0x10), p:read_float(0x14), p:read_float(0x18), p:read_float(0x1C)
+                local v = C.dev:read_qword(PULL[i])
+                v = v ~= 0 and sdk.to_managed_object(sdk.to_ptr(v)):read_float(0x14) or 0
+                C.dev:call("setAdaptiveTriggerFeedback(via.hid.AdaptiveTriggerMotor, System.Single, System.Single, System.Single, System.Single)", i, power, v < from and 0 or rate, from, to)
+                local s = string.format("%d: power %.2f, rate %.2f, from %.2f to %.2f", i, power, rate, from, to)
+                if s ~= feel[i] and (feel.told or 0) < 30 then feel[i], feel.told = s, (feel.told or 0) + 1 log.info("trigger of player 2, " .. s) end
+            end
+        end
+    end)
+    return ret
+end)
+-- Vibration: every request makes an entry in a list, one for each controller it is meant for, and they start later in
+-- the frame. All of them are meant for the first controller; those that come from player 2 are handed to its own.
+local LIST, PAD_OF, PLAYING = 0xA8, 0x14, 0x44  -- SoundVibrationManager._VibrationInfoList; VibrationInfo.PadIdx, Playing
+local VIB = sdk.find_type_definition("soundlib.SoundVibrationManager")
+local VIB_TRIGGER = "triggerVibration(System.UInt32, System.UInt32, soundlib.SoundVibrationManager.SideType, System.Single, System.Single)"
+local function place()                          -- position of a controller in the list of the engine
+    if feel.pad and feel.pad_id == C.id2 then return feel.pad end
+    for i, p in ipairs(connected()) do if p.id == C.id2 then feel.pad, feel.pad_id = i - 1, C.id2 log.info("vibration of player 2 goes to controller " .. (i - 1)) return feel.pad end end
+end
+local function entries(m, f)
+    local l = m:read_qword(LIST)
+    l = l ~= 0 and sdk.to_managed_object(sdk.to_ptr(l))
+    local items = l and l:read_qword(0x10) or 0
+    items = items ~= 0 and sdk.to_managed_object(sdk.to_ptr(items))
+    for i = 0, items and min(l:read_dword(0x18), 64) - 1 or -1 do
+        local e = items:read_qword(0x20 + i * 8)
+        if e ~= 0 then f(e) end
+    end
+end
+sdk.hook(VIB:get_method(VIB_TRIGGER), function(args)
+    local st = thread.get_hook_storage()
+    st.was = nil
+    if not feel.on or not C.pad then return end
+    st.m, st.was = sdk.to_managed_object(args[2]), {}
+    entries(st.m, function(e) st.was[e] = true end)
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if not st.was then return ret end
+    local to = place()
+    if to then entries(st.m, function(e)
+        if st.was[e] then return end
+        local o = sdk.to_managed_object(sdk.to_ptr(e))
+        if o:read_byte(PLAYING) == 0 then
+            o:write_dword(PAD_OF, to)
+            feel.shakes = feel.shakes + 1
+        end
+    end) end
+    st.was = nil
+    return ret
+end)
+local OBJECT, SOUND_ID = 0xB0, 0xB8             -- SoundManager.RequestInfo: SrcGameObj, GameObjId
+local function source(p)                        -- the object that makes a sound
+    local i = sdk.to_managed_object(p)
+    local go = i and i:read_qword(OBJECT) or 0
+    return go ~= 0 and sdk.to_managed_object(sdk.to_ptr(go)) or nil, i
+end
+sdk.hook(sdk.find_type_definition("soundlib.SoundVibrationBehavior"):get_method("vibrationByTrigger"), function(args)
+    local st = thread.get_hook_storage()
+    st.mine = nil
+    if not C.p2 or not C.pad then return end
+    local ok, r = pcall(function() local go = source(args[3]) return go and owned(go) end)
+    if ok and r then st.mine, feel.on = true, true end
+end, function(ret)
+    if thread.get_hook_storage().mine then feel.on = nil end
+    return ret
+end)
+-- The finer ones are not asked for by a sound but by the recording it plays: the engine tells which one started and
+-- for which object. Those of player 2 are matched here, because after that the game forgets the object.
+sdk.hook(sdk.find_type_definition("soundlib.SoundManager"):get_method("postRequestInfo"), function(args)
+    local st = thread.get_hook_storage()
+    st.i = nil
+    if not C.p2 or not C.pad then return end
+    local ok, r, i = pcall(function() local go, i = source(args[2]) return go and owned(go), i end)
+    if ok and r then st.i = i end
+end, function(ret)
+    local i = thread.get_hook_storage().i
+    if i then local id = i:read_qword(SOUND_ID) if id ~= 0 then feel.ids[id] = true end end
+    return ret
+end)
+sdk.hook(VIB:get_method("onWwiseDurationCallback"), function(args)
+    if not next(feel.ids) then return end
+    local i = sdk.to_managed_object(args[3])
+    if not i or not feel.ids[i:call("get_GameObjId")] then return end
+    if #feel.waves < 32 then feel.waves[#feel.waves + 1] = i:call("get_MediaId") end
+    feel.m = sdk.to_int64(args[2])
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+local WAVES, WAVE, TRIGGER = 0x98, 0x28, 0x1C   -- _SoundVibInfoByWavList; SoundVibInfoByWav._WaveId, _VibrationTrigger
+function feel.step()
+    if #feel.waves == 0 then return end
+    local now = feel.waves
+    feel.waves = {}
+    local m = sdk.to_managed_object(sdk.to_ptr(feel.m))
+    local l = m and m:read_qword(WAVES) or 0
+    l = l ~= 0 and sdk.to_managed_object(sdk.to_ptr(l))
+    local items = l and l:read_qword(0x10) or 0
+    items = items ~= 0 and sdk.to_managed_object(sdk.to_ptr(items))
+    for i = 0, items and min(l:read_dword(0x18), 4096) - 1 or -1 do
+        local w = items:read_qword(0x20 + i * 8)
+        w = w ~= 0 and sdk.to_managed_object(sdk.to_ptr(w))
+        for _, id in ipairs(now) do
+            if w and w:read_dword(WAVE) == id then
+                feel.on = true
+                try("vibration", m.call, m, VIB_TRIGGER, w:read_dword(TRIGGER), 0xFFFFFFFF, 0, -1.0, -1.0)
+                feel.on = nil
+                feel.fine = (feel.fine or 0) + 1
+            end
+        end
+    end
+end
+function feel.report() return string.format("vibrations %d, of recordings %d, controller %s", feel.shakes, feel.fine or 0, tostring(feel.pad)) end
+end
+
 ---------------------------------------------------------------- what the script itself reads from the second controller
 local cam = {}
 local prev = 0
@@ -1028,6 +1230,77 @@ local function find_loose(scene)
         end
     end
 end
+-- For the report: what the interfaces of the game are made of, the first times each one is on screen. This is what is
+-- needed to use the same pieces on the half of player 2.
+do
+local NAMES = { "LargeActionSignGuiBase3Behavior", "LargeActionSign3GuiBehavior", "LargeActionSign_Grab3GuiBehavior", "ActionSign2GuiBehavior", "StealthKillIconGuiBehavior", "FloatIconGuiBehavior",
+    "VitalGuiBehavior", "RemainingBulletGuiBehavior", "KnifeHudGuiBehavior", "ReticleGuiBehavior", "WeaponShortcut2GuiBehavior" }
+local PHASE = 0x8C                              -- GuiBehaviorBase.Phase
+local pieces = { list = {}, i = 0, lines = 0, seen = {} }
+local function look(b, name, tree)              -- the parts and their states, or only the states in one line
+    local g = comp(b:call("get_GameObject"), "via.gui.GUI")
+    local v = g and g:call("get_Ready") == true and g:call("get_View")
+    if not v then return end
+    local states, left = {}, tree and 80 or 200
+    local function walk(o, depth)
+        local c = node(o, CHILD)
+        while c and left > 0 do
+            left = left - 1
+            local t, s = c:get_type_definition(), nil
+            if t:is_a("via.gui.Control") then s = tostring(c:call("get_PlayState")) states[#states + 1] = s end
+            if tree then
+                local line = string.rep(" ", depth) .. tostring(c:call("get_Name")) .. ":" .. t:get_name()
+                if t:is_a("via.gui.TransformObject") then local p = c:call("get_Position") line = line .. string.format(" @%.0f,%.0f", p.x, p.y) end
+                if t:is_a("via.gui.Text") then line = line .. " \"" .. tostring(c:call("get_Message")):sub(1, 40) .. "\"" end
+                if s then
+                    local all = {}
+                    for i = 0, min(c:call("getPlayStateNamesCount") or 0, 24) - 1 do all[#all + 1] = tostring(c:call("getPlayStateNames(System.UInt64)", i)) end
+                    line = line .. " [" .. table.concat(all, " ") .. "] in " .. s
+                end
+                pieces.lines = pieces.lines + 1
+                log.info("piece " .. line)
+            end
+            if s and depth < 7 then walk(c, depth + 1) end
+            c = node(c, NEXT)
+        end
+    end
+    walk(v, 1)
+    return table.concat(states, " "), g
+end
+function hud.pieces(scene)                      -- one kind at a time
+    if C.n % 60 == 0 and scene then
+        pieces.i = pieces.i % #NAMES + 1
+        local name = NAMES[pieces.i]
+        local def = sdk.find_type_definition("chainsaw." .. name)
+        local all = def and scene:call("findComponents(System.Type)", sdk.typeof("chainsaw." .. name))
+        for _, b in ipairs(all and all:get_elements() or {}) do
+            local a = addr(b)
+            if not pieces.list[a] then pieces.list[a] = { b = hold(b), name = b:get_type_definition():get_name() } end
+        end
+    end
+    if pieces.lines > 1500 then return end
+    for a, p in pairs(pieces.list) do
+        if p.b:call("get_Valid") ~= true then pieces.list[a] = nil
+        else
+            local phase = p.b:read_dword(PHASE)
+            local s, g = look(p.b, p.name, false)
+            s = s and phase .. " " .. s
+            local k = pieces.seen[p.name] or { n = 0 }
+            pieces.seen[p.name] = k
+            if s and s ~= p.s and not k[s] and k.n < 14 then
+                p.s, k[s], k.n = s, true, k.n + 1
+                if k.n == 1 or k.n == 4 then
+                    local asset = g:call("get_Asset")
+                    log.info(string.format("piece %s on %s, layer %s, output %s, resource %s", p.name, tostring(p.b:call("get_GameObject"):call("get_Name")), tostring(g:call("get_Segment")), tostring(g:call("get_RenderOutputID")), tostring(asset and asset:call("ToString"))))
+                    look(p.b, p.name, true)
+                end
+                pieces.lines = pieces.lines + 1
+                log.info("piece " .. p.name .. " phase and states: " .. s:sub(1, 700))
+            end
+        end
+    end
+end
+end
 local function interfaces()                     -- every frame while the screen is split; a few of them at a time
     if not hud.on then hud.since = C.n end
     if C.n - hud.at >= 60 or not hud.on then
@@ -1044,7 +1317,7 @@ local function interfaces()                     -- every frame while the screen 
             end
         end
         hud.list, hud.i = list, 0
-        if scene then try("icons", find_loose, scene) end
+        if scene then try("icons", find_loose, scene) hud.scene = hold(scene) end
     end
     -- Right after a split everything is wrong at once: what is already known takes no time to correct, so it is all done
     -- in the first frames; the rest is measured little by little. Later on only a few are checked, plus the icons.
@@ -1062,6 +1335,7 @@ local function interfaces()                     -- every frame while the screen 
         end
     end
     try("icons", loose, true)
+    if C.n % 10 == 0 then try("pieces", hud.pieces, hud.scene) end
 end
 local function interfaces_back()                -- the whole screen again: everything as the game left it
     if not hud.on then return end
@@ -1506,10 +1780,11 @@ sdk.hook(sdk.find_type_definition("chainsaw.DropItem"):get_method("checkEnablePi
     if not C.body or not C.armed or not a or not d or a:read_qword(loot.WHO) ~= C.body then return end
     local item = d:read_qword(loot.ITEM)
     item = item ~= 0 and sdk.to_managed_object(sdk.to_ptr(item))
-    if item and loot.name(item:read_dword(loot.ID)) then loot.asking = addr(loot.case()) end
+    if item and loot.name(item:read_dword(loot.ID)) then loot.asking, loot.thread = addr(loot.case()), sdk.to_int64(args[1]) end
 end, function(ret) loot.asking = nil return ret end)
 sdk.hook(STORE:get_method("findInventoryController(chainsaw.InventoryManager.GetInventoryKey, chainsaw.InventoryControllerBase)"), function(args)
-    if (loot.asking or 0) ~= 0 then thread.get_hook_storage().out = sdk.to_int64(args[4]) end
+    local mine = (loot.asking or 0) ~= 0 and sdk.to_int64(args[1]) == loot.thread          -- others may be asking for player 1 at the same time
+    thread.get_hook_storage().out = mine and sdk.to_int64(args[4]) or nil
 end, function(ret)
     local out = thread.get_hook_storage().out
     if out and out > 0 and loot.asking and sdk.to_int64(ret) & 0xFF ~= 0 then
@@ -2513,6 +2788,7 @@ local function report()
     log.info(string.format("health: hits %d, falls %d, between players %d, down %s", hurt.hits, hurt.falls, hurt.blocked, tostring(C.one.down and "player 1" or C.two.down and "player 2")))
     log.info(string.format("doors: player 2 reached %d areas, used %d", use.hits or 0, use.done))
     log.info(string.format("items: player 2 took %d, %d more for player 1, %d out of sight", loot.taken, loot.shared, use.behind or 0))
+    log.info("controller of player 2: " .. C.feel.report())
     log.info(string.format("melee: offered to player 2 %d times, asked %d, behind a wall %d", melee.offers, melee.asks, melee.walls or 0))
     log.info(string.format("camera 2: %.2f of the way back, stopped %d times; interfaces followed %d, corrected %d times", C.free or 1, C.walls or 0, #hud.order, hud.fixed or 0))
     log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s; %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
@@ -2556,6 +2832,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on and C.n % 30 == 0 then try("stray", stray) if not C.two.down then try("rearm", rearm) end if C.arsenal then try("test weapons", C.arsenal_watch) end end
     if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on then try("health", health) else hurt.clock = nil end
     try("control", control)
+    try("vibration", C.feel.step)
 end)
 re.on_application_entry("LateUpdateBehavior", function()
     if C.n % 2 == 0 and ready >= 16 then
@@ -2573,7 +2850,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 21" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 22" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
