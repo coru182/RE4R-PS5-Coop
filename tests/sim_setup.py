@@ -59,6 +59,7 @@ X=[c(GO+'create(System.String, via.Folder)','d'),c(GO+'createComponent(System.Ty
  c('chainsaw.PlayerTargetSelector::checkTargetType(chainsaw.EnemyBaseContext, System.Boolean, System.Boolean)','l',37),v('chainsaw.PlayerHeadUpdater::hasStealthKillWeapon()',1),
  c('chainsaw.ItemIDDefine::getItemType(chainsaw.ItemID)','l',38),c('chainsaw.DropItemContext::generateItemData()','l',39),c('chainsaw.DropItemContext::getCount()','l',40),
  c('chainsaw.DropItemContext::addCount(System.Int32, System.Boolean)','l',41),c('chainsaw.CsInventoryController::pickupItem(chainsaw.Item)','l',42),
+ v('via.Prefab::get_Exist()',1),c('share.DictionaryCatalog`2<chainsaw.CharacterKindID,share.PrefabController>::register(chainsaw.CharacterKindID, share.PrefabController)','l',44),
  v('chainsaw.CostumeManager::isExistAsset(chainsaw.CharacterKindID, System.UInt32)',1),
  v('chainsaw.OptionManager::getCurrentOptionValue(chainsaw.option.OptionID)',0)]
 print('COOP='+','.join(L+X))

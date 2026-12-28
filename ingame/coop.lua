@@ -147,7 +147,64 @@ function cast.kinds(what)                       -- what a catalog of the game ho
     end
     return set, table.concat(out, " ")
 end
-function cast.look()
+-- Ada is in the files of the game but not in the catalog of the campaign. The catalog only pairs a character with its
+-- two files, head and body, and the game loads them when somebody asks for that character: so the pair is added.
+cast.names = { [380000] = "ch3a8z0" }
+cast.roots = { "_Chainsaw", "_AnotherOrder" }           -- the campaign, Separate Ways
+function cast.sample(what)                      -- the entry of the catalog for player 1: its path tells how they are written
+    local d = manager():call("get_InstanceCoordinator"):call(what)
+    local m = d:get_field("_MergedCatalog")
+    local e, kind = m and m:get_field("_entries"), C.p1:call("get_KindID")
+    for i = 0, (e and math.min(400, e:read_dword(0x1C)) or 0) - 1 do
+        local at = 0x20 + i * 24
+        if e:read_dword(at + 8) == kind and e:read_qword(at + 16) ~= 0 then
+            local c = sdk.to_managed_object(sdk.to_ptr(e:read_qword(at + 16)))
+            c = c and c:call("get_Item")
+            return d, c and tostring(c:call("get_ResourcePath")), c and c:call("get_LoadPriority")
+        end
+    end
+    return d
+end
+function cast.file(path)
+    local p = sdk.create_instance("via.Prefab")
+    if not p then return nil end
+    p = p:add_ref_permanent()
+    p:call("set_Path", sdk.create_managed_string(path):add_ref())
+    return p, p:call("get_Exist") == true
+end
+function cast.fetch(kind)
+    local name, parts = cast.names[kind], {}
+    for _, w in ipairs({ { "get_HeadCatalog", "head" }, { "get_BodyCatalog", "body" } }) do
+        if not cast.kinds(w[1])[kind] then
+            local d, like, rank = cast.sample(w[1])
+            local known = false
+            if like and like:find("%.pfb") then local _, there = cast.file(like) known = there end
+            log.info(string.format("%s of player 1: %s, found %s, priority %s", w[2], tostring(like), tostring(known), tostring(rank)))
+            local pick
+            for _, root in ipairs(cast.roots) do
+                local path = string.format("%s/AppSystem/Character/%s/%s_%s.pfb", root, name, name, w[2])
+                local p, there = cast.file(path)
+                log.info(string.format("%s: %s", path, there and "found" or "not found"))
+                if there and not pick then pick = p end
+            end
+            if not pick then return false end
+            parts[#parts + 1] = { d, pick, rank, w[2] }
+        end
+    end
+    for _, w in ipairs(parts) do                -- only when both are there: half a character would never appear
+        local c = sdk.create_instance("share.PrefabController"):add_ref_permanent()
+        c:call(".ctor(via.Prefab)", w[2])
+        if w[3] then c:call("set_LoadPriority", w[3]) end
+        w[1]:call("register", kind, c)
+        log.info("added to the catalog: " .. name .. " " .. w[4])
+    end
+    return true
+end
+function cast.look(wanted)
+    if (wanted or cast.now) and cast.fetched ~= addr(C.p1) then      -- only once somebody asks for another character
+        cast.fetched = addr(C.p1)               -- again for each load
+        for kind in pairs(cast.names) do try("adding a character", cast.fetch, kind) end
+    end
     local heads, h = cast.kinds("get_HeadCatalog")
     local bodies, b = cast.kinds("get_BodyCatalog")
     if h .. b ~= cast.told then
@@ -168,7 +225,7 @@ function cast.look()
     log.info("player 2 can also be: " .. (#names > 0 and table.concat(names, ", ") or "nobody else here"))
 end
 function cast.next()
-    try("characters", cast.look)
+    try("characters", cast.look, true)
     local at = 0
     for i, c in ipairs(cast.list) do if cast.now and c.kind == cast.now.kind then at = i end end
     if #cast.list == 0 then cast.say("No other character is loaded in this part of the game") return end
@@ -2137,7 +2194,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 18. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 19. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

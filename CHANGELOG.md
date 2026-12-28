@@ -2,6 +2,10 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 19
+
+- Ada can be player 2 in the campaign, first attempt: the campaign does not list her, so her files are added to its list when both sticks are held for 2 seconds. Nothing changes for who does not ask for another character
+
 ## 18
 
 - The knife of player 2 shows its picture in the panel, instead of a white box. The numbers of its ammunition have the size of the ones of player 1

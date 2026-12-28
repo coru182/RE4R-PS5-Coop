@@ -82,7 +82,7 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Reticle of player 2, and arms that follow its camera | Works on console |
 | Panel of player 2 with health, weapon and ammunition | Works on console, but the knife was a white box: fixed in version 18, not yet tested on console |
 | Deadly hits on player 2 not ending the game | In 17 player 2 fell, but the chainsaw ended the game seconds later: fixed in version 18, not yet tested on console |
-| Choosing the character of player 2 | Only Ashley for now: the campaign does not load Ada |
+| Choosing the character of player 2 | Ashley is there; Ada is added from version 19, not yet tested on console |
 | Saving the case of player 2, healing and scopes for player 2 | Missing |
 | Bosses, long sessions, later chapters | Untested |
 

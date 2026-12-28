@@ -11,13 +11,14 @@ CASES=(("ok",base,("Player 2 is here","requesting player 2: kind","ray tracing o
  ("melee",base,("player 2 may attack: type ","melee of player 2: ","melee: offered to player 2 ","player 2 picks up item 800 (Ammunition): 20 of 30, carries 41","player 2 picks up item 700 (Grenade): 0 of 10","items: player 2 took 1, 0 more for player 1"),()),
  ("mortal",base,("death of a hit held back: player 2","the game asks for its end (reserve): cause 47","player 2 is down: deadly attack, kind 0","lifted by player 1","it was player 2","the game asks for its end (reserve): cause 45","player 2 is down: deadly attack, kind 45","the arms of player 2 follow its camera","the game asks for its end (request): cause 45"),("removing player 2","goes on")),
  ("cast",base,("characters of this part of the game: 100000 380000","player 2 can also be: Ada","Player 2 will be Ada","removing player 2: another character","requesting player 2: kind 380000, costume 160198385"),()),
+ ("fetch",base,("_Chainsaw/AppSystem/Character/ch3a8z0/ch3a8z0_head.pfb: found","added to the catalog: ch3a8z0 head","added to the catalog: ch3a8z0 body","Player 2 will be Ada","requesting player 2: kind 380000, costume 160198385"),("lua error",)),
  ("noplayer",base,("RESULT: done listening",),("requesting player 2","screen split")))
 def one(c):
     with tempfile.TemporaryDirectory() as d:
         shutil.copy(os.environ["WRAPPERS"],d+"/wrappers.bin")
         return subprocess.run([exe],env={**os.environ,"MODE":c[0],"OUT":d,"FIXED":c[1]},capture_output=True,text=True)
 ok=True
-with ThreadPoolExecutor(9) as p:
+with ThreadPoolExecutor(10) as p:
     for (m,_,yes,no),r in zip(CASES,p.map(one,CASES)):
         miss=[t for t in yes if t not in r.stdout]+["not "+t for t in no if t in r.stdout]+[l for l in r.stdout.split("\n") if "ERROR" in l or "CRASH" in l or "TOO OFTEN" in l or "UNIT VECTOR" in l or "WRONG CONTROLLER" in l or "FIRST IN" in l or "WRONG" in l or "NOT COPIED" in l or "WITHOUT CAMERA" in l][:6]
         g=r.returncode in (0,6) and not miss; ok&=g

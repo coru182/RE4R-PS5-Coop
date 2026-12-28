@@ -16,6 +16,7 @@
 #include "game_version.h"
 static uint8_t *g;
 static const char *mode = "ok";
+static int casting(void) { return !strcmp(mode, "cast") || !strcmp(mode, "fetch"); }
 static volatile unsigned long calls, bad, blows;
 static void *m_mmap(void *a, size_t n, int p, int f, int fd, long o) {
     if (f != 0x1002 || fd != -1 || p != 3 || a) bad++;
@@ -74,11 +75,18 @@ static void motor(uint64_t app) {
         }
     }
 }
-/* the catalogs of characters: Ada's is loaded */
+/* the catalogs of characters: Ada's is there, except in "fetch", where the script has to add her */
+static uint64_t shelf, added[4]; static int nadded;
+static uint64_t f_shelve(void *c, uint64_t x, uint64_t kind, uint64_t what) {
+    (void)c; (void)x; if ((uint32_t)kind != 380000 || !what) { puts("WRONG CHARACTER ADDED"); bad++; return 0; }
+    if (nadded < 4) added[nadded++] = what;
+    w64(shelf + 0x20 + 24 + 16, x); return 0;
+}
 static void catalogs(uint64_t cm) {
     uint64_t c = obj(T_CATALOG, 0x40); uint64_t d = obj(T_KINDS, 0x40), e = obj(T_ARR, 0x100);
     w64(c + 0x18, d); w64(d + 0x18, e); w64(e + 0x18, 4ull << 32);
-    int kinds[] = {100000, 380000}; for (int i = 0; i < 2; i++) { *(int *)(uintptr_t)(e + 0x20 + i * 24 + 8) = kinds[i]; w64(e + 0x20 + i * 24 + 16, c); }
+    int kinds[] = {100000, 380000}; for (int i = 0; i < 2; i++) { *(int *)(uintptr_t)(e + 0x20 + i * 24 + 8) = kinds[i]; if (!i || strcmp(mode, "fetch")) w64(e + 0x20 + i * 24 + 16, c); }
+    shelf = e;
     uint64_t o = obj(T_COORD, 0x80); w64(o + 0x10, c); w64(o + 0x18, c); w64(cm + 0x10, o);
 }
 static void objects(void) {
@@ -178,7 +186,7 @@ static uint64_t f_dev(void *c, uint64_t l) { (void)c; return devs[l == dlist[1]]
 static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == devs[1]]; }
 static uint64_t f_link(void *c, uint64_t s, uint64_t u, uint64_t p) { (void)c; (void)s; given_to[u & 1] = p; return 1; }
 static uint64_t hpp2;
-static uint64_t f_button(void) { int down = hp[1] == 1 || (hpp2 && ((int *)(uintptr_t)hpp2)[5] == 1), k = down && strcmp(mode, "grab") ? 32 : 0; if (!strcmp(mode, "cast") && calls > 2600 && calls < 3400) return 4096 | 8192; return k ? k : down ? 0 : calls % 250 > 200 ? 8 | 32 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
+static uint64_t f_button(void) { int down = hp[1] == 1 || (hpp2 && ((int *)(uintptr_t)hpp2)[5] == 1), k = down && strcmp(mode, "grab") ? 32 : 0; if (casting() && calls > 2600 && calls < 3400) return 4096 | 8192; return k ? k : down ? 0 : calls % 250 > 200 ? 8 | 32 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
 static uint64_t cmd[2], keys;
 static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t last) { (void)c; if (k != keys || d != devs[1] || given_to[1] != pad[1] || to != cmd[1] || (last & 1)) { puts("WRONG CONTROLLER"); bad++; } return 0; }
 /* menus: interface 9 is always open, 53 (pause) from time to time */
@@ -261,7 +269,7 @@ static void camera(void) {                                   /* one frame of the
 }
 /* a door next to player 2: the area is reached, then the button is read, checked and drawn */
 static uint64_t f_icon(float *o) { o[0] = 1.25f + 5 * sinf(calls * .01f); o[1] = -1.5f; o[2] = 33.75f + 5 * cosf(calls * .01f); return A(o); }
-static uint64_t f_area(void *c, uint64_t x, uint64_t who, uint64_t area, uint64_t index) { (void)c; (void)x; (void)area; if (!(calls > 2600 && !strcmp(mode, "cast")) && index != (who == the_go ? 1 : 4)) { puts("WRONG PLAYER FOR THE DOOR"); bad++; } return 0; }
+static uint64_t f_area(void *c, uint64_t x, uint64_t who, uint64_t area, uint64_t index) { (void)c; (void)x; (void)area; if (!(calls > 2600 && casting()) && index != (who == the_go ? 1 : 4)) { puts("WRONG PLAYER FOR THE DOOR"); bad++; } return 0; }
 static void door(void) {
     static uint64_t work, other, key; static int opened, idle; if (!equipped || !asked) return;
     if (!work) { work = obj(T_WORK, 0x100); other = obj(T_WORK, 0x100); key = obj(T_TRIGGER, 0x400); w64(work + 0x30, the_go); w64(work + 0x70, key); w64(other + 0x30, key); w64(other + 0x70, key); }
@@ -386,7 +394,7 @@ static void saw(uint64_t head, uint64_t foe, uint64_t info, void (*hit)(void *, 
     if (r[0] < 0 || r[0] > 1 || r[1] < -1.1f || r[1] > 1 || (r[1] != 0) != (r[0] != 0)) { printf("WRONG STANCE %f %f\n", r[0], r[1]); bad++; }
 }
 static void enemies(uint64_t head) {
-    static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "mortal")) step = 8; if (!strcmp(mode, "cast")) return; if (!step && !strcmp(mode, "first")) step = 20;
+    static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "mortal")) step = 8; if (casting()) return; if (!step && !strcmp(mode, "first")) step = 20;
     if (!strcmp(mode, "melee")) { kick(head); pick(); return; }
     if (!strcmp(mode, "grab")) { if (calls > 2420) grabbed(head); return; }
     int *h = (int *)(uintptr_t)(hpp2 + 0x10); uint8_t *flags = (uint8_t *)(uintptr_t)(hpp2 + 0x18);
@@ -486,7 +494,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_shelve}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
