@@ -75,24 +75,30 @@ static void motor(uint64_t app) {
         }
     }
 }
-/* the catalogs of characters: Ada's is there, except in "fetch", where the script has to add her */
-static uint64_t shelf, added[4]; static int nadded;
-static uint64_t f_shelve(void *c, uint64_t x, uint64_t kind, uint64_t what) {
-    (void)c; (void)x; if ((uint32_t)kind != 380000 || !what) { puts("WRONG CHARACTER ADDED"); bad++; return 0; }
-    if (nadded < 4) added[nadded++] = what;
-    w64(shelf + 0x20 + 24 + 16, x); return 0;
+/* costumes the game knows: those of Ada as a playable character, and as a companion; only the second one in "fetch" */
+static uint64_t f_costumes(void) {
+    static uint64_t m; if (m) return m;
+    m = obj(T_COSTUMES, 0x100); uint64_t d = obj(T_ARR, 0x40), t = obj(T_ARR, 0x40), l = obj(T_ARR, 0x40);
+    w64(m + 0x10, d); w64(d + 0x10, t); w64(t + 0x10, l); w64(l + 0x18, 2ull << 32);
+    static const int kinds[] = {200032, 380000}; uint64_t before = 0;
+    for (int i = 0; i < (strcmp(mode, "fetch") ? 2 : 1); i++) {                                /* both in the same bucket */
+        uint64_t n = obj(T_ARR, 0x40), p = obj(T_ARR, 0x40), set = obj(T_SET, 0x40), all = obj(T_SETS, 0x40), e = obj(T_ARR, 0x100);
+        uint64_t ref = obj(T_REF, 0x40), files = obj(T_ARR, 0x40), list = obj(T_ARR, 0x40), one = obj(T_ARR, 0x40);
+        *(int *)(uintptr_t)(n + 0x10) = kinds[i]; w64(n + 0x18, p); w64(n + 0x20, before); before = n; w64(l + 0x28, n);
+        w64(p + 0x10, set); w64(set + 0x18, all); w64(all + 0x18, e); w64(e + 0x18, 1ull << 32);
+        *(uint32_t *)(uintptr_t)(e + 0x28) = 160198385; w64(e + 0x30, ref); w64(ref + 0x10, files);
+        w64(files + 0x18, list); w64(list + 0x18, 1ull << 32); w64(list + 0x20, one); w64(one + 0x10, obj(T_FILES, 0x40));
+    }
+    return m;
 }
-static void catalogs(uint64_t cm) {
-    uint64_t c = obj(T_CATALOG, 0x40); uint64_t d = obj(T_KINDS, 0x40), e = obj(T_ARR, 0x100);
-    w64(c + 0x18, d); w64(d + 0x18, e); w64(e + 0x18, 4ull << 32);
-    int kinds[] = {100000, 380000}; for (int i = 0; i < 2; i++) { *(int *)(uintptr_t)(e + 0x20 + i * 24 + 8) = kinds[i]; if (!i || strcmp(mode, "fetch")) w64(e + 0x20 + i * 24 + 16, c); }
-    shelf = e;
-    uint64_t o = obj(T_COORD, 0x80); w64(o + 0x10, c); w64(o + 0x18, c); w64(cm + 0x10, o);
-}
+static uint64_t f_refitem(void *c, uint64_t x) { (void)c; return *(uint64_t *)(uintptr_t)(x + 0x10); }
+static uint64_t f_path(void) { return obj(T_STR, 0x40); }
+static uint64_t f_howmany(void) { static int n; return n++ ? 10 : 40; }          /* player 2 had 40; the copy brings 10 */
+static uint64_t f_cures(void) { return !strcmp(mode, "melee"); }
 static void objects(void) {
     types_at = g + TDB_AT + 0; uint64_t off; memcpy(&off, g + TDB_AT + 0x60, 8); types_at += off;
-    static const uint32_t with[] = {T_HPC, T_CM, T_CATALOG, T_KINDS};            /* fields start at 0x10 */
-    for (int i = 0; i < 4; i++) { uint64_t *vt = calloc(4, 8); vt[0] = 0x10; vt[1] = A(types_at) + with[i] * 0x48ull; w64(A(types_at) + with[i] * 0x48ull + 0x40, A(vt + 1)); }
+    static const uint32_t with[] = {T_HPC, T_CM, T_COSTUMES, T_SET, T_SETS};            /* fields start at 0x10 */
+    for (int i = 0; i < 5; i++) { uint64_t *vt = calloc(4, 8); vt[0] = 0x10; vt[1] = A(types_at) + with[i] * 0x48ull; w64(A(types_at) + with[i] * 0x48ull + 0x40, A(vt + 1)); }
     uint64_t hpc = obj(T_HPC, 0x200); hp = (uint32_t *)(uintptr_t)(hpc + 0x10); hp[0] = 1200; hp[1] = 1200;
     hpc2 = obj(T_HPC, 0x200); *(int *)(uintptr_t)(hpc2 + 0x10) = 1000;
     uint64_t name = obj(T_STR, 64); uint32_t len = 6; memcpy((void *)(uintptr_t)(name + 0x10), &len, 4);
@@ -107,7 +113,7 @@ static void objects(void) {
     the_go = go; w64(go + 0x20, 1); w64(go + 0x30, name);
     cond = obj(T_COND, 0x1000); memcpy((void *)(uintptr_t)(cond + 0x60), pos, 12); w64(cond + 0x148, hpc);
     uint64_t up = A(calloc(1, 64)); w64(up + 0x10, go); w64(cond + 0x258, up);
-    uint64_t cm = obj(T_CM, 0x400), list = obj(T_LIST, 0x40), arr = obj(T_ARR, 0x40), slots = obj(T_ARR, 0x40); catalogs(cm);
+    uint64_t cm = obj(T_CM, 0x400), list = obj(T_LIST, 0x40), arr = obj(T_ARR, 0x40), slots = obj(T_ARR, 0x40);
     w64(arr + 0x10, A(types_at) + T_COND * 0x48ull); w64(arr + 0x18, 2ull << 32); cond_slot = arr + 0x20;
     w64(slots + 0x10, A(types_at) + T_COND * 0x48ull); w64(slots + 0x18, 3ull << 32);
     w64(list + 0x10, arr); w64(cm + 0x20, slots); w64(cm + 0x90, list); w64(cm + 0x98, obj(T_LIST, 0x40)); w64(cm + 0x40, obj(T_PM, 0x100));
@@ -168,7 +174,8 @@ static uint64_t shared(uint32_t t) {                         /* always the same 
     return same[t];
 }
 static uint64_t f_ask(void) {
-    asked = 1; uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10);
+    asked = 1; if (casting()) ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))(void *)(g + 0x2e5e7e0))(ctx, f_costumes(), obj(T_GO, 0x100), 0, 0, 0);      /* the body asks for its costume */
+    uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10);
     w64(arr + 0x20, shared(T_P2)); w64(arr + 0x28, cond); *cm_count = 2; return 0;
 }
 static uint64_t f_drop(void) {
@@ -186,7 +193,7 @@ static uint64_t f_dev(void *c, uint64_t l) { (void)c; return devs[l == dlist[1]]
 static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == devs[1]]; }
 static uint64_t f_link(void *c, uint64_t s, uint64_t u, uint64_t p) { (void)c; (void)s; given_to[u & 1] = p; return 1; }
 static uint64_t hpp2;
-static uint64_t f_button(void) { int down = hp[1] == 1 || (hpp2 && ((int *)(uintptr_t)hpp2)[5] == 1), k = down && strcmp(mode, "grab") ? 32 : 0; if (casting() && calls > 2600 && calls < 3400) return 4096 | 8192; return k ? k : down ? 0 : calls % 250 > 200 ? 8 | 32 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
+static uint64_t f_button(void) { int down = hp[1] == 1 || (hpp2 && ((int *)(uintptr_t)hpp2)[5] == 1), k = down && strcmp(mode, "grab") ? 32 : 0; if (casting() && calls > 2600 && calls < 3400) return 4096 | 8192; if (!strcmp(mode, "melee") && hpp2 && ((int *)(uintptr_t)hpp2)[5] == 500) return 16; return k ? k : down ? 0 : calls % 250 > 200 ? 8 | 32 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
 static uint64_t cmd[2], keys;
 static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t last) { (void)c; if (k != keys || d != devs[1] || given_to[1] != pad[1] || to != cmd[1] || (last & 1)) { puts("WRONG CONTROLLER"); bad++; } return 0; }
 /* menus: interface 9 is always open, 53 (pause) from time to time */
@@ -195,8 +202,9 @@ static uint64_t f_open(void *c, uint64_t m, uint64_t k) { (void)c; (void)m; k = 
 static uint64_t cases[2], items[2], twins[2], equipped;
 static int copies;
 static uint64_t pending[2];                                   /* what each case of player 2 was about to equip */
-static uint64_t f_case(void) {
-    static int n;
+static uint64_t head_one;                                    /* each player has its own */
+static uint64_t f_case(void *c, uint64_t head) {
+    (void)c;
     for (int i = 0; i < 2; i++) if (!cases[i]) {
         cases[i] = obj(T_CASE, 0x200);
         uint64_t in = obj(T_CONTENT, 0x200), a = obj(T_ARR, 0x40); w64(cases[i] + 0xA0, in); w64(in + 0x50, a); w64(a + 0x18, 2ull << 32);
@@ -204,7 +212,7 @@ static uint64_t f_case(void) {
         uint64_t h = obj(T_ARR, 0x40); w64(in + 0x48, h); w64(h + 0x18, 2ull << 32);
         for (int k = 0; k < 2; k++) { uint64_t e = obj(T_HELD, 0x40); w64(e + 0x10, i ? 0 : 70 + k); w64(h + 0x20 + k * 8, e); }
     }
-    return cases[n++ != 0];
+    return cases[head != head_one];
 }
 static uint64_t f_save(void) {
     uint64_t s = obj(T_SAVE, 0x100), a = obj(T_ARR, 0x60); w64(s + 0x38, a);
@@ -365,10 +373,10 @@ static uint64_t f_kindof(void *c, uint64_t id) { (void)c; return (uint32_t)id ==
 static uint64_t f_making(void) { return bullet; }
 static uint64_t f_left(void) { return (uint64_t)left; }
 static uint64_t f_minus(void *c, uint64_t x, uint64_t n) { (void)c; if (x != drop_ctx) { puts("WRONG ITEM COUNTED"); bad++; } left += (int)n; return 0; }
-static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (i != bullet || !x) { puts("WRONG ITEM TAKEN"); bad++; } if (dropped_kind == 800) stored += 20; return 1; }
+static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (casting()) stored += 20; else if (i != bullet || !x) { puts("WRONG ITEM TAKEN"); bad++; } if (dropped_kind == 800) stored += 20; return 1; }
 static uint64_t f_sum(void) { return 21 + (uint64_t)stored; }
 static void pick(void) {
-    static int step; static uint64_t info, who; if (step > 1) return;
+    static int step; static uint64_t info, who; if (step == 2) { ((int *)(uintptr_t)hpp2)[5] = 500; step++; } if (step > 1) return;
     if (!info) { info = obj(T_INFO, 0x100); drop_ctx = obj(T_DROP, 0x200); bullet = obj(T_WEAPON, 0x80); who = shared(T_ID); }
     dropped_kind = step ? 700 : 800;
     ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))(void *)(g + 0x43cd400))(ctx, info, who, drop_ctx, (uint64_t)dropped_kind, 0, 0);
@@ -378,7 +386,6 @@ static void pick(void) {
 /* player 2 gets hurt: by its partner, by an enemy until it falls, by a deadly attack, and by the game's own death */
 static uint64_t striker;
 static uint64_t f_striker(void) { return striker; }
-static uint64_t head_one;                                    /* each player has its own */
 static uint64_t f_headof(void *c, uint64_t x) { (void)c; if (!head_one) head_one = obj(T_HEAD, 0x1000); return x == cond ? head_one : shared(T_HEAD); }
 /* the chainsaw reaches player 2: its behaviour tree must not kill player 1; and the arms of player 2 follow its camera */
 static void saw(uint64_t head, uint64_t foe, uint64_t info, void (*hit)(void *, uint64_t, uint64_t)) {
@@ -394,7 +401,7 @@ static void saw(uint64_t head, uint64_t foe, uint64_t info, void (*hit)(void *, 
     if (r[0] < 0 || r[0] > 1 || r[1] < -1.1f || r[1] > 1 || (r[1] != 0) != (r[0] != 0)) { printf("WRONG STANCE %f %f\n", r[0], r[1]); bad++; }
 }
 static void enemies(uint64_t head) {
-    static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "mortal")) step = 8; if (casting()) return; if (!step && !strcmp(mode, "first")) step = 20;
+    static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "mortal")) step = 8; if (!step && !strcmp(mode, "sawn")) step = 12; if (casting()) { static int n; if (n++ == 100) { ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x874910))(ctx, cmgr, obj(T_SAVED, 0x40)); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x2111ba0))(ctx, cmgr, obj(T_LOADED, 0x40)); } return; } if (!step && !strcmp(mode, "first")) step = 20;
     if (!strcmp(mode, "melee")) { kick(head); pick(); return; }
     if (!strcmp(mode, "grab")) { if (calls > 2420) grabbed(head); return; }
     int *h = (int *)(uintptr_t)(hpp2 + 0x10); uint8_t *flags = (uint8_t *)(uintptr_t)(hpp2 + 0x18);
@@ -411,7 +418,8 @@ static void enemies(uint64_t head) {
     else if (step == 7) { ((int *)hp)[1] += 200; step = 9; }
     else if (step == 8) { if (flags[1] || h[1] < 400) return; hit(ctx, head, info); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x3a98bd0))(ctx, head, info); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x19d64e0))(ctx, cmgr, 47); step = 10; wait = 100; }
     else if (step == 10 && !strcmp(mode, "mortal")) { if (flags[1] || h[1] < 400) return; saw(head, foe, info, hit); step = 11; wait = 100; }
-    else if (step == 11) { if (h[1] < 400) return; for (int i = 0; i < 2; i++) ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x19d5fd0))(ctx, cmgr, 1, 45); step = 12; }     /* its request comes when player 2 is up again */
+    else if (step == 11) { if (h[1] < 400) return; for (int i = 0; i < 2; i++) ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x19d5fd0))(ctx, cmgr, 1, 45); step = 13; }     /* its request comes when player 2 is up again */
+    else if (step == 12) { if (flags[1] || h[1] < 400) return; for (int i = 0; i < 2; i++) ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x3e663e0))(ctx, obj(T_SAW, 0x1000), the_go, i ? 0x9aa2cece : 0xd0c3ecbc); step = 10; wait = 100; }
     else if (step == 9) { if (flags[1] || h[1] < 400) return; ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x34f88c0))(ctx, dead, 0); ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x19d5fd0))(ctx, cmgr, 0, 0); step++; }
     /* player 1 falls and is lifted, a trap asks for its death, and then both fall */
     int *one = (int *)hp; uint8_t *of = (uint8_t *)hp + 8;
@@ -494,7 +502,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_shelve}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }

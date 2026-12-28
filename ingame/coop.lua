@@ -2,7 +2,7 @@
 -- and driven by the second controller; the script adds a camera, splits the screen and keeps both apart.
 -- Lines starting with @ are shown as console notifications.
 local max, min, abs, sin, cos, sqrt, pi = math.max, math.min, math.abs, math.sin, math.cos, math.sqrt, math.pi
-local PAD = { L2 = 512, R2 = 2048, STICKS = 4096 | 8192 }  -- both sticks pressed: bring player 2 back
+local PAD = { L2 = 512, R2 = 2048, STICKS = 4096 | 8192, TRIANGLE = 16 }  -- both sticks pressed: bring player 2 back
 local GROUP, INDEX = 2, 9                       -- context id of player 2; player 1 uses 2/0, and 2/4 and 2/5 are taken
 local PURPOSE, SLOT = 2, 1                      -- use purpose "game", and the control slot of the second player
 local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
@@ -35,14 +35,14 @@ local function is_p2(ctx)
 end
 
 ---------------------------------------------------------------- player 1
-local function player1()
+local function player1(dead)
     local cm = manager()
     local list = cm and cm:call("get_PlayerContextList")
     for i = 0, (list and list:call("get_Count") or 0) - 1 do
         local c = list:call("get_Item", i)
         if c and not is_p2(c) then
             local h = c:call("get_HitPoint")
-            if h and h:call("get_DefaultHitPoint") > 0 and h:call("get_CurrentHitPoint") > 0 and c:call("get_BodyGameObject") then return c end
+            if h and h:call("get_DefaultHitPoint") > 0 and h:call("get_CurrentHitPoint") > 0 ~= (dead == true) and c:call("get_BodyGameObject") then return c end
         end
     end
 end
@@ -132,108 +132,118 @@ local function bring()
     C.p2:call("set_CurrentStageID", C.p1:call("get_CurrentStageID"))
     C.two.place = nil
 end
--- Who player 2 can be. The game only has at hand the characters of the mode being played, so each one is asked for
--- first. Both sticks held for two seconds go to the next one there is; by default it is the same as player 1.
-local cast = { list = {}, all = { { 380000, "Ada" }, { 600004, "Ada (The Mercenaries)" }, { 110000, "Ashley" }, { 600001, "Luis" }, { 600002, "Krauser" }, { 600003, "Hunk" }, { 600005, "Wesker" }, { 600000, "Leon (The Mercenaries)" } } }
-cast.costumes = { 160198385, -1910313284, -454028782, -1001384431, -90060273 }        -- CostumeID, the same names for all of them
-function cast.kinds(what)                       -- what a catalog of the game holds: set of kinds, and its text
-    local d = manager():call("get_InstanceCoordinator"):call(what):get_field("_MergedCatalog")
-    local e = d and d:get_field("_entries")
-    local set, out = {}, {}
-    for i = 0, (e and math.min(400, e:read_dword(0x1C)) or 0) - 1 do
-        local at = 0x20 + i * 24                -- hash, next, key, value
-        local k, v = e:read_dword(at + 8), e:read_qword(at + 16)
-        if v ~= 0 and not set[k] then set[k] = true out[#out + 1] = tostring(k) end
-    end
-    return set, table.concat(out, " ")
-end
--- Ada is in the files of the game but not in the catalog of the campaign. The catalog only pairs a character with its
--- two files, head and body, and the game loads them when somebody asks for that character: so the pair is added.
-cast.names = { [380000] = "ch3a8z0" }
-cast.roots = { "_Chainsaw", "_AnotherOrder" }           -- the campaign, Separate Ways
-function cast.sample(what)                      -- the entry of the catalog for player 1: its path tells how they are written
-    local d = manager():call("get_InstanceCoordinator"):call(what)
-    local m = d:get_field("_MergedCatalog")
-    local e, kind = m and m:get_field("_entries"), C.p1:call("get_KindID")
-    for i = 0, (e and math.min(400, e:read_dword(0x1C)) or 0) - 1 do
-        local at = 0x20 + i * 24
-        if e:read_dword(at + 8) == kind and e:read_qword(at + 16) ~= 0 then
-            local c = sdk.to_managed_object(sdk.to_ptr(e:read_qword(at + 16)))
-            c = c and c:call("get_Item")
-            return d, c and tostring(c:call("get_ResourcePath")), c and c:call("get_LoadPriority")
-        end
-    end
-    return d
+-- Who player 2 looks like. It is always the character of player 1, with its moves, weapons and case, but the meshes
+-- come from the costume of another one: the campaign has those of its companions at hand. Both sticks held for two
+-- seconds go to the next one there is; by default it looks the same as player 1.
+local cast = { list = {}, all = { { "Ada", 380000, 200032 }, { "Ashley", 110000, 200030 }, { "Luis", 200031 } } }      -- playable first, then the companion
+cast.FIRST = 160198385                          -- CostumeID.Costume00, the same name for all of them
+cast.NODES, cast.NEXT, cast.SETS, cast.PARTS = 0x10, 0x20, 0x10, 0x18  -- ConcurrentDictionary._tables and Tables._buckets, Node._next, Preset.DataList, Datas.Prefabs
+function cast.at(o, i)                         -- the object a field points to
+    local p = o and o:read_qword(i) or 0
+    return p ~= 0 and sdk.to_managed_object(sdk.to_ptr(p)) or nil
 end
 function cast.file(path)
     local p = sdk.create_instance("via.Prefab")
     if not p then return nil end
     p = p:add_ref_permanent()
     p:call("set_Path", sdk.create_managed_string(path):add_ref())
-    return p, p:call("get_Exist") == true
+    return p:call("get_Exist") == true
 end
-function cast.fetch(kind)
-    local name, parts = cast.names[kind], {}
-    for _, w in ipairs({ { "get_HeadCatalog", "head" }, { "get_BodyCatalog", "body" } }) do
-        if not cast.kinds(w[1])[kind] then
-            local d, like, rank = cast.sample(w[1])
-            local known = false
-            if like and like:find("%.pfb") then local _, there = cast.file(like) known = there end
-            log.info(string.format("%s of player 1: %s, found %s, priority %s", w[2], tostring(like), tostring(known), tostring(rank)))
-            local pick
-            for _, root in ipairs(cast.roots) do
-                local path = string.format("%s/AppSystem/Character/%s/%s_%s.pfb", root, name, name, w[2])
-                local p, there = cast.file(path)
-                log.info(string.format("%s: %s", path, there and "found" or "not found"))
-                if there and not pick then pick = p end
+function cast.costumes(kind)                    -- costumes the game knows for a kind of character: { number, files }
+    local list = cast.at(cast.at(manager():call("get_CostumeManager"):get_field("Catalog"), cast.NODES), cast.NODES)
+    local out, preset = {}, nil
+    for i = 0, (list and min(2000, list:read_dword(0x1C)) or 0) - 1 do
+        local n = cast.at(list, 0x20 + i * 8)
+        while n and not preset do
+            if n:read_dword(0x10) == kind then preset = cast.at(n, 0x18) end
+            n = cast.at(n, cast.NEXT)
+        end
+    end
+    local d = cast.at(preset, cast.SETS)
+    d = d and d:get_field("_MergedCatalog")
+    local e = d and d:get_field("_entries")
+    for i = 0, (e and min(100, e:read_dword(0x1C)) or 0) - 1 do
+        local at = 0x20 + i * 24                -- hash, next, key, value
+        local set = cast.at(e, at + 16)
+        set = set and set:call("get_Item")
+        local parts = cast.at(set, cast.PARTS)
+        if parts then
+            local c = { id = e:read_dword(at + 8) }
+            for k = 0, min(40, parts:read_dword(0x1C)) - 1 do
+                local f = cast.at(cast.at(parts, 0x20 + k * 8), 0x10)
+                f = f and f:call("get_ResourcePath")
+                if f then c[#c + 1] = tostring(f) end
             end
-            if not pick then return false end
-            parts[#parts + 1] = { d, pick, rank, w[2] }
+            if #c > 0 then out[#out + 1] = c end
         end
     end
-    for _, w in ipairs(parts) do                -- only when both are there: half a character would never appear
-        local c = sdk.create_instance("share.PrefabController"):add_ref_permanent()
-        c:call(".ctor(via.Prefab)", w[2])
-        if w[3] then c:call("set_LoadPriority", w[3]) end
-        w[1]:call("register", kind, c)
-        log.info("added to the catalog: " .. name .. " " .. w[4])
-    end
-    return true
+    table.sort(out, function(a, b) return a.id == cast.FIRST and b.id ~= cast.FIRST end)
+    return out
 end
-function cast.look(wanted)
-    if (wanted or cast.now) and cast.fetched ~= addr(C.p1) then      -- only once somebody asks for another character
-        cast.fetched = addr(C.p1)               -- again for each load
-        for kind in pairs(cast.names) do try("adding a character", cast.fetch, kind) end
-    end
-    local heads, h = cast.kinds("get_HeadCatalog")
-    local bodies, b = cast.kinds("get_BodyCatalog")
-    if h .. b ~= cast.told then
-        cast.told = h .. b
-        log.info("characters of this part of the game: " .. h)
-        if b ~= h then log.info("their bodies: " .. b) end
-    end
-    local list, names, costumes = {}, {}, manager():call("get_CostumeManager")
+function cast.look()                           -- again for each load: every part of the game brings its own
+    if cast.seen == addr(C.p1) then return end
+    cast.seen, cast.list = addr(C.p1), {}
+    local names = {}
     for _, c in ipairs(cast.all) do
-        local costume
-        for _, k in ipairs(cast.costumes) do
-            if not costume and costumes:call("isExistAsset", c[1], k) == true then costume = k end
+        local pick
+        for i = 2, #c do
+            for _, k in ipairs(not pick and cast.costumes(c[i]) or {}) do
+                if not pick then
+                    local gone
+                    for _, f in ipairs(k) do if not gone and not cast.file(f) then gone = f end end
+                    log.info(string.format("costume of %s: kind %d, number %d, %d files, %s", c[1], c[i], k.id, #k, gone and "not found: " .. gone or "found: " .. k[1]))
+                    if not gone then pick = { name = c[1], kind = c[i], costume = k.id } end
+                end
+            end
         end
-        if heads[c[1]] and bodies[c[1]] and costume then list[#list + 1] = { kind = c[1], name = c[2], costume = costume } names[#names + 1] = c[2]
-        elseif heads[c[1]] or bodies[c[1]] or costume then names[#names + 1] = string.format("(%s: head %s, body %s, costume %s)", c[2], tostring(heads[c[1]]), tostring(bodies[c[1]]), tostring(costume)) end
+        if pick then cast.list[#cast.list + 1] = pick names[#names + 1] = c[1] else log.info("costume of " .. c[1] .. ": none here") end
     end
-    cast.list = list
-    log.info("player 2 can also be: " .. (#names > 0 and table.concat(names, ", ") or "nobody else here"))
+    log.info("player 2 can look like: " .. (#names > 0 and table.concat(names, ", ") or "nobody else here"))
+end
+function cast.busy()                           -- while it changes, player 1 is alone and without protection
+    for _, me in ipairs({ C.one, C.two }) do if me.down or me.held or me.by_n and C.n - me.by_n < 480 then return true end end
+    return false
 end
 function cast.next()
-    try("characters", cast.look, true)
+    if cast.busy() then return cast.say("Not now: wait until nobody is down or under attack") end
+    cast.look()
     local at = 0
-    for i, c in ipairs(cast.list) do if cast.now and c.kind == cast.now.kind then at = i end end
-    if #cast.list == 0 then cast.say("No other character is loaded in this part of the game") return end
-    cast.now = cast.list[at + 1]
-    cast.say("Player 2 will be " .. (cast.now and cast.now.name or "the same as player 1"))
+    for i, c in ipairs(cast.list) do if cast.name == c.name then at = i end end
+    if #cast.list == 0 then return cast.say("No other character is loaded in this part of the game") end
+    cast.name = cast.list[at + 1] and cast.list[at + 1].name
+    cast.say("Player 2 will look like " .. (cast.name or "player 1"))
     C.recast = true
 end
 function cast.say(t) cast.text, cast.till = t, os.clock() + 5 log.info(t) end
+function cast.choose()                          -- when player 2 is asked for; the costume loads in the background
+    cast.now = nil
+    if not cast.name then return end
+    cast.look()
+    for _, c in ipairs(cast.list) do if c.name == cast.name then cast.now = c end end
+    if cast.now then manager():call("get_CostumeManager"):call("addRef(chainsaw.CharacterKindID, System.UInt32)", cast.now.kind, cast.now.costume) end
+end
+function cast.done()
+    local c = cast.now
+    cast.now = nil
+    if c then manager():call("get_CostumeManager"):call("release(chainsaw.CharacterKindID, System.UInt32)", c.kind, c.costume) end
+end
+function cast.watch()                           -- once it is there: did the costume arrive?
+    if cast.keep and os.clock() > cast.keep then cast.keep = nil C.keep() end      -- remembered once it has worked for a while
+    if not cast.since then return end
+    local waited = os.clock() - cast.since
+    if C.n < cast.from + 20 then return end
+    if C.p2:call("get_IsCostumeChanging") ~= true then
+        local list = C.p2:call("get_CostumeMeshList")
+        log.info(string.format("player 2 looks like %s after %.1f s, %s meshes", cast.now and cast.now.name or "player 1", waited, tostring(list and list:call("get_Count"))))
+        cast.since, cast.keep = nil, C.kept_look ~= cast.name and os.clock() + 20 or nil
+    elseif waited > 25 then
+        cast.since = nil
+        if cast.now and not cast.busy() then
+            cast.say(cast.now.name .. " could not be loaded here")
+            cast.name, C.recast = nil, true
+        else log.info("the costume of player 2 did not arrive") end
+    end
+end
 local function request()
     local cm = manager()
     if not S.id then
@@ -246,11 +256,8 @@ local function request()
         return go_to("failed")
     end
     S.kind, S.costume = C.p1:call("get_KindID"), C.p1:call("get_CostumePresetID")
-    try("characters", cast.look)
-    local other = cast.now
-    for _, c in ipairs(other and cast.list or {}) do if c.kind == other.kind then S.kind, S.costume = c.kind, c.costume end end
-    C.other = S.kind ~= C.p1:call("get_KindID")
-    log.info(string.format("requesting player 2: kind %s, costume %s", tostring(S.kind), tostring(S.costume)))
+    try("costume", cast.choose)
+    log.info(string.format("requesting player 2: kind %s, costume %s", tostring(S.kind), tostring(S.costume)) .. (cast.now and ", looking like " .. cast.now.name or ""))
     go_to("waiting")
     cm:call("get_CostumeManager"):call("addRef(chainsaw.CharacterKindID, System.UInt32)", S.kind, S.costume)
     S.head = cm:call("requestCreateHead(chainsaw.ContextID, chainsaw.CharacterKindID, chainsaw.CharacterUsePurposeFlag)", S.id, S.kind, PURPOSE)
@@ -260,6 +267,14 @@ local function request()
     cm:call("requestSpawn(chainsaw.ContextID, chainsaw.ContextID, chainsaw.CharacterKindID, chainsaw.CharacterUsePurposeFlag, System.UInt32)", S.id, S.id, S.kind, PURPOSE, S.costume)
     log.info(string.format("requested: head %s, body %s", tostring(S.head), tostring(S.body)))
 end
+-- The game asks for the costume when the body gets its character: that request is the one that changes.
+sdk.hook(sdk.find_type_definition("chainsaw.CostumeManager"):get_method("requestCostumeChange"), function(args)
+    if not cast.now or not S.kind or sdk.to_int64(args[4]) & 0xFFFFFFFF ~= S.kind then return end
+    local go = sdk.to_int64(args[3])
+    if go == C.body1 or go ~= C.body and S.stage ~= "waiting" then return end
+    args[4], args[5] = sdk.to_ptr(cast.now.kind), sdk.to_ptr(cast.now.costume)
+    log.info("costume of player 2: " .. cast.now.name)
+end, nil)
 -- The game files every inventory under the kind of character, not under the player. Player 2 is the same character,
 -- so its empty case would take the place of the one of player 1 in menus, pickups and saves. Keep it off that list.
 local own = {}                                  -- keys of the inventories of player 2 that were kept off
@@ -283,6 +298,7 @@ end, nil)
 
 local function remove(why)                      -- undoes request(), in the same order as the game
     log.info("removing player 2: " .. why)
+    if C.p2 and C.armed then try("case", C.remember) end
     local cm, id = manager(), S.id
     C.p2, C.head, C.gear, C.armed, C.armt = nil, nil, nil, nil, nil
     C.two = {}
@@ -292,6 +308,7 @@ local function remove(why)                      -- undoes request(), in the same
         try("suspend", function() cm:call("requestSuspend(chainsaw.ContextID)", id) end)
         if S.body then try("destroy body", function() cm:call("requestDestroyBody(System.Int32)", S.body) end) end
         if S.head then try("destroy head", function() cm:call("requestDestroyHead(System.Int32)", S.head) end) end
+        try("release look", cast.done)
     end
     S.kind, S.head, S.body, S.told = nil, nil, nil, nil
     go_to("gone")
@@ -307,12 +324,13 @@ local function adopt(c)
     try("health", function()
         local h, full = c:call("get_HitPoint"), C.p1:call("get_HitPoint"):call("get_DefaultHitPoint")
         if h:call("get_DefaultHitPoint") <= 0 then h:call("initHitPoint(System.Int32)", full) end
+        if h:call("get_CurrentHitPoint") <= 1 then h:write_dword(0x14, math.floor(full / 4)) end      -- it left while it was down
         h:call("set_Invincible", false) h:call("set_NoDamage", false) h:call("set_NoDeath", true)
         C.two = { hp = hold(h) }
     end)
     C.reborn = nil
     try("place", bring)
-    C.yaw, C.dist, C.free, S.asks = nil, nil, nil, 0
+    C.yaw, C.dist, C.free, S.asks, cast.since, cast.from = nil, nil, nil, 0, os.clock(), C.n
     log.info("@Player 2 is here. Move with the second controller.")
     go_to("ready")
 end
@@ -330,9 +348,9 @@ local function spawn_step()
             log.info("@Player 2 did not appear. Only the split screen will be tested.")
             if c then log.info("last state: " .. describe(c)) end
             remove("timeout") go_to("failed")
-            if cast.now then cast.say(cast.now.name .. " could not be loaded here") cast.now = nil go_to("gone") end
         end
     elseif S.stage == "ready" then              -- the game ignores this while the head is still changing mode, so ask again
+        try("costume", cast.watch)
         local u = C.p2:call("get_DeviceUser")
         if u ~= C.user2 then C.user2 = u log.info("player 2 reads user " .. tostring(u)) end
         if u ~= SLOT and C.n % 60 == 0 and (S.asks or 0) < 30 then
@@ -502,6 +520,7 @@ local function arm()
     C.armed, C.found = true, nil
     log.info("player 2 carries: " .. carried(to))
     try("hand over", hand_over, from, to)
+    try("own case", C.restore, to)
     log.info("player 2 carries now: " .. carried(to))
     local eq = h2:call("get_Equipment")
     C.gear = addr(eq)
@@ -658,6 +677,10 @@ local function control()
         C.both = C.both or os.clock()
         if C.both > 0 and os.clock() - C.both > 2 then C.both = -1 try("next character", cast.next) end
     elseif (C.both or 0) ~= 0 then C.both = nil end
+    if b & PAD.TRIANGLE ~= 0 and C.p2 and C.armed and C.play and not C.menu then       -- half a second, so that it is never by accident
+        C.cure = C.cure or os.clock()
+        if C.cure > 0 and os.clock() - C.cure > 0.5 then C.cure = -1 try("healing", C.heal) end
+    else C.cure = nil end
     if C.p2 and C.aim and down & PAD.R2 ~= 0 then C.pull = C.n + 6 end
     if C.pull and C.n >= C.pull then C.pull = nil if C.p2 then try("trigger", trigger) end end
 end
@@ -1459,12 +1482,6 @@ sdk.hook(sdk.find_type_definition("chainsaw.InventoryControllersInfo"):get_metho
     if loot.shared <= 30 then log.info("player 2 picks up item " .. what .. " for player 1") end
     args[3] = sdk.to_ptr(addr(C.p1:call("get_ID")))
 end, nil)
--- Another character has no inventories in the list: for the steps around that one it is as if player 1 had asked.
-sdk.hook(sdk.find_type_definition("chainsaw.ChainsawGuiUtil"):get_method("getInventoryControllers(chainsaw.ContextID)"), function(args)
-    if not C.other or not C.p2 or not C.p1 then return end
-    local id = sdk.to_managed_object(args[3])
-    if id and id:call("get_Group") == GROUP and id:call("get_Index") == INDEX then args[3] = sdk.to_ptr(addr(C.p1:call("get_ID"))) end
-end, nil)
 -- Whether there is room is asked to the case the item will go to.
 sdk.hook(sdk.find_type_definition("chainsaw.DropItem"):get_method("checkEnablePickup"), function(args)
     local a, d = sdk.to_managed_object(args[3]), sdk.to_managed_object(args[2])
@@ -1472,20 +1489,123 @@ sdk.hook(sdk.find_type_definition("chainsaw.DropItem"):get_method("checkEnablePi
     if not C.body or not C.armed or not a or not d or a:read_qword(loot.WHO) ~= C.body then return end
     local item = d:read_qword(loot.ITEM)
     item = item ~= 0 and sdk.to_managed_object(sdk.to_ptr(item))
-    if item and loot.name(item:read_dword(loot.ID)) then loot.asking = addr(loot.case())
-    elseif item and C.other then loot.asking = addr(C.p1:call("get_HeadUpdater"):call("get_InventoryController")) end
+    if item and loot.name(item:read_dword(loot.ID)) then loot.asking = addr(loot.case()) end
 end, function(ret) loot.asking = nil return ret end)
 sdk.hook(STORE:get_method("findInventoryController(chainsaw.InventoryManager.GetInventoryKey, chainsaw.InventoryControllerBase)"), function(args)
     if (loot.asking or 0) ~= 0 then thread.get_hook_storage().out = sdk.to_int64(args[4]) end
 end, function(ret)
     local out = thread.get_hook_storage().out
-    if out and out > 0 and loot.asking and (C.other or sdk.to_int64(ret) & 0xFF ~= 0) then
+    if out and out > 0 and loot.asking and sdk.to_int64(ret) & 0xFF ~= 0 then
         local o = sdk.to_managed_object(sdk.to_ptr(loot.asking))
         o:write_qword(out - loot.asking, loot.asking)
-        if C.other then return sdk.to_ptr(1) end
     end
     return ret
 end)
+-- What player 2 carries is not in the saves of the game: it is kept in a file of ours, one list for each slot, written
+-- when the game finishes saving and read when it finishes loading. Weapons are always those of player 1.
+loot.FILE = "re4coop_case.json"
+loot.kept = json.load_file(loot.FILE) or {}
+loot.kept.slots = loot.kept.slots or {}
+cast.name = loot.kept.look
+C.kept_look = cast.name
+function C.keep() loot.kept.look, C.kept_look = cast.name, cast.name json.dump_file(loot.FILE, loot.kept) end
+function loot.each(case, f)                     -- the items of a case that player 2 has of its own
+    local list = case:call("getItems()")
+    for i = 0, (list and list:call("get_Count") or 0) - 1 do
+        local item = list:call("get_Item", i)
+        local id = item and item:call("get_ItemId")
+        local name = id and loot.name(id)
+        if name and name ~= "Knife" then f(id, item) end
+    end
+end
+function loot.count(case)
+    local out = {}
+    loot.each(case, function(id, item) out[tostring(id)] = (out[tostring(id)] or 0) + (item:call("get_CurrentItemCount") or 0) end)
+    return out
+end
+function C.remember()                           -- player 2 leaves for a moment: it comes back with the same
+    if loot.fresh then return end               -- a load has just said what it carries
+    loot.now = { items = loot.count(loot.case()), found = C.found }
+end
+function loot.give(case, id, n)
+    while n > 0 do
+        local item = sdk.create_instance("chainsaw.Item"):add_ref()
+        item:call(".ctor(chainsaw.ItemID, System.Int32)", id, 1)
+        local k = max(1, min(n, item:call("get_StackMax") or 1))
+        item:call("setItemCount", k)
+        local had = case:call("getItemCountSum(chainsaw.ItemID)", id) or 0
+        case:call("pickupItem(chainsaw.Item)", item)
+        if (case:call("getItemCountSum(chainsaw.ItemID)", id) or 0) <= had then return n end
+        n = n - k
+    end
+    return 0
+end
+function C.restore(case)                        -- after its case was filled with a copy of the one of player 1
+    loot.fresh = nil
+    local found, want = loot.now and loot.now.found, loot.now and loot.now.items
+    if not want then return end
+    loot.now = nil
+    local have, less, more, lost = loot.count(case), 0, 0, 0
+    for id, n in pairs(have) do
+        local over = n - (want[id] or 0)
+        if over > 0 then case:call("reduce(chainsaw.ItemID, System.Int32)", tonumber(id), over) less = less + over end
+    end
+    for id, n in pairs(want) do
+        local miss = n - (have[id] or 0)
+        if miss > 0 then local k = loot.give(case, tonumber(id), miss) more, lost = more + miss - k, lost + k end
+    end
+    C.found = found
+    log.info(string.format("case of player 2 as it was: %d taken out, %d put in, %d without room", less, more, lost))
+end
+sdk.hook(sdk.find_type_definition("chainsaw.SaveLoadMenuGuiManager"):get_method("onGameSaveCompleted"), function(args)
+    local a = sdk.to_managed_object(args[3])
+    local slot = a and a:call("get_SlotId")
+    if not slot or not C.p2 or not C.armed then return end
+    try("saving the case", function()
+        loot.kept.slots[tostring(slot)] = { items = loot.count(loot.case()), found = C.found }
+        C.keep()
+        log.info("the game was saved in slot " .. slot .. ": case of player 2 saved too")
+    end)
+end, nil)
+sdk.hook(sdk.find_type_definition("chainsaw.SaveLoadMenuGuiManager"):get_method("onGameLoadCompleted"), function(args)
+    local a = sdk.to_managed_object(args[3])
+    local slot = a and a:call("get_SlotId")
+    if not slot then return end
+    loot.now, loot.fresh = loot.kept.slots[tostring(slot)], true
+    log.info("the game loaded slot " .. slot .. (loot.now and ": player 2 has a case of its own there" or ": nothing of player 2 there"))
+end, nil)
+-- Healing: holding the button uses the item of its case that wastes the least. The ones that raise the health for good
+-- are left alone.
+function loot.cure()
+    local hp = C.two.hp
+    local case = hp and C.armed and loot.case()
+    if not case then return end
+    local full, now = hp:call("get_DefaultHitPoint"), hp:call("get_CurrentHitPoint")
+    local need, best, gain = full - now, nil, 0
+    if need <= 0 then return nil, 0 end
+    loot.each(case, function(id, item)
+        if not item:call("get_HasUseResult") then return end
+        local list, g = item:call("get_UseResults"), 0
+        for _, r in ipairs(list and list:get_elements() or {}) do
+            if r:call("getIncreaseHitPoint") > 0 then return end
+            g = g + (r:call("isFullHeal") == true and full or r:call("getHealHitPoint"))
+        end
+        if g > 0 and (not best or gain < need and g > gain or g >= need and g < gain) then best, gain = id, g end
+    end)
+    return best, min(need, gain)
+end
+function loot.heal()                            -- a few times per second while the button is held, once when it is due
+    local id, gain = loot.cure()
+    if not id then loot.note(gain == 0 and "Health is full" or "Nothing to heal with") return end
+    loot.case():call("reduce(chainsaw.ItemID, System.Int32)", id, 1)
+    local now = C.two.hp:call("get_CurrentHitPoint") + gain
+    C.two.hp:write_dword(0x14, now)
+    C.two.last = now
+    C.found = true
+    loot.note("Health +" .. gain)
+    log.info(string.format("player 2 heals with item %d: +%d, health %d", id, gain, now))
+end
+C.heal = loot.heal
 function loot.draw()
     if #loot.notes == 0 then return end
     local t, y = os.clock(), 900
@@ -1685,6 +1805,7 @@ end, nil)
 -- 1 to 12 the death of a player, 18 to 65 an enemy; the rest (partner, time, vehicles) is never touched.
 function hurt.not_over(what, cause)
     cause = sdk.to_int64(cause) & 0xFFFFFFFF
+    if hurt.forced then return false end
     local h = C.p1 and C.p1:call("get_HitPoint")
     local hp, two = h and h:call("get_CurrentHitPoint") or 0, C.two
     local mine = hurt.dying and C.n - hurt.dying <= 1800
@@ -1706,7 +1827,8 @@ end, nil)
 sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("requestGameOver"), function(args)
     if not hurt.not_over("request", args[4]) then return end
     -- the request of a deadly attack comes seconds later, player 2 may be up again by then; it may also come more than once
-    if not hurt.spared or C.n - hurt.spared > 1800 then hurt.dying, C.reborn = nil, true end
+    if not hurt.spared or C.n - hurt.spared > 1800 then hurt.dying, C.reborn = nil, true
+    elseif hurt.stuck then hurt.check, hurt.stuck = C.n + 30, nil end
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
 -- The deadly attack of an enemy, such as the chainsaw: its behaviour tree takes the first character of the game, always
@@ -1748,6 +1870,37 @@ end, function(ret)
     if a then a:write_dword(KIND, PLAYER_DIES) a:write_byte(RED, 1) end
     return ret
 end)
+end
+-- The chainsaw kills with an animation for two that has no way out: the enemy would stay in its last pose, and the
+-- player with it. It starts here, so it is left out: the enemy goes on with its swing, and the player falls.
+do
+local DEADLY = 0xD0C3ECBC                       -- the other action asked for here is the one of a dodge or a parry
+sdk.hook(sdk.find_type_definition("chainsaw.Ch1d1z1HeadUpdater"):get_method("requestGrappleAction"), function(args)
+    if sdk.to_int64(args[4]) & 0xFFFFFFFF ~= DEADLY or not C.p2 or hurt.ending then return end
+    local who = sdk.to_int64(args[3])
+    local me = who == C.body and C.two or who == C.body1 and C.one.mine and C.one
+    if not me or not me.hp then return end
+    hurt.saws = (hurt.saws or 0) + 1
+    if hurt.saws <= 30 then log.info(string.format("deadly grapple of the chainsaw on player %d left out%s", me == C.one and 1 or 2, me.down and ", it was already down" or "")) end
+    if not me.down then me.fatal, me.by, me.by_n = 45, "the chainsaw", C.n end          -- EM_Chd1 in GameOverCauseType
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+end
+-- The end of the game may also get lost on the way: the enemy that has to ask for it is hit or replaced by another one,
+-- and player 1 stays dead in front of a camera that no longer moves.
+function hurt.watch()
+    local cm = manager()
+    local c = player1() or player1(true)
+    if not c then hurt.limbo = nil return end      -- loading
+    local hp = c:call("get_HitPoint"):call("get_CurrentHitPoint")
+    local dead = hp <= 0 or hurt.ending or hp <= 1 and not C.one.down and cm:call("get_IsGameOverReserved") == true
+    if not dead or cm:call("get_RequestedGameOver") == true then hurt.limbo = nil return end
+    hurt.limbo = hurt.limbo or os.clock()
+    if os.clock() - hurt.limbo < 12 then return end
+    hurt.limbo, hurt.forced = nil, true
+    log.info(string.format("player 1 has been dead for 12 s (health %d) and the end did not come: asking for it", hp))
+    cm:call("requestGameOver(chainsaw.gui.GameOverGuiKind, chainsaw.gui.GameOverDefinition.GameOverCauseType)", 1, 1)
+    hurt.forced = nil
 end
 ---------------------------------------------------------------- grabs
 -- While an enemy holds a player, this step of the enemy counts the presses of its button and frees it. It runs on
@@ -1839,7 +1992,6 @@ local function get_up(me, c, part, why)
     local full = me.hp:call("get_DefaultHitPoint")
     me.hp:write_dword(HP, max(1, math.floor(full * part)))
     me.down, me.last, me.shield = nil, nil, 3
-    if me == C.two and hurt.stuck then hurt.check, hurt.stuck = C.n + 150, nil end
     try("stand up", crouch, c, false)
     log.info(string.format("%s is back on its feet (%s), health %d/%d", name(me), why, me.hp:call("get_CurrentHitPoint"), full))
 end
@@ -1892,9 +2044,9 @@ local function wait_for_help(me, c, other, dt)
 end
 local function health()                         -- every frame of play
     if C.reborn then return remove("the game took it for dead") end
-    if hurt.check and C.n >= hurt.check then              -- the animation of a deadly attack may not have a way out
+    if hurt.check and C.n >= hurt.check then              -- the animation of a deadly attack has no way out
         hurt.check = nil
-        if C.p2:call("get_IsInGrappleDamage") == true then return remove("it could not get up from a deadly attack") end
+        return remove("a deadly attack does not let it go")
     end
     if hurt.ending then                         -- until the game gives player 1 its health back
         if C.p1:call("get_HitPoint"):call("get_CurrentHitPoint") > 0 then C.free_one() end
@@ -1926,9 +2078,9 @@ local function health()                         -- every frame of play
         one.mine = one.down ~= nil or (C.pad ~= nil and not two.down)
         h1:write_byte(NO_DEATH, one.mine and 1 or 0)
     end
-    -- there is no way yet for player 2 to use its own healing items: what player 1 recovers is recovered by both
+    -- without anything to heal with, player 2 recovers what player 1 does
     local hp2, up = two.hp:call("get_CurrentHitPoint"), one.last and hp1 - one.last or 0
-    if up >= full * 0.05 and hp1 <= full and not two.down and hp2 > 0 and hp2 < full then
+    if up >= full * 0.05 and hp1 <= full and not two.down and hp2 > 0 and hp2 < full and not loot.cure() then
         local to = min(full, hp2 + up)
         two.hp:write_dword(HP, to)
         log.info(string.format("player 2 heals with player 1: %d to %d", hp2, to))
@@ -2038,6 +2190,7 @@ function ring.update(inv)                       -- a few times per second
     else ring.mag = nil end
     local k = inv and inv:call("getEquippedWeapon(chainsaw.EquipType)", 1)
     ring.blade_item = k and k:call("get_ItemId") or nil
+    ring.cure = C.p2:call("get_HitPointVital") ~= 0 and loot.cure() ~= nil
     ring.blade = k and (k:call("get_CurrentDurabilityProportion") or 1) or nil
 end
 function ring.knife_no(item)                    -- the picture of a knife: the panel of player 1 is asked for it, and left as it was
@@ -2088,6 +2241,14 @@ function ring.draw(part, flash)
         if ring.knife then draw.picture("f", X - 23.3 - ring.knife[1] / 2, Y - 32 - ring.knife[2] / 2, ring.knife[1], ring.knife[2], 0xFFFFFFFF, ring.blade_item, ring.set_knife) end
         draw.filled_rect(X - 29, Y - 20.4, 15.5, 1.4, 0x60808080)
         draw.filled_rect(X - 29, Y - 20.4, 15.5 * max(0, min(1, ring.blade)), 1.4, 0xE0E0E0E0)
+    end
+    if ring.cure and not C.two.down then          -- hold the triangle to heal
+        imgui.push_font_size(18)
+        local x = X - 62 - imgui.calc_text_size("Heal").x
+        draw.filled_circle(x - 14, Y, 11, 0xC0202020)
+        for i = 0, 10 do draw.filled_rect(x - 14 - i * 0.6, Y - 7 + i, i * 1.2 + 1, 1, 0xFFA0D860) end
+        draw.text("Heal", x, Y - 9, 0xFFFFFFFF)
+        imgui.pop_font_size()
     end
     if ring.mag then
         local s = tostring(ring.mag)
@@ -2157,6 +2318,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
         C.missing = c and 0 or (C.missing or 0) + 1
         if C.missing == 8 and S.stage == "ready" then try("remove", remove, "player 1 is gone") end
         if C.missing >= 8 then C.p1 = nil end
+        try("end of the game", hurt.watch)
         if C.p2 and try("player 2", function() return C.p2:call("get_Valid") end) ~= true then
             C.lost = (C.lost or 0) + 1
             if C.lost > 8 then try("remove", remove, "it is no longer valid") end
@@ -2194,7 +2356,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 19. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 20. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

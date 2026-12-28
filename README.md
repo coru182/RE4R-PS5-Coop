@@ -33,7 +33,7 @@ One Leon was never enough for that village. Player 1 plays the campaign as usual
 </p>
 
 > [!WARNING]
-> **Work in progress.** Two people can walk, shoot, open doors, fall and lift each other, but player 2 cannot heal on its own yet, and what it picks up is not saved. Use a save you can afford to lose.
+> **Work in progress.** Two people can walk, shoot, open doors, fall and lift each other, but the newest parts, such as healing and saving what player 2 carries, are not tested on console yet. Use a save you can afford to lose.
 
 ## What this is
 
@@ -80,10 +80,11 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | The game ending with both players down | Not yet tested on console |
 | Kicks for player 2 | Works on console |
 | Reticle of player 2, and arms that follow its camera | Works on console |
-| Panel of player 2 with health, weapon and ammunition | Works on console, but the knife was a white box: fixed in version 18, not yet tested on console |
-| Deadly hits on player 2 not ending the game | In 17 player 2 fell, but the chainsaw ended the game seconds later: fixed in version 18, not yet tested on console |
-| Choosing the character of player 2 | Ashley is there; Ada is added from version 19, not yet tested on console |
-| Saving the case of player 2, healing and scopes for player 2 | Missing |
+| Panel of player 2 with health, weapon and ammunition | Works on console |
+| Deadly hits on player 2 not ending the game | Works on console, but the chainsaw enemy stayed frozen: fixed in version 20, not yet tested on console |
+| Player 2 looks like Ada, Ashley or Luis | From version 20, not yet tested on console |
+| Saving the case of player 2, and its own healing | From version 20, not yet tested on console |
+| Scopes for player 2 | Missing |
 | Bosses, long sessions, later chapters | Untested |
 
 ## Requirements
@@ -118,7 +119,8 @@ Player 2 uses the game's own controls, plus:
 | Action | Who | Buttons |
 |---|---|---|
 | Bring player 2 next to player 1 and, until it has picked something up, fill its case again | Player 2 | **L3 + R3** |
-| Change the character of player 2, among those loaded | Player 2 | Hold **L3 + R3** for 2 seconds |
+| Change how player 2 looks | Player 2 | Hold **L3 + R3** for 2 seconds |
+| Heal | Player 2 | Hold **Triangle** |
 | Lift the other player | Either | Hold **Cross** next to it |
 
 ## Troubleshooting

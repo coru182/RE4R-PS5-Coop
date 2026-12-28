@@ -19,7 +19,7 @@ El jugador 1 juega la campaña como siempre y el jugador 2 entra como un segundo
 </p>
 
 > [!WARNING]
-> **En desarrollo.** Se puede caminar, disparar, abrir puertas, caer y levantarse entre los dos, pero el jugador 2 todavía no puede curarse solo y lo que levanta no se guarda. Usá una partida que no te importe perder.
+> **En desarrollo.** Se puede caminar, disparar, abrir puertas, caer y levantarse entre los dos, pero lo más nuevo, como curarse solo y guardar lo que lleva el jugador 2, todavía no se probó en la consola. Usá una partida que no te importe perder.
 
 El estado de cada parte está en la [tabla en inglés](README.md#status).
 
@@ -42,7 +42,8 @@ El estado de cada parte está en la [tabla en inglés](README.md#status).
 | Acción | Quién | Botones |
 |---|---|---|
 | Traer al jugador 2 y, si todavía no levantó nada, volver a llenarle el maletín | Jugador 2 | **L3 + R3** |
-| Cambiar el personaje del jugador 2, entre los que estén cargados | Jugador 2 | Mantener **L3 + R3** 2 segundos |
+| Cambiar el aspecto del jugador 2 | Jugador 2 | Mantener **L3 + R3** 2 segundos |
+| Curarse | Jugador 2 | Mantener **Triángulo** |
 | Levantar al otro jugador | Cualquiera | Mantener **X** a su lado |
 
 El registro de cada partida queda en `/data/re4core/re4coop.txt`.

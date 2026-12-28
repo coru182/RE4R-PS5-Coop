@@ -2,6 +2,14 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 20
+
+- The chainsaw enemy no longer stays frozen after it takes a player down. Its killing move is an animation for two without a way out; it is now left out before it starts, the player falls and the enemy goes on. The same goes for player 1 while player 2 can still lift it
+- The camera of player 1 no longer stays stuck after its death. The game could lose its own request to end when another enemy got in the way; after 12 seconds it is now asked for again. The look of player 2 cannot be changed while somebody is down, held or was just attacked, because player 1 is alone for a moment
+- Player 2 can look like Ada, Ashley or Luis: it keeps the moves, weapons and case of player 1, and takes the meshes from the costume of the other one, which the campaign already has. It replaces the attempt of 19, whose files are not in the campaign. The choice is remembered
+- What player 2 carries is saved with each slot of the game, and comes back when that slot is loaded
+- Player 2 heals by holding the triangle: it uses the item of its case that wastes the least. Without any, it still recovers what player 1 does
+
 ## 19
 
 - Ada can be player 2 in the campaign, first attempt: the campaign does not list her, so her files are added to its list when both sticks are held for 2 seconds. Nothing changes for who does not ask for another character
