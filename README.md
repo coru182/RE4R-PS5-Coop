@@ -1,4 +1,6 @@
-<h1 align="center">RE4R PS5 Co-op</h1>
+<p align="center">
+  <img src="docs/images/banner.jpg" alt="RE4R PS5 Co-op: two players, one couch, split screen">
+</p>
 
 <p align="center">
   <b>Local split-screen co-op for the Resident Evil 4 remake, running natively on PS5.</b><br>
@@ -12,38 +14,71 @@
   <img alt="Status: in development" src="https://img.shields.io/badge/status-in%20development-c98a1b">
 </p>
 
+<p align="center">
+  <a href="#trying-it">Trying it</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="docs/how-it-works.md">How it works</a> ·
+  <a href="docs/building.md">Building</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="README.es.md">Español</a>
+</p>
+
+---
+
+One Leon was never enough for that village. Player 1 plays the campaign as usual, and player 2 joins as a second Leon with their own camera, weapons and health while the screen splits in two.
+
+<p align="center">
+  <img src="docs/images/split-screen.webp" width="880" alt="Split-screen gameplay captured on PS5: player 1 lifts player 2 and both fight on">
+  <br><sub>Captured on a PS5 Pro. Brightness raised for readability.</sub>
+</p>
+
 > [!WARNING]
-> **Not playable yet.** On console the second character appears, the screen splits and each player walks with their own controller. The second player shoots with its own ammunition.
+> **Work in progress.** Two people can walk, shoot, open doors, fall and lift each other, but player 2 cannot pick things up, heal or use melee attacks yet. Use a save you can afford to lose.
 
 ## What this is
 
-A runtime that loads into the running game, embeds Lua 5.4 and offers a scripting API modelled on [REFramework](https://github.com/praydog/REFramework), which does not exist on PS5. The co-op is an original script written on top of it. Nothing is written to the game's files: closing the game removes everything.
+A runtime that loads into the running game, embeds Lua 5.4 and offers a scripting API modelled on [REFramework](https://github.com/praydog/REFramework), which does not exist on PS5. The co-op is an original script written on top of it.
+
+## Features
+
+- **Real split screen**, with an independent camera per player that stops at walls
+- **Second controller** as a full player: walk, run, aim, shoot, reload
+- **Own case and ammunition** for player 2, copied from what player 1 carries
+- **Doors for both**: open them, push them slowly or burst through
+- **Down, not dead:** a player without health falls and the other one lifts it. The game ends when both are down
+- **Full-screen menus:** case, map and pause use the whole screen, then it splits again
+- **Interface in proportion:** the game's icons and text are not squeezed into each half
+- **Memory only:** no game file is modified; closing the game removes everything
+- **Crash report:** if the game goes down, the log says where
+
+<table>
+  <tr>
+    <td><img src="docs/images/lifting.jpg" alt="Player 1 lifts player 2"></td>
+    <td><img src="docs/images/door-icon.jpg" alt="Player 2 sees the button over a door on its own half"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/case.jpg" alt="The attache case on the whole screen"></td>
+    <td><img src="docs/images/map.jpg" alt="The map on the whole screen"></td>
+  </tr>
+</table>
 
 ## Status
 
 | Area | State |
 |---|---|
-| Type database v71 reader | Works on console |
-| Lua inside the game, calling functions, reading and writing fields | Works on console, 0.16 ms per frame |
-| Function hooks | Works on console |
-| On-screen drawing with the game's own GUI | Works on console |
-| Second character, split screen | Works on console |
-| Second controller, movement and camera | Works on console |
-| Full-screen pause menu, map and case | Works on console |
-| Separate inventory and shooting for player 2 | Works on console |
-| Icons and text in proportion in split screen | Works on console |
-| Camera 2 stops at walls | Works on console |
-| Case and map at full size from the first frame | Works on console |
-| Icons with the right shape as soon as a menu closes | Works on console |
-| Player 2 sees and opens doors | Works on console |
-| Player 2 pushes doors with the stick and bursts them open running | Works on console |
-| Player 2 takes damage, falls and is lifted by player 1 | Works on console |
-| Player 1 falls and is lifted by player 2 | Works on console |
-| The game ends with both players down | Not yet tested on console |
+| Second character, split screen, cameras | Works on console |
+| Moving, aiming, shooting | Works on console |
+| Pause menu, map and case in full screen | Works on console |
+| Icons and text in proportion | Works on console |
+| Player 2 opening, pushing and bursting doors | Works on console |
+| Damage, falling and being lifted, both players | Works on console |
 | An enemy lets go of a player that falls while held | Works on console |
-| Player 2 breaks free of a grab with its own button | Not yet tested on console |
-| Lifting by holding the button | Version 13, not yet tested on console |
-| Ammunition of player 2 on screen | Version 13, not yet tested on console |
+| Lifting by holding the button, ammunition of player 2 on screen | Version 13, not yet tested on console |
+| Player 2 breaking free of a grab | Not yet tested on console |
+| The game ending with both players down | Not yet tested on console |
+| Melee attacks and finishing moves for player 2 | Missing |
+| Picking things up, healing and scopes for player 2 | Missing |
+| Bosses, long sessions, later chapters | Untested |
 
 ## Requirements
 
@@ -58,12 +93,30 @@ The runtime uses fixed addresses, so it only works with one build: a decrypted e
 > [!CAUTION]
 > Do not remove the build check. Reading the code pages of an encrypted copy through physical memory can hang the whole console.
 
-## Trying the self test
+## Trying it
 
-1. Open the game and stay in the main menu.
-2. Build `re4lua.elf` ([instructions](docs/building.md)) and send it to your ELF loader, usually on port 9021.
-3. Load a save you can afford to lose. A sign appears for 60 seconds, then everything is put back.
-4. The report is in `/data/re4core/re4lua.txt`.
+1. **Build** `re4coop.elf` ([instructions](docs/building.md)). There are no releases yet.
+2. **Open the game** with both controllers on, and stay in the main menu.
+3. **Send `re4coop.elf`** to your ELF loader, usually on port 9021:
+   ```sh
+   nc -w 3 <console-ip> 9021 < re4coop.elf
+   ```
+4. **Load a save** you can afford to lose. Player 2 appears next to player 1 and the screen splits.
+
+The game's ray tracing option is turned off, because two cameras cannot use it at once. Repeat steps 2 to 4 each time you start the game.
+
+## Controls
+
+Player 2 uses the game's own controls, plus:
+
+| Action | Who | Buttons |
+|---|---|---|
+| Bring player 2 next to player 1 and fill its case again | Player 2 | **L3 + R3** |
+| Lift the other player | Either | Hold **Cross** next to it |
+
+## Troubleshooting
+
+Every run writes a log to `/data/re4core/re4coop.txt`. If something fails, open an issue and attach it.
 
 ## Repository layout
 
@@ -88,4 +141,4 @@ More in [How it works](docs/how-it-works.md).
 
 [GPL-3.0](LICENSE). Third-party components keep their own licenses, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 
-Unofficial fan project, not affiliated with or endorsed by Capcom or Sony Interactive Entertainment. Resident Evil is a trademark of Capcom. Use at your own risk.
+No game files are included. Unofficial fan project, not affiliated with or endorsed by Capcom or Sony Interactive Entertainment. Resident Evil is a trademark of Capcom. Screenshots belong to their respective owners. Use at your own risk.
