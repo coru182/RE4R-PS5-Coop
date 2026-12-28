@@ -2,6 +2,11 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 15
+
+- Player 2 can pick up loose items with the button and the icon it already uses for doors. Ammunition, herbs, resources, grenades and knives go to its own case, as many as fit; weapons, treasures, money and keys go to player 1. The game reserves each item for whoever asked first, so nothing is taken twice, and an item behind a wall is not offered
+- Bringing player 2 back with both sticks no longer replaces its case once it has picked something up
+
 ## 14
 
 - Player 2 can kick stunned enemies and finish those on the floor, with the button (R2) over the enemy on its own half. The game only looked for them among the enemies player 1 sees, and ranked them with a camera player 2 does not have; the search is now done with the camera of player 2, and nothing is offered through a wall

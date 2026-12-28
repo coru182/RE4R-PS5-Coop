@@ -19,7 +19,7 @@ El jugador 1 juega la campaña como siempre y el jugador 2 entra como un segundo
 </p>
 
 > [!WARNING]
-> **En desarrollo.** Se puede caminar, disparar, abrir puertas, caer y levantarse entre los dos, pero el jugador 2 todavía no puede levantar objetos ni curarse. Usá una partida que no te importe perder.
+> **En desarrollo.** Se puede caminar, disparar, abrir puertas, caer y levantarse entre los dos, pero el jugador 2 todavía no puede curarse solo y lo que levanta no se guarda. Usá una partida que no te importe perder.
 
 El estado de cada parte está en la [tabla en inglés](README.md#status).
 

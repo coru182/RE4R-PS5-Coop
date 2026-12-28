@@ -33,7 +33,7 @@ One Leon was never enough for that village. Player 1 plays the campaign as usual
 </p>
 
 > [!WARNING]
-> **Work in progress.** Two people can walk, shoot, open doors, fall and lift each other, but player 2 cannot pick things up or heal yet. Use a save you can afford to lose.
+> **Work in progress.** Two people can walk, shoot, open doors, fall and lift each other, but player 2 cannot heal on its own yet, and what it picks up is not saved. Use a save you can afford to lose.
 
 ## What this is
 
@@ -77,7 +77,8 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Player 2 breaking free of a grab | Not yet tested on console |
 | The game ending with both players down | Not yet tested on console |
 | Melee attacks and finishing moves for player 2 | Version 14, not yet tested on console |
-| Picking things up, healing and scopes for player 2 | Missing |
+| Player 2 picking up items | Version 15, not yet tested on console |
+| Saving the case of player 2, healing and scopes for player 2 | Missing |
 | Bosses, long sessions, later chapters | Untested |
 
 ## Requirements

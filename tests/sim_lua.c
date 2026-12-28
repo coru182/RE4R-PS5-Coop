@@ -344,6 +344,22 @@ static void kick(uint64_t head) {
     for (int i = 0; i < 5; i++) if (*(uint16_t *)(uintptr_t)(foes[i] + 0x284)) { puts("WRONG: THE MARKS STAY"); bad++; }
     if (chosen && n++ == 0) printf("player 2 may attack: type %u after %d questions\n", type, checked);
 }
+/* player 2 picks things up: 30 bullets where only 20 fit, and a grenade without room */
+static uint64_t drop_ctx, bullet; static int left = 30, stored, dropped_kind;
+static uint64_t f_kindof(void *c, uint64_t id) { (void)c; return (uint32_t)id == 700 ? 7 : 1; }
+static uint64_t f_making(void) { return bullet; }
+static uint64_t f_left(void) { return (uint64_t)left; }
+static uint64_t f_minus(void *c, uint64_t x, uint64_t n) { (void)c; if (x != drop_ctx) { puts("WRONG ITEM COUNTED"); bad++; } left += (int)n; return 0; }
+static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (i != bullet || !x) { puts("WRONG ITEM TAKEN"); bad++; } if (dropped_kind == 800) stored += 20; return 1; }
+static uint64_t f_sum(void) { return 21 + (uint64_t)stored; }
+static void pick(void) {
+    static int step; static uint64_t info, who; if (step > 1) return;
+    if (!info) { info = obj(T_INFO, 0x100); drop_ctx = obj(T_DROP, 0x200); bullet = obj(T_WEAPON, 0x80); who = shared(T_ID); }
+    dropped_kind = step ? 700 : 800;
+    ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))(void *)(g + 0x43cd400))(ctx, info, who, drop_ctx, (uint64_t)dropped_kind, 0, 0);
+    if (left != 10 || stored != 20) { printf("WRONG COUNT AFTER THE PICKUP: %d left, %d taken\n", left, stored); bad++; }
+    step++;
+}
 /* player 2 gets hurt: by its partner, by an enemy until it falls, by a deadly attack, and by the game's own death */
 static uint64_t striker;
 static uint64_t f_striker(void) { return striker; }
@@ -351,7 +367,7 @@ static uint64_t head_one;                                    /* each player has 
 static uint64_t f_headof(void *c, uint64_t x) { (void)c; if (!head_one) head_one = obj(T_HEAD, 0x1000); return x == cond ? head_one : shared(T_HEAD); }
 static void enemies(uint64_t head) {
     static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "first")) step = 20;
-    if (!strcmp(mode, "melee")) { kick(head); return; }
+    if (!strcmp(mode, "melee")) { kick(head); pick(); return; }
     if (!strcmp(mode, "grab")) { if (calls > 2420) grabbed(head); return; }
     int *h = (int *)(uintptr_t)(hpp2 + 0x10); uint8_t *flags = (uint8_t *)(uintptr_t)(hpp2 + 0x18);
     if (!info) { info = obj(T_HIT, 0x200); foe = obj(T_GO, 0x100); w64(foe + 0x20, 1); w64(foe + 0x30, *(uint64_t *)(uintptr_t)(the_go + 0x30)); dead = obj(T_DEAD, 0x200); w64(dead + 0x20, head); }
@@ -447,7 +463,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }

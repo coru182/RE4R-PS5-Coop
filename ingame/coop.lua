@@ -374,7 +374,7 @@ local function arm()
     log.info("player 2 had: " .. carried(to))
     unhand(to)
     to:call("applySaveData(chainsaw.InventorySaveDataBase)", save)
-    C.armed = true
+    C.armed, C.found = true, nil
     log.info("player 2 carries: " .. carried(to))
     try("hand over", hand_over, from, to)
     log.info("player 2 carries now: " .. carried(to))
@@ -494,7 +494,7 @@ local function control()
     if C.two.down then C.x, C.y, C.m, C.aim, C.using, C.press, C.pull = 0, 0, 0, false, false, nil, nil return end
     if down & PAD.STICKS ~= 0 and b & PAD.STICKS == PAD.STICKS and C.p2 then
         try("bring", bring) log.info("player 2 brought back")
-        if C.armed then C.arms, C.armt = 0, C.n + 30 end        -- and its case is filled again
+        if C.armed and not C.found then C.arms, C.armt = 0, C.n + 30 end        -- and its case is filled again, unless it found something
     end
     if C.p2 and C.aim and down & PAD.R2 ~= 0 then C.pull = C.n + 6 end
     if C.pull and C.n >= C.pull then C.pull = nil if C.p2 then try("trigger", trigger) end end
@@ -1081,8 +1081,8 @@ end
 
 ---------------------------------------------------------------- doors for player 2
 -- The game keeps one list of things to interact with for each player, but files player 2 with the allies, has no button
--- for it and draws no icon for a character without a camera of its own. Only doors are allowed for now: picking things
--- up or using keys would go through the inventory of player 1.
+-- for it and draws no icon for a character without a camera of its own. Only doors and
+-- loose items are allowed for now; the rest was made for player 1 alone.
 local WORK_BODY, WORK_KEY = 0x30, 0x70          -- InteractTriggerKey.WorkKey: who is there, and the trigger
 local WORK_AREA = 0x28                          -- and the area of the trigger that was reached
 local KEY_SET, KEY_KIND, KEY_CHECK = 0x14C, 0x150, 0xA0         -- InteractTriggerKey._InputKey (has value, then the value), KeyCheck
@@ -1097,15 +1097,17 @@ local function key_kind(k) return k:read_byte(KEY_SET) ~= 0 and k:read_dword(KEY
 local function door_of(k)                       -- what the trigger belongs to, looked up when it changes
     local a = addr(k)
     if use.key == a and C.n - use.at < 60 then use.at = C.n return use.door end
-    use.key, use.at, use.door = a, C.n, false
+    use.key, use.at, use.door, use.item = a, C.n, false, nil
     local kind = k:get_type_definition():get_full_name()
     local go = k:call("get_Owner")
     local d = go and comp(go, "chainsaw.GmDoorBase")
-    use.door = d ~= nil and kind == "chainsaw.InteractTriggerKey"
+    local it = go and not d and comp(go, "chainsaw.DropItem")
+    use.item = it and hold(it) or nil
+    use.door = (d ~= nil or it ~= nil) and kind == "chainsaw.InteractTriggerKey"
     local name = (go and tostring(go:call("get_Name")) or "?") .. ", " .. kind
     if not use.seen[name] and use.logged < 60 then
         use.seen[name], use.logged = true, use.logged + 1
-        log.info(string.format("player 2 is next to %s: %s, check %d, key %d", name, d and d:get_type_definition():get_full_name() or "not a door", k:read_dword(KEY_CHECK), key_kind(k)))
+        log.info(string.format("player 2 is next to %s: %s, check %d, key %d", name, d and d:get_type_definition():get_full_name() or it and "an item" or "not a door", k:read_dword(KEY_CHECK), key_kind(k)))
     end
     return use.door
 end
@@ -1127,10 +1129,24 @@ local function pushes(k)
     local dx, dz = x * C.y - z * C.x, z * C.y + x * C.x
     return dx * ax + dz * az >= PUSH * sqrt((dx * dx + dz * dz) * (ax * ax + az * az))
 end
+local function hidden(p)                        -- an item behind a wall or a closed door, seen neither from the head nor from the waist
+    if use.sight and use.sight_of == use.key and C.n - use.sight_n < 15 then return use.sight == 2 end
+    local me = C.p2:call("get_Position")
+    local n = 0
+    for _, h in ipairs({ 1.5, 0.9 }) do
+        local hit = wall(me.x, me.y + h, me.z, p.x, p.y, p.z)
+        local dx, dy, dz = p.x - me.x, p.y - me.y - h, p.z - me.z
+        if hit and hit < sqrt(dx * dx + dy * dy + dz * dz) - 0.5 then n = n + 1 end
+    end
+    use.sight, use.sight_of, use.sight_n = n == 2 and 2 or 1, use.key, C.n
+    if n == 2 then use.behind = (use.behind or 0) + 1 end
+    return n == 2
+end
 local function near(w)                          -- remembers where the icon goes; true if player 2 may use it
     local k = node(w, WORK_KEY)
     if not k or not door_of(k) then return false end
     local p = k:call("getIconPos(via.GameObject, chainsaw.collision.GimmickSensorUserData)", node(w, WORK_BODY), node(w, WORK_AREA))
+    if use.item and p and hidden(p) then return false end
     if p then C.icon = { x = p.x, y = p.y, z = p.z, n = C.n, stick = by_stick(k) } end
     return true, k
 end
@@ -1150,7 +1166,7 @@ local function wants(w)                         -- the button of player 2 instea
     if not go then return false end
     C.press, C.press_t, use.last = nil, nil, t
     use.done = use.done + 1
-    if use.done <= 30 then log.info(string.format("player 2 uses the door %s: %s, running %s", tostring(k:call("get_Owner"):call("get_Name")), how, tostring(C.p2:call("get_IsRun")))) end
+    if use.done <= 30 then log.info(string.format("player 2 uses the %s %s: %s, running %s", use.item and "item" or "door", tostring(k:call("get_Owner"):call("get_Name")), how, tostring(C.p2:call("get_IsRun")))) end
     return true
 end
 local INTERACTIONS, WORK = sdk.find_type_definition("chainsaw.InteractManager"), sdk.find_type_definition("chainsaw.InteractTriggerKey.WorkKey")
@@ -1238,6 +1254,78 @@ local function door_icon()                      -- the button over the door, on 
         return
     end
     cross(sx, sy)
+end
+
+---------------------------------------------------------------- items picked up by player 2
+-- Everything before and after this step is the one of the game: it reserves the item for whoever asked first, so the two
+-- players cannot both have it. Inventories are filed under the kind of character, which leads to the case of player 1.
+-- What player 2 can use by itself goes to its own case; weapons, treasures, money and keys are kept by player 1.
+local loot = { taken = 0, shared = 0, notes = {} }
+loot.ITEM, loot.ID, loot.WHO = 0x190, 0x28, 0x10         -- DropItem.Item, Item.ItemID, InteractActionArgs.Target
+loot.OWN = { [1] = "Ammunition", [2] = "Herb", [4] = "Resources", [7] = "Grenade", [8] = "Knife" }        -- ItemType
+loot.KIND = sdk.find_type_definition("chainsaw.ItemIDDefine"):get_method("getItemType")
+function loot.case() local h = C.p2 and C.p2:call("get_HeadUpdater") return h and h:call("get_InventoryController") end
+function loot.name(id) return loot.OWN[loot.KIND:call(nil, id)] end
+function loot.note(t) loot.notes[#loot.notes + 1] = { t = t, till = os.clock() + 2.5 } if #loot.notes > 4 then table.remove(loot.notes, 1) end end
+function loot.take(drop, id)                    -- true if it was settled here
+    local name, case = loot.name(id), loot.case()
+    if not name or not case or not C.armed then return false end
+    local item = drop:call("generateItemData")
+    local left = drop:call("getCount") or 0
+    if not item or left <= 0 then return true end
+    local had = case:call("getItemCountSum(chainsaw.ItemID)", id) or 0
+    case:call("pickupItem(chainsaw.Item)", item)
+    local n = min(left, (case:call("getItemCountSum(chainsaw.ItemID)", id) or 0) - had)
+    if n > 0 then
+        drop:call("addCount", -n, true)         -- only what fitted; the rest stays there
+        loot.taken = loot.taken + 1
+        C.found = true
+        loot.note(name .. " +" .. n)
+    else loot.note("No room in the case") end
+    if loot.taken <= 60 then log.info(string.format("player 2 picks up item %d (%s): %d of %d, carries %d", id, name, n, left, had + max(n, 0))) end
+    return true
+end
+sdk.hook(sdk.find_type_definition("chainsaw.InventoryControllersInfo"):get_method("pickupItem(chainsaw.ContextID, chainsaw.DropItemContext, chainsaw.ItemID, System.Action, System.Action`1<chainsaw.ItemWindowGuiOpenResult>, chainsaw.VrDropItemPickupParam)"), function(args)
+    local id = sdk.to_managed_object(args[3])
+    if not C.p1 or not C.p2 or not id then return end
+    if addr(id) ~= addr(C.p2:call("get_ID")) and (id:call("get_Group") ~= GROUP or id:call("get_Index") ~= INDEX) then return end
+    local what = sdk.to_int64(args[5]) & 0xFFFFFFFF
+    local ok, mine = pcall(loot.take, sdk.to_managed_object(args[4]), what)
+    if not ok then log.info("ERROR item: " .. tostring(mine)) return sdk.PreHookResult.SKIP_ORIGINAL end      -- never both ways
+    if mine then return sdk.PreHookResult.SKIP_ORIGINAL end
+    loot.shared = loot.shared + 1
+    if loot.shared <= 30 then log.info("player 2 picks up item " .. what .. " for player 1") end
+    args[3] = sdk.to_ptr(addr(C.p1:call("get_ID")))
+end, nil)
+-- Whether there is room is asked to the case the item will go to.
+sdk.hook(sdk.find_type_definition("chainsaw.DropItem"):get_method("checkEnablePickup"), function(args)
+    local a, d = sdk.to_managed_object(args[3]), sdk.to_managed_object(args[2])
+    loot.asking = nil
+    if not C.body or not C.armed or not a or not d or a:read_qword(loot.WHO) ~= C.body then return end
+    local item = d:read_qword(loot.ITEM)
+    item = item ~= 0 and sdk.to_managed_object(sdk.to_ptr(item))
+    if item and loot.name(item:read_dword(loot.ID)) then loot.asking = addr(loot.case()) end
+end, function(ret) loot.asking = nil return ret end)
+sdk.hook(STORE:get_method("findInventoryController(chainsaw.InventoryManager.GetInventoryKey, chainsaw.InventoryControllerBase)"), function(args)
+    if (loot.asking or 0) ~= 0 then thread.get_hook_storage().out = sdk.to_int64(args[4]) end
+end, function(ret)
+    local out = thread.get_hook_storage().out
+    if out and out > 0 and loot.asking and sdk.to_int64(ret) & 0xFF ~= 0 then
+        local o = sdk.to_managed_object(sdk.to_ptr(loot.asking))
+        o:write_qword(out - loot.asking, loot.asking)
+    end
+    return ret
+end)
+function loot.draw()
+    if #loot.notes == 0 then return end
+    local t, y = os.clock(), 930
+    while loot.notes[1] and loot.notes[1].till < t do table.remove(loot.notes, 1) end
+    imgui.push_font_size(22)
+    for i = #loot.notes, 1, -1 do
+        draw.text(loot.notes[i].t, 1880 - imgui.calc_text_size(loot.notes[i].t).x, y, 0xFFFFFFFF)
+        y = y - 28
+    end
+    imgui.pop_font_size()
 end
 
 ---------------------------------------------------------------- kicks and finishing moves of player 2
@@ -1649,6 +1737,7 @@ local function report()
     local axis = l and string.format("%.2f %.2f", l.x, l.y) or "none"
     log.info(string.format("health: hits %d, falls %d, between players %d, down %s", hurt.hits, hurt.falls, hurt.blocked, tostring(C.one.down and "player 1" or C.two.down and "player 2")))
     log.info(string.format("doors: player 2 reached %d areas, used %d", use.hits or 0, use.done))
+    log.info(string.format("items: player 2 took %d, %d more for player 1, %d out of sight", loot.taken, loot.shared, use.behind or 0))
     log.info(string.format("melee: offered to player 2 %d times, asked %d, behind a wall %d", melee.offers, melee.asks, melee.walls or 0))
     log.info(string.format("camera 2: %.2f of the way back, stopped %d times; interfaces followed %d, corrected %d times", C.free or 1, C.walls or 0, #hud.order, hud.fixed or 0))
     log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s; %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
@@ -1708,7 +1797,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 14. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 15. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
@@ -1719,7 +1808,7 @@ re.on_frame(function()
     draw.text("P2" .. (C.pad and "" or "   (second controller missing)") .. (C.p2 and "" or "   (no character)"), 984, 24, 0xFF60FF60)
     imgui.pop_font_size()
     if not C.two.down then try("door icon", door_icon) try("melee prompt", melee.draw) end
-    if C.p2 then try("health bar", health_bar) try("ammunition", ammunition) end
+    if C.p2 then try("health bar", health_bar) try("ammunition", ammunition) try("items", loot.draw) end
     if C.aim and C.armed then                   -- where player 2 shoots: the middle of its half
         draw.filled_circle(1440, 540, 5, 0xA0000000)
         draw.filled_circle(1440, 540, 3, 0xFF60FF60)

@@ -8,7 +8,7 @@ CASES=(("ok",base,("Player 2 is here","requesting player 2: kind","ray tracing o
  ("fatal",base,("player 2 is down: deadly attack, kind 4","lifted by player 1","player 2 heals with player 1: ","player 2 started the death of the game","removing player 2: the game took it for dead"),()),
  ("first",base,("player 1 hit: ","player 1 is down: no health left","player 1 is back on its feet (lifted by player 2)","both players are down: the game ends","player 1 is left to die"),("player 1 is down: deadly",)),
  ("grab",base,("grab of player 2, frame ","player 2 is down: no health left","grab ended: the player is down","held player let go","grab of player 2 over after "),("back on its feet (lifted",)),
- ("melee",base,("player 2 may attack: type ","melee of player 2: ","melee: offered to player 2 "),()),
+ ("melee",base,("player 2 may attack: type ","melee of player 2: ","melee: offered to player 2 ","player 2 picks up item 800 (Ammunition): 20 of 30, carries 41","player 2 picks up item 700 (Grenade): 0 of 10","items: player 2 took 1, 0 more for player 1"),()),
  ("noplayer",base,("RESULT: done listening",),("requesting player 2","screen split")))
 def one(c):
     with tempfile.TemporaryDirectory() as d:
