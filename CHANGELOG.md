@@ -2,6 +2,10 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 24
+
+- Vibration for player 2 when it shoots and when it is hurt, given to its controller directly. It stops if the vibration of the game is seen to arrive, and follows the option of the game
+
 ## 23
 
 - Player 2 uses the interface of the game: health, ammunition, knife, the cross of weapon shortcuts, the button over things with the name of the item, the line that says what was picked up, the reticle and the warnings. The game keeps one controller for each kind of interface; a second set is made for player 2 and drawn on the output of its camera. What was drawn before stays for each piece until its original has been seen working. If the game closes while the set is being made, it is left out the next time

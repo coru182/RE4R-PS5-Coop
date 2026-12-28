@@ -874,7 +874,37 @@ function feel.step()
         end
     end
 end
-function feel.report() return string.format("vibrations %d, of recordings %d, controller %s; the game: %d vibrations, %d recordings started, %d sounds", feel.shakes, feel.fine or 0, tostring(feel.pad), feel.all or 0, feel.calls or 0, feel.posts or 0) end
+-- Until those are seen to arrive, what player 2 has to feel is given to its controller directly: its shots and its wounds.
+local VIBRATION = 3                             -- the option of the game
+local function push(k)                          -- both motors, 0 to 1
+    feel.power = k
+    C.pad:call("setMotorPower(via.hid.GamePadMotor, System.Single)", 0, k)
+    C.pad:call("setMotorPower(via.hid.GamePadMotor, System.Single)", 1, k)
+end
+function feel.buzz()                            -- every frame
+    if not C.pad then feel.power, feel.shots, feel.life = nil, nil, nil return end
+    local hp = C.p2 and C.two.hp
+    local life = hp and hp:read_dword(0x14)
+    if C.n % 60 == 0 or feel.wanted == nil then
+        local om = single("chainsaw.OptionManager")
+        feel.wanted = om ~= nil and om:call("getCurrentOptionValue(chainsaw.option.OptionID)", VIBRATION) ~= 0
+    end
+    local function ask(k, frames, why)
+        if feel.shakes > 0 then return end      -- the ones of the game arrive
+        if not feel.want or k >= feel.want then feel.want, feel.till = k, C.n + frames end
+        feel.own = (feel.own or 0) + 1
+        feel.whys = feel.whys or {}
+        feel.whys[why] = (feel.whys[why] or 0) + 1
+        if feel.whys[why] <= 5 then log.info("vibration given to player 2: " .. why) end
+    end
+    if life and feel.life and life < feel.life then ask(0.9, 14, "a wound") end
+    if feel.shots and C.shots > feel.shots then ask(0.5, 5, "a shot") end
+    feel.life, feel.shots = life, C.shots
+    if feel.want and (C.n >= feel.till or not feel.wanted or not C.play or C.menu or not C.p2) then feel.want = nil end
+    local k = feel.want or 0
+    if k ~= (feel.power or 0) then push(k) end
+end
+function feel.report() return string.format("own vibrations %d; vibrations %d, of recordings %d, controller %s; the game: %d vibrations, %d recordings started, %d sounds", feel.own or 0, feel.shakes, feel.fine or 0, tostring(feel.pad), feel.all or 0, feel.calls or 0, feel.posts or 0) end
 end
 
 ---------------------------------------------------------------- what the script itself reads from the second controller
@@ -3374,6 +3404,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on then try("health", health) else hurt.clock = nil end
     try("control", control)
     try("vibration", C.feel.step)
+    try("vibration", C.feel.buzz)
 end)
 re.on_application_entry("LateUpdateBehavior", function()
     if C.n % 2 == 0 and ready >= 16 then
@@ -3394,7 +3425,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("inventory of player 2", C.bag.step)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 23" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 24" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

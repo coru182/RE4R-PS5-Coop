@@ -86,7 +86,8 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Player 2 opening its own case | From version 23, not yet tested on console |
 | Same light and color on both halves | From version 23, not yet tested on console |
 | Adaptive triggers for player 2 | Set on console, feel not confirmed |
-| Vibration and speaker of the controller for player 2 | Missing |
+| Vibration for player 2: shots and wounds | From version 24, not yet tested on console |
+| Speaker of the controller for player 2 | Missing |
 | Reticle of player 2, and arms that follow its camera | Works on console |
 | Panel of player 2 with health, weapon and ammunition | Works on console |
 | Deadly hits on player 2 not ending the game | Works on console; the chainsaw enemy goes on. A crash that could follow is fixed in version 21, not yet tested on console |
