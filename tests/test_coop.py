@@ -13,13 +13,14 @@ CASES=(("ok",base,("Player 2 is here","requesting player 2: kind","ray tracing o
  ("sawn",base,("deadly grapple of the chainsaw on player 2 left out","player 2 is down: deadly attack, kind 45","lifted by player 1"),("asks for its end",)),
  ("cast",base,("costume of Ada: kind 380000, number 160198385, 1 files, found","costume of Ashley: none here","player 2 can look like: Ada","Player 2 will look like Ada","removing player 2: another character",", looking like Ada","costume of player 2: Ada","player 2 looks like Ada after","the game was saved in slot 3: case of player 2 saved too","the game loaded slot 3: player 2 has a case of its own there","case of player 2 as it was: 0 taken out, 30 put in, 0 without room"),()),
  ("fetch",base,("costume of Ada: kind 200032, number 160198385","Player 2 will look like Ada","costume of player 2: Ada"),("lua error",)),
+ ("arms",base,("Co-op test 20 with weapons","test weapons: room made, kinds of item taken out: 0","test weapons: shotgun in the case, ammunition 7 of 9","test weapons: submachine gun in the case","equips 274995456","test weapons: the game sees endless ammunition","player 2 has weapon "),("did NOT fit",)),
  ("noplayer",base,("RESULT: done listening",),("requesting player 2","screen split")))
 def one(c):
     with tempfile.TemporaryDirectory() as d:
         shutil.copy(os.environ["WRAPPERS"],d+"/wrappers.bin")
-        return subprocess.run([exe],env={**os.environ,"MODE":c[0],"OUT":d,"FIXED":c[1]},capture_output=True,text=True)
+        return subprocess.run([exe.replace("re4coop_pc","re4arms_pc") if c[0]=="arms" else exe],env={**os.environ,"MODE":c[0],"OUT":d,"FIXED":c[1]},capture_output=True,text=True)
 ok=True
-with ThreadPoolExecutor(11) as p:
+with ThreadPoolExecutor(12) as p:
     for (m,_,yes,no),r in zip(CASES,p.map(one,CASES)):
         miss=[t for t in yes if t not in r.stdout]+["not "+t for t in no if t in r.stdout]+[l for l in r.stdout.split("\n") if "ERROR" in l or "CRASH" in l or "TOO OFTEN" in l or "UNIT VECTOR" in l or "WRONG CONTROLLER" in l or "FIRST IN" in l or "WRONG" in l or "NOT COPIED" in l or "WITHOUT CAMERA" in l][:6]
         g=r.returncode in (0,6) and not miss; ok&=g

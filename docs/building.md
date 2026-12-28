@@ -16,6 +16,8 @@ Needs clang 18, lld, `llvm-objdump-18` and [ps5-payload-sdk](https://github.com/
 make payloads PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
 ```
 
+`make re4coop_test.elf` builds the co-op with a shotgun, a submachine gun and endless ammunition for player 2, to reach a fight and try things quickly.
+
 | Payload | Purpose |
 |---|---|
 | `re4coop.elf` | The co-op, in development. Stays with the game until it closes. Turns the game's ray tracing option off |

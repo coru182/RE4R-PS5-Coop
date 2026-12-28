@@ -65,13 +65,20 @@ LOADER_SRC := payload/loader.c payload/blob.S ingame/bridge.S
 LOADER_DEP := build/ingame.so $(wildcard ingame/*.lua payload/*.h ingame/*.h)
 # One loader, two scripts: the co-op, which stays until the game closes, and a self test that detaches.
 COOP := -DNAME='"re4coop"' -DVERSION='"20"' -DSCRIPT='"ingame/coop.lua"'
+# The co-op with a shotgun, a submachine gun and endless ammunition for player 2, to try things faster.
+ARMS := -DNAME='"re4coop"' -DVERSION='"20"' -DSCRIPT='"build/arsenal.lua"'
+build/arsenal.lua: ingame/coop.lua
+	@mkdir -p build
+	{ printf '__arsenal = true '; cat $<; } > $@
 SELF := -DNAME='"re4lua"' -DVERSION='"1"' -DSCRIPT='"ingame/selftest.lua"' -DDETACH=1
 SIM  := -DNO_BLACK_BOX -Ihost -Iingame $(LOADER_SRC) tests/sim_lua.c host/image.c -lpthread -lm -ldl
 re4lua_pc: tests/sim_lua.c tests/sim_types.h host/image.c $(LOADER_SRC) $(LOADER_DEP)
 	$(CC) $(CFLAGS) $(SELF) -DWAIT_S=$(WAIT) -o $@ $(SIM)
 re4coop_pc: tests/sim_lua.c tests/sim_types.h host/image.c $(LOADER_SRC) $(LOADER_DEP)
 	$(CC) $(CFLAGS) $(COOP) -DWAIT_S=$(WAIT) -o $@ $(SIM)
-test-core: re4lua_pc re4coop_pc
+re4arms_pc: tests/sim_lua.c tests/sim_types.h host/image.c build/arsenal.lua $(LOADER_SRC) $(LOADER_DEP)
+	$(CC) $(CFLAGS) $(ARMS) -DWAIT_S=$(WAIT) -o $@ $(SIM)
+test-core: re4lua_pc re4coop_pc re4arms_pc
 	python3 tests/test_lua.py
 	python3 tests/test_coop.py
 
@@ -84,6 +91,9 @@ CHECK_SDK = @$(OBJDUMP) -d $@ --no-show-raw-insn | grep -q '0x14230000' || { ech
 payloads: re4coop.elf re4lua.elf re4hook.elf re4dump.elf
 re4coop.elf: $(LOADER_SRC) payload/plat_ps5.c $(LOADER_DEP)
 	$(PS5_CC) $(PS5_FLAGS) $(COOP) -o $@ $(LOADER_SRC) payload/plat_ps5.c
+	$(CHECK_SDK)
+re4coop_test.elf: build/arsenal.lua $(LOADER_SRC) payload/plat_ps5.c $(LOADER_DEP)
+	$(PS5_CC) $(PS5_FLAGS) $(ARMS) -o $@ $(LOADER_SRC) payload/plat_ps5.c
 	$(CHECK_SDK)
 re4lua.elf: $(LOADER_SRC) payload/plat_ps5.c $(LOADER_DEP)
 	$(PS5_CC) $(PS5_FLAGS) $(SELF) -DWAIT_S=900 -o $@ $(LOADER_SRC) payload/plat_ps5.c

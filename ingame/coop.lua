@@ -521,6 +521,7 @@ local function arm()
     log.info("player 2 carries: " .. carried(to))
     try("hand over", hand_over, from, to)
     try("own case", C.restore, to)
+    if C.arsenal then try("test weapons", C.arsenal, to) end
     log.info("player 2 carries now: " .. carried(to))
     local eq = h2:call("get_Equipment")
     C.gear = addr(eq)
@@ -1560,7 +1561,7 @@ end
 sdk.hook(sdk.find_type_definition("chainsaw.SaveLoadMenuGuiManager"):get_method("onGameSaveCompleted"), function(args)
     local a = sdk.to_managed_object(args[3])
     local slot = a and a:call("get_SlotId")
-    if not slot or not C.p2 or not C.armed then return end
+    if not slot or not C.p2 or not C.armed or C.arsenal then return end
     try("saving the case", function()
         loot.kept.slots[tostring(slot)] = { items = loot.count(loot.case()), found = C.found }
         C.keep()
@@ -1606,6 +1607,83 @@ function loot.heal()                            -- a few times per second while 
     log.info(string.format("player 2 heals with item %d: +%d, health %d", id, gain, now))
 end
 C.heal = loot.heal
+-- Only in the test build (make re4coop_test.elf): player 2 gets a shotgun and a submachine gun and never runs out of
+-- ammunition. Its case is not in the saves of the game, and this build does not write it to our file either.
+if __arsenal then
+local ARMS = { { 274995456, 4100, "shotgun" }, { 275155456, 4200, "submachine gun" } }     -- item, weapon
+local WEAPON, GUID = 5, 0x18                    -- ItemType, Item.ID
+local mine, held = {}, nil
+local function room(case)                       -- with endless ammunition, spare rounds and resources only take space
+    local n = 0
+    for id, k in pairs(loot.count(case)) do
+        local kind = loot.name(tonumber(id))
+        if kind == "Ammunition" or kind == "Resources" then case:call("reduce(chainsaw.ItemID, System.Int32)", tonumber(id), k) n = n + 1 end
+    end
+    log.info("test weapons: room made, kinds of item taken out: " .. n)
+end
+local function find(case, id)
+    local list = case:call("getItems()")
+    for i = 0, (list and list:call("get_Count") or 0) - 1 do
+        local item = list:call("get_Item", i)
+        if item and item:call("get_ItemId") == id then return item end
+    end
+end
+local function know(case)                       -- the weapons that never run out
+    local out = {}
+    local list = case and case:call("getItems()")
+    for i = 0, (list and list:call("get_Count") or 0) - 1 do
+        local item = list:call("get_Item", i)
+        local id = item and item:call("get_ItemId")
+        if id and loot.KIND:call(nil, id) == WEAPON then out[addr(item)] = true end
+    end
+    mine = out
+end
+function C.arsenal(case)
+    for _, a in ipairs(ARMS) do
+        for try_n = 1, 2 do
+            if find(case, a[1]) then break end
+            if try_n == 2 then room(case) end
+            local w = sdk.create_instance("chainsaw.WeaponItem"):add_ref()
+            w:call(".ctor(chainsaw.ItemID, System.Int32, chainsaw.ItemID, System.Int32)", a[1], 1, -1, 1)      -- -1: its usual ammunition
+            w:call("forceSetAmmoCount", w:call("get_CurrentAmmoMax"))
+            case:call("pickupItem(chainsaw.Item)", w)               -- also gives it a free direction of the D-pad
+        end
+        local got = find(case, a[1])
+        log.info(string.format("test weapons: %s %s, ammunition %s of %s", a[3], got and "in the case" or "did NOT fit", tostring(got and got:call("get_CurrentAmmoCount")), tostring(got and got:call("get_CurrentAmmoMax"))))
+    end
+    know(case)
+    local first, body = find(case, ARMS[1][1]) or find(case, ARMS[2][1]), contents(case)
+    local e = first and body and entry(body, NEXT_EQUIP, 0)
+    if e then
+        e:write_qword(0x10, first:read_qword(GUID)) e:write_qword(0x18, first:read_qword(GUID + 8))
+        e:write_dword(APPLY, EQUIP)
+        body:call("applyEquipInfo(chainsaw.EquipType)", 0)
+        held, C.arsenal_n = nil, C.n + 120
+    end
+end
+function C.arsenal_watch()
+    local h = C.p2:call("get_HeadUpdater")
+    know(h and C.armed and loot.case())
+    if not h or not C.armed then return end
+    local now = h:call("get_EquipWeaponID")
+    if now ~= held then log.info("player 2 has weapon " .. tostring(now) .. " in hand") held = now end
+    if C.arsenal_n and C.n >= C.arsenal_n then           -- the model may have been still loading when it was asked for
+        C.arsenal_n = nil
+        if now ~= ARMS[1][2] and now ~= ARMS[2][2] then
+            log.info("test weapons: asking for it again")
+            local eq = h:call("get_Equipment")
+            if eq then eq:call("requestEquipGun") end
+        end
+    end
+end
+-- The game has weapons that never run out, as an upgrade: this is where it asks, for shooting, reloading and the counter.
+sdk.hook(sdk.find_type_definition("chainsaw.WeaponItem"):get_method("get_IsBulletFull"), function(args)
+    thread.get_hook_storage().mine = mine[sdk.to_int64(args[2])]
+end, function(ret)
+    if thread.get_hook_storage().mine then C.endless = (C.endless or 0) + 1 if C.endless == 1 then log.info("test weapons: the game sees endless ammunition") end return sdk.to_ptr(1) end
+    return ret
+end)
+end
 function loot.draw()
     if #loot.notes == 0 then return end
     local t, y = os.clock(), 900
@@ -2336,7 +2414,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
         if C.p1 and C.p2 then try("weapons", arm) end
         if not C.armed then C.arms = (C.arms or 0) + 1 end
     end
-    if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on and C.n % 30 == 0 then try("stray", stray) if not C.two.down then try("rearm", rearm) end end
+    if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on and C.n % 30 == 0 then try("stray", stray) if not C.two.down then try("rearm", rearm) end if C.arsenal then try("test weapons", C.arsenal_watch) end end
     if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on then try("health", health) else hurt.clock = nil end
     try("control", control)
 end)
@@ -2356,7 +2434,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 20. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 20" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

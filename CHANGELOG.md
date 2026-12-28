@@ -4,6 +4,7 @@ Numbers are the versions of `re4coop`, shown when it starts. There are no releas
 
 ## 20
 
+- Test build (`make re4coop_test.elf`): the same co-op, where player 2 also carries a shotgun and a submachine gun and never runs out of ammunition. Player 1 and the saves are not touched
 - The chainsaw enemy no longer stays frozen after it takes a player down. Its killing move is an animation for two without a way out; it is now left out before it starts, the player falls and the enemy goes on. The same goes for player 1 while player 2 can still lift it
 - The camera of player 1 no longer stays stuck after its death. The game could lose its own request to end when another enemy got in the way; after 12 seconds it is now asked for again. The look of player 2 cannot be changed while somebody is down, held or was just attacked, because player 1 is alone for a moment
 - Player 2 can look like Ada, Ashley or Luis: it keeps the moves, weapons and case of player 1, and takes the meshes from the costume of the other one, which the campaign already has. It replaces the attempt of 19, whose files are not in the campaign. The choice is remembered
