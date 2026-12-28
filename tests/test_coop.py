@@ -6,13 +6,14 @@ base=os.environ["COOP"]; assert base.endswith(":v0")
 CASES=(("ok",base,("Player 2 is here","requesting player 2: kind","ray tracing option: 0","controller 29 given to user 2: true","user 1 has 28 (1 devices), user 2 has 29 (1 devices)","screen split","player 2 opened a door","hit between players left out","player 2 hit: 700 to 400 by ","player 2 is down: no health left","player 2 is back on its feet (lifted by player 1), health 500/1000","health bar of player 2 on screen","player 2 pushed a door open",": stick, running ","door icon of player 2 at","player 2 is next to","camera 2: LDRPostProcess, ","camera 2: color correction, ","interfaces on output","early looks","commands ","interface 9 was already open","menu open: 53","menus closed","items copied: 2","pending weapons cleared: 2","inventory of player 2 kept apart: chainsaw.CsInventoryController","trigger: weapon","weapon handed over: 0","weapon handed over: 1","interface fitted to half a screen","interface given back","camera 2: walls on layer","camera 2: 0.","player 2 carries","inventory asked for: full screen before it appears, fov 40","case measured with fov 72.80","pointer, 0 nearby), 0 skipped"),("camera 2: 1.00 of the way back","early looks 0","commands 0","shots 0, sight 0, skipped 0; ")),
  ("ok",base[:-1]+"3",("turning ray tracing off","@Turn ray tracing off"),("screen split",)),
  ("fatal",base,("player 2 is down: deadly attack, kind 4","lifted by player 1","player 2 heals with player 1: ","player 2 started the death of the game","removing player 2: the game took it for dead"),()),
+ ("first",base,("player 1 hit: ","player 1 is down: no health left","player 1 is back on its feet (lifted by player 2)","both players are down: the game ends","player 1 is left to die"),("player 1 is down: deadly",)),
  ("noplayer",base,("RESULT: done listening",),("requesting player 2","screen split")))
 def one(c):
     with tempfile.TemporaryDirectory() as d:
         shutil.copy(os.environ["WRAPPERS"],d+"/wrappers.bin")
         return subprocess.run([exe],env={**os.environ,"MODE":c[0],"OUT":d,"FIXED":c[1]},capture_output=True,text=True)
 ok=True
-with ThreadPoolExecutor(4) as p:
+with ThreadPoolExecutor(5) as p:
     for (m,_,yes,no),r in zip(CASES,p.map(one,CASES)):
         miss=[t for t in yes if t not in r.stdout]+["not "+t for t in no if t in r.stdout]+[l for l in r.stdout.split("\n") if "ERROR" in l or "CRASH" in l or "TOO OFTEN" in l or "UNIT VECTOR" in l or "WRONG CONTROLLER" in l or "FIRST IN" in l or "WRONG" in l or "NOT COPIED" in l or "WITHOUT CAMERA" in l][:6]
         g=r.returncode in (0,6) and not miss; ok&=g
