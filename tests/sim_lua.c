@@ -167,7 +167,7 @@ static uint64_t f_devs(void *c, uint64_t s, uint64_t u) { (void)c; (void)s; retu
 static uint64_t f_dev(void *c, uint64_t l) { (void)c; return devs[l == dlist[1]]; }
 static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == devs[1]]; }
 static uint64_t f_link(void *c, uint64_t s, uint64_t u, uint64_t p) { (void)c; (void)s; given_to[u & 1] = p; return 1; }
-static uint64_t f_button(void) { return calls % 250 > 200 ? 8 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
+static uint64_t f_button(void) { return calls % 250 > 200 ? 8 | 32 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
 static uint64_t cmd[2], keys;
 static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t last) { (void)c; if (k != keys || d != devs[1] || given_to[1] != pad[1] || to != cmd[1] || (last & 1)) { puts("WRONG CONTROLLER"); bad++; } return 0; }
 /* menus: interface 9 is always open, 53 (pause) from time to time */
@@ -247,6 +247,20 @@ static void camera(void) {                                   /* one frame of the
     if (calling) ((uint64_t (*)(void *, uint64_t))(void *)update_at)(ctx, me);
     fov[0] = 2 * atanf(0.7373f * aspect[0] * 0.5625f) * 57.29578f;
     aspect[0] = seen * 16 / 9; seen = region_w;
+}
+/* a door next to player 2: the area is reached, then the button is read, checked and drawn */
+static uint64_t f_icon(float *o) { o[0] = 1.25f + 5 * sinf(calls * .01f); o[1] = -1.5f; o[2] = 33.75f + 5 * cosf(calls * .01f); return A(o); }
+static uint64_t f_area(void *c, uint64_t x, uint64_t who, uint64_t area, uint64_t index) { (void)c; (void)x; (void)area; if (index != (who == the_go ? 1 : 4)) { puts("WRONG PLAYER FOR THE DOOR"); bad++; } return 0; }
+static void door(void) {
+    static uint64_t work, other, key; static int opened, idle; if (!equipped) return;
+    if (!work) { work = obj(T_WORK, 0x100); other = obj(T_WORK, 0x100); key = obj(T_TRIGGER, 0x400); w64(work + 0x30, the_go); w64(work + 0x70, key); w64(other + 0x30, key); w64(other + 0x70, key); }
+    uint64_t (*area)(void *, uint64_t, uint64_t, uint64_t, uint64_t) = (void *)(g + 0x4ea58e0), (*bit)(void *, uint64_t) = (void *)(g + 0x289ec70), (*check)(void *, uint64_t) = (void *)(g + 0x289d9a0);
+    area(ctx, work, the_go, 0, 4); area(ctx, work, key, 0, 4);
+    int b = (int)bit(ctx, work); if (b != 32) { static int n; if (n++ > 400) { puts("WRONG BUTTON FOR THE DOOR"); bad++; } }
+    if (bit(ctx, other) || check(ctx, other) & 255) { puts("WRONG: PLAYER 1 USED THE DOOR"); bad++; }
+    if (check(ctx, work) & 255) { if (!opened++) puts("player 2 opened a door"); } else idle++;
+    if (opened > 20 && opened > idle / 4) { puts("DOOR OPENED TOO OFTEN"); bad++; }
+    ((uint64_t (*)(void *, uint64_t, uint64_t))(void *)(g + 0x289ee90))(ctx, work, 0);
 }
 /* the wall behind player 2: half a metre from the start of the ray */
 static uint64_t f_cast(void) { return obj(T_RAY, 0x80); }
@@ -346,13 +360,14 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
         if (at == f_measure) {                               /* in its place and with a normal start, because it is hooked */
             uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
-            memcpy(code + 10, &at, 8); memcpy(g + 0x3fbd310, code, sizeof code); update_at = A(g) + 0x3fbd310; continue;
+            memcpy(code + 10, &at, 8); memcpy(g + 0x3fbd310, code, sizeof code); update_at = A(g) + 0x3fbd310;
+            at = f_area; memcpy(code + 10, &at, 8); memcpy(g + 0x4ea58e0, code, sizeof code); continue;
         }
         point(mt, m, at);
     }
@@ -389,6 +404,7 @@ static void *loop(void *x) {
         if (hp && i == 2400 && !strcmp(mode, "blow")) ((void (*)(void *, uint64_t, int))(void *)(g + 0x8170a0))(ctx, A(hp) - 0x10, 350);
         coop();
         if (update_at) camera();
+        if (update_at) door();
         for (int k = 0; entries && k < 6; k++) { uint8_t *e = entries + (40 + k * 7) * 0xD0; uint64_t f, o, adj; memcpy(&f, e + 8, 8); memcpy(&o, e, 8); memcpy(&adj, e + 0x10, 8); o += adj;
             if (f & 1) memcpy(&f, (void *)(uintptr_t)(*(uint64_t *)(uintptr_t)o + f - 1), 8);       /* the engine calls it this way */
             ((void (*)(void *))(uintptr_t)f)((void *)(uintptr_t)o); }

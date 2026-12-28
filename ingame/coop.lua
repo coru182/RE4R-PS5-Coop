@@ -459,12 +459,16 @@ end, nil)
 ---------------------------------------------------------------- what the script itself reads from the second controller
 local cam = {}
 local prev = 0
+local CROSS = 32                                 -- via.hid.GamePadButton.RDown
 local function dead(v) return abs(v) < 0.18 and 0 or v end
 local function control()
     if not C.pad then C.m = 0 return end
     local b, l, r = C.pad:call("get_Button") or 0, C.pad:call("get_AxisL"), C.pad:call("get_AxisR")
     local down = b & ~prev
     prev = b
+    local use = C.use_bit or CROSS
+    if down & use ~= 0 then C.press, C.press_t = C.n, os.clock() end
+    C.using = b & use ~= 0
     if b ~= 0 and b ~= C.b_seen and (C.nb or 0) < 40 then C.b_seen, C.nb = b, (C.nb or 0) + 1 log.info("player 2 button: " .. b) end
     local dt = min(0.05, max(0.005, os.clock() - (C.t or os.clock())))
     C.t = os.clock()
@@ -735,6 +739,7 @@ local function shape(h, on)                     -- corrects the tables of one in
         local notes = measure(h, v)
         local go = g:call("get_GameObject")
         local name = go and tostring(go:call("get_Name")) or "?"
+        h.quick = name:find("Icon") ~= nil
         if not hud.seen[name] and hud.logged < 60 then
             hud.seen[name], hud.logged = true, hud.logged + 1
             log.info(string.format("interface %s: output %s, own texture %s, screen %.0f x %.0f, scales %.2f %.2f | %.2f %.2f, size kept %.2f; %s", name, tostring(g:call("get_RenderOutputID")), tostring(g:call("get_RenderTarget") ~= nil),
@@ -810,6 +815,7 @@ local function find_loose(scene)
     end
 end
 local function interfaces()                     -- every frame while the screen is split; a few of them at a time
+    if not hud.on then hud.since = C.n end
     if C.n - hud.at >= 60 or not hud.on then
         hud.at, hud.on = C.n, true
         local scene = native("get_CurrentScene")
@@ -826,9 +832,20 @@ local function interfaces()                     -- every frame while the screen 
         hud.list, hud.i = list, 0
         if scene then try("icons", find_loose, scene) end
     end
-    for _ = 1, min(8, #hud.order) do
-        hud.i = hud.i % #hud.order + 1
-        try("interface", shape, hud.order[hud.i], true)
+    -- Right after a split everything is wrong at once: what is already known takes no time to correct, so it is all done
+    -- in the first frames; the rest is measured little by little. Later on only a few are checked, plus the icons.
+    local young, new = C.n - hud.since < 30, 24
+    if young then
+        for _, h in ipairs(hud.order) do
+            if h.k then try("interface", shape, h, true)
+            elseif new > 0 and C.n - hud.since >= 5 then new = new - 1 try("interface", shape, h, true) end
+        end
+    else
+        for _, h in ipairs(hud.order) do if h.quick then try("interface", shape, h, true) end end
+        for _ = 1, min(8, #hud.order) do
+            hud.i = hud.i % #hud.order + 1
+            try("interface", shape, hud.order[hud.i], true)
+        end
     end
     try("icons", loose, true)
 end
@@ -1050,6 +1067,121 @@ local function aim_camera()
     if cam.fov then cam.c:call("set_FOV", cam.fov) end
 end
 
+---------------------------------------------------------------- doors for player 2
+-- The game keeps one list of things to interact with for each player, but files player 2 with the allies, has no button
+-- for it and draws no icon for a character without a camera of its own. Only doors are allowed for now: picking things
+-- up or using keys would go through the inventory of player 1.
+local WORK_BODY, WORK_KEY = 0x30, 0x70          -- InteractTriggerKey.WorkKey: who is there, and the trigger
+local WORK_AREA = 0x28                          -- and the area of the trigger that was reached
+local KEY_SET, KEY_KIND, KEY_CHECK = 0x14C, 0x150, 0xA0         -- InteractTriggerKey._InputKey (has value, then the value), KeyCheck
+local SECOND, INTERACT, HOLD, HOLD_CUSTOM = 1, 1, 2, 3          -- WorkIndex.Pl2, InputKeyType.Interact, KeyCheckType
+local use = { seen = {}, logged = 0, bits = {}, done = 0 }
+local function of_p2(p)                         -- the entry, if it belongs to player 2
+    if not C.body or C.body == 0 then return end
+    local w = sdk.to_managed_object(p)
+    return w and w:read_qword(WORK_BODY) == C.body and w or nil
+end
+local function key_kind(k) return k:read_byte(KEY_SET) ~= 0 and k:read_dword(KEY_KIND) or INTERACT end
+local function door_of(k)                       -- what the trigger belongs to, looked up when it changes
+    local a = addr(k)
+    if use.key == a and C.n - use.at < 60 then use.at = C.n return use.door end
+    use.key, use.at, use.door = a, C.n, false
+    local kind = k:get_type_definition():get_full_name()
+    local go = k:call("get_Owner")
+    local d = go and comp(go, "chainsaw.GmDoorBase")
+    use.door = d ~= nil and kind == "chainsaw.InteractTriggerKey"
+    local name = (go and tostring(go:call("get_Name")) or "?") .. ", " .. kind
+    if not use.seen[name] and use.logged < 60 then
+        use.seen[name], use.logged = true, use.logged + 1
+        log.info(string.format("player 2 is next to %s: %s, check %d, key %d", name, d and d:get_type_definition():get_full_name() or "not a door", k:read_dword(KEY_CHECK), key_kind(k)))
+    end
+    return use.door
+end
+local function near(w)                          -- remembers where the icon goes; true if player 2 may use it
+    local k = node(w, WORK_KEY)
+    if not k or not door_of(k) then return false end
+    local p = k:call("getIconPos(via.GameObject, chainsaw.collision.GimmickSensorUserData)", node(w, WORK_BODY), node(w, WORK_AREA))
+    if p then C.icon = { x = p.x, y = p.y, z = p.z, n = C.n } end
+    return true, k
+end
+local function wants(w)                         -- the button of player 2 instead of the one of player 1
+    local ok, k = near(w)
+    if not ok or not cam.on or C.menu or not C.play then return false end
+    local check, go = k:read_dword(KEY_CHECK), false
+    if check == HOLD or check == HOLD_CUSTOM then
+        go = C.using and C.press_t ~= nil and os.clock() - C.press_t >= k:call("get_KeyHoldDownSec")
+    else go = C.press ~= nil and C.n - C.press <= 3 end
+    if not go then return false end
+    C.press, C.press_t = nil, nil
+    use.done = use.done + 1
+    if use.done <= 20 then log.info("player 2 uses the door " .. tostring(k:call("get_Owner"):call("get_Name"))) end
+    return true
+end
+local INTERACTIONS, WORK = sdk.find_type_definition("chainsaw.InteractManager"), sdk.find_type_definition("chainsaw.InteractTriggerKey.WorkKey")
+sdk.hook(INTERACTIONS:get_method("activateHitArea"), function(args)
+    if not C.body or sdk.to_int64(args[3]) ~= C.body then return end
+    args[5] = sdk.to_ptr(SECOND)
+    use.hits = (use.hits or 0) + 1
+end, nil)
+sdk.hook(WORK:get_method("getInputBit"), function(args)
+    local st = thread.get_hook_storage()
+    st.kind, st.two = nil, nil
+    local w = sdk.to_managed_object(args[2])
+    local k = w and node(w, WORK_KEY)
+    if k then st.kind, st.two = key_kind(k), of_p2(args[2]) ~= nil end
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if not st.kind then return ret end
+    local b = sdk.to_int64(ret) & 0x3FFFF       -- without the directions of the stick
+    if not st.two then
+        if b ~= 0 then use.bits[st.kind] = b end
+        return ret
+    end
+    b = use.bits[st.kind] or CROSS
+    C.use_bit = b
+    return sdk.to_ptr(b)
+end)
+sdk.hook(WORK:get_method("checkInput"), function(args)
+    local st = thread.get_hook_storage()
+    st.two = nil
+    local w = of_p2(args[2])
+    if not w then return end
+    st.two = true
+    st.go = try("door", wants, w) == true
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if not st.two then return ret end
+    return sdk.to_ptr(st.go and 1 or 0)
+end)
+for _, m in ipairs({ "requestDrawKeyIcon", "requestDrawNoticeIcon" }) do
+    sdk.hook(WORK:get_method(m), function(args)
+        local w = of_p2(args[2])
+        if not w then return end
+        if m == "requestDrawKeyIcon" then try("icon", near, w) end
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end, nil)
+end
+local function door_icon()                      -- the button over the door, on the half of player 2
+    local i = C.icon
+    if not i or C.n - i.n > 4 or not C.eye or not cam.fov then return end
+    local x, y, z, f = i.x - C.eye.x, i.y - C.eye.y, i.z - C.eye.z, C.fwd
+    local l = sqrt(f.x * f.x + f.z * f.z)
+    local rx, rz = -f.z / l, f.x / l            -- to the right of the camera
+    local depth = x * f.x + y * f.y + z * f.z
+    if depth < 0.2 then return end
+    local k = 480 / math.tan(math.rad(cam.fov) / 2) / depth
+    local sx = 1440 + (x * rx + z * rz) * k
+    local sy = 540 - (x * -rz * f.y + y * (rz * f.x - rx * f.z) + z * rx * f.y) * k
+    sx, sy = max(1000, min(1880, sx)), max(80, min(1000, sy))
+    if not use.shown then use.shown = true log.info(string.format("door icon of player 2 at %.0f %.0f, %.1f m away", sx, sy, depth)) end
+    draw.filled_circle(sx, sy, 24, 0xFFE8E8E8)
+    draw.filled_circle(sx, sy, 21.5, 0xFF202020)
+    local a, b = 10, 2.6                        -- half the length and the thickness of each stroke, seen at 45 degrees
+    draw.filled_quad(sx - a - b / 2, sy - a + b / 2, sx - a + b / 2, sy - a - b / 2, sx + a + b / 2, sy + a - b / 2, sx + a - b / 2, sy + a + b / 2, 0xFFF0F0F0)
+    draw.filled_quad(sx + a - b / 2, sy - a - b / 2, sx + a + b / 2, sy - a + b / 2, sx - a + b / 2, sy + a + b / 2, sx - a - b / 2, sy + a - b / 2, 0xFFF0F0F0)
+end
+
 ---------------------------------------------------------------- every frame
 local ready = 0
 local function playing()                        -- cutscenes, shops, photo mode and the inventory need the whole screen
@@ -1075,12 +1207,15 @@ local function report()
     local list = cm:call("get_PlayerContextList")
     local l = C.dev and C.dev:call("get_AxisL")
     local axis = l and string.format("%.2f %.2f", l.x, l.y) or "none"
+    log.info(string.format("doors: player 2 reached %d areas, used %d", use.hits or 0, use.done))
     log.info(string.format("camera 2: %.2f of the way back, stopped %d times; interfaces followed %d, corrected %d times", C.free or 1, C.walls or 0, #hud.order, hud.fixed or 0))
     log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s; %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
         tostring(list and list:call("get_Count")), C.swaps, C.moves, C.looks, C.stolen, C.early or 0, C.fed, C.x, C.y, axis, C.p2 and try("gear", gear) or ""))
 end
 re.on_pre_application_entry("UpdateBehavior", function()
     C.n = C.n + 1
+    if not C.p2 then C.body, C.icon = nil, nil
+    elseif C.n % 15 == 0 or not C.body then C.body = addr(try("body", function() return C.p2:call("get_BodyGameObject") end)) end
     if C.n % 15 == 0 then
         local c = try("player 1", player1)
         ready = c and ready + 1 or 0
@@ -1126,10 +1261,10 @@ re.on_application_entry("LateUpdateBehavior", function()
         if p and cam.go:call("get_Valid") == true and cam.mgo and cam.mgo:call("get_Valid") == true then try("colors", follow, p[1], p[2]) end
     end
     try("camera 2", aim_camera)
-    if cam.on and not cam.whole and C.n > (cam.show or 0) then try("interfaces", interfaces) end
+    if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 7. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 8. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
@@ -1139,6 +1274,7 @@ re.on_frame(function()
     draw.text("P1", 24, 24, 0xFFFFFFFF)
     draw.text("P2" .. (C.pad and "" or "   (second controller missing)") .. (C.p2 and "" or "   (no character)"), 984, 24, 0xFF60FF60)
     imgui.pop_font_size()
+    try("door icon", door_icon)
     if C.aim and C.armed then                   -- where player 2 shoots: the middle of its half
         draw.filled_circle(1440, 540, 5, 0xA0000000)
         draw.filled_circle(1440, 540, 3, 0xFF60FF60)
