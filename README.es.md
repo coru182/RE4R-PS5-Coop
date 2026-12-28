@@ -42,6 +42,7 @@ El estado de cada parte está en la [tabla en inglés](README.md#status).
 | Acción | Quién | Botones |
 |---|---|---|
 | Traer al jugador 2 y, si todavía no levantó nada, volver a llenarle el maletín | Jugador 2 | **L3 + R3** |
+| Cambiar el personaje del jugador 2, entre los que estén cargados | Jugador 2 | Mantener **L3 + R3** 2 segundos |
 | Levantar al otro jugador | Cualquiera | Mantener **X** a su lado |
 
 El registro de cada partida queda en `/data/re4core/re4coop.txt`.

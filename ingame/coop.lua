@@ -132,6 +132,51 @@ local function bring()
     C.p2:call("set_CurrentStageID", C.p1:call("get_CurrentStageID"))
     C.two.place = nil
 end
+-- Who player 2 can be. The game only has at hand the characters of the mode being played, so each one is asked for
+-- first. Both sticks held for two seconds go to the next one there is; by default it is the same as player 1.
+local cast = { list = {}, all = { { 380000, "Ada" }, { 600004, "Ada (The Mercenaries)" }, { 110000, "Ashley" }, { 600001, "Luis" }, { 600002, "Krauser" }, { 600003, "Hunk" }, { 600005, "Wesker" }, { 600000, "Leon (The Mercenaries)" } } }
+cast.costumes = { 160198385, -1910313284, -454028782, -1001384431, -90060273 }        -- CostumeID, the same names for all of them
+function cast.kinds(what)                       -- what a catalog of the game holds: set of kinds, and its text
+    local d = manager():call("get_InstanceCoordinator"):call(what):get_field("_MergedCatalog")
+    local e = d and d:get_field("_entries")
+    local set, out = {}, {}
+    for i = 0, (e and math.min(400, e:read_dword(0x1C)) or 0) - 1 do
+        local at = 0x20 + i * 24                -- hash, next, key, value
+        local k, v = e:read_dword(at + 8), e:read_qword(at + 16)
+        if v ~= 0 and not set[k] then set[k] = true out[#out + 1] = tostring(k) end
+    end
+    return set, table.concat(out, " ")
+end
+function cast.look()
+    local heads, h = cast.kinds("get_HeadCatalog")
+    local bodies, b = cast.kinds("get_BodyCatalog")
+    if h .. b ~= cast.told then
+        cast.told = h .. b
+        log.info("characters of this part of the game: " .. h)
+        if b ~= h then log.info("their bodies: " .. b) end
+    end
+    local list, names, costumes = {}, {}, manager():call("get_CostumeManager")
+    for _, c in ipairs(cast.all) do
+        local costume
+        for _, k in ipairs(cast.costumes) do
+            if not costume and costumes:call("isExistAsset", c[1], k) == true then costume = k end
+        end
+        if heads[c[1]] and bodies[c[1]] and costume then list[#list + 1] = { kind = c[1], name = c[2], costume = costume } names[#names + 1] = c[2]
+        elseif heads[c[1]] or bodies[c[1]] or costume then names[#names + 1] = string.format("(%s: head %s, body %s, costume %s)", c[2], tostring(heads[c[1]]), tostring(bodies[c[1]]), tostring(costume)) end
+    end
+    cast.list = list
+    log.info("player 2 can also be: " .. (#names > 0 and table.concat(names, ", ") or "nobody else here"))
+end
+function cast.next()
+    try("characters", cast.look)
+    local at = 0
+    for i, c in ipairs(cast.list) do if cast.now and c.kind == cast.now.kind then at = i end end
+    if #cast.list == 0 then cast.say("No other character is loaded in this part of the game") return end
+    cast.now = cast.list[at + 1]
+    cast.say("Player 2 will be " .. (cast.now and cast.now.name or "the same as player 1"))
+    C.recast = true
+end
+function cast.say(t) cast.text, cast.till = t, os.clock() + 5 log.info(t) end
 local function request()
     local cm = manager()
     if not S.id then
@@ -144,6 +189,10 @@ local function request()
         return go_to("failed")
     end
     S.kind, S.costume = C.p1:call("get_KindID"), C.p1:call("get_CostumePresetID")
+    try("characters", cast.look)
+    local other = cast.now
+    for _, c in ipairs(other and cast.list or {}) do if c.kind == other.kind then S.kind, S.costume = c.kind, c.costume end end
+    C.other = S.kind ~= C.p1:call("get_KindID")
     log.info(string.format("requesting player 2: kind %s, costume %s", tostring(S.kind), tostring(S.costume)))
     go_to("waiting")
     cm:call("get_CostumeManager"):call("addRef(chainsaw.CharacterKindID, System.UInt32)", S.kind, S.costume)
@@ -211,6 +260,7 @@ local function adopt(c)
     go_to("ready")
 end
 local function spawn_step()
+    if C.recast and S.stage == "ready" then C.recast, S.tries = nil, 0 return remove("another character") end
     if S.stage == "idle" then return request() end
     if S.stage == "gone" and os.clock() - S.t > 5 then
         S.tries = S.tries + 1
@@ -223,6 +273,7 @@ local function spawn_step()
             log.info("@Player 2 did not appear. Only the split screen will be tested.")
             if c then log.info("last state: " .. describe(c)) end
             remove("timeout") go_to("failed")
+            if cast.now then cast.say(cast.now.name .. " could not be loaded here") cast.now = nil go_to("gone") end
         end
     elseif S.stage == "ready" then              -- the game ignores this while the head is still changing mode, so ask again
         local u = C.p2:call("get_DeviceUser")
@@ -261,6 +312,13 @@ end, nil)
 local FEED = "updateSub(share.hid.Device, share.hid.Command, System.Boolean)"
 sdk.hook(sdk.find_type_definition("share.hid.Command"):get_method("updateKeyAssign"), function(args)
     local user = sdk.to_int64(args[4]) & 0xFFFFFFFF
+    local st = thread.get_hook_storage()
+    st.keys = nil
+    if user ~= SLOT and C.kind == 14 and C.dev and C.pad then       -- the window of a new item: player 2 can close it too
+        local pressed = (C.pad:call("get_Button") or 0) & (C.use_bit or CROSS) ~= 0
+        if not pressed then C.let = true end                       -- not with the press that picked it up
+        if pressed and C.let then st.keys, st.cmd = sdk.to_managed_object(args[3]), sdk.to_managed_object(args[2]) end
+    elseif C.let and C.kind ~= 14 then C.let = nil end
     if user == 0 and C.one.down and not C.one.held and C.n - C.one.down < 3 then return sdk.PreHookResult.SKIP_ORIGINAL end
     if user ~= SLOT then return end
     local keys = sdk.to_managed_object(args[3])
@@ -269,9 +327,17 @@ sdk.hook(sdk.find_type_definition("share.hid.Command"):get_method("updateKeyAssi
         C.fed = C.fed + 1
     end
     return sdk.PreHookResult.SKIP_ORIGINAL
-end, nil)
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if st.keys then                             -- added to what player 1 presses
+        try("new item", st.keys.call, st.keys, FEED, C.dev, st.cmd, false)
+        if not C.closed then C.closed = true log.info("player 2 presses the button of the window of a new item") end
+    end
+    return ret
+end)
 
 ---------------------------------------------------------------- directions of player 2, relative to camera 2
+do
 local DIR, INTENSITY, HEAD, WHICH = 0x20, 0x60, 0x68, 0x70       -- fields of the behaviour tree action
 local BY_CAMERA, BY_COMMAND = 4, 5
 sdk.hook(sdk.find_type_definition("chainsaw.BehaviorTreeScriptAction_RequestDirectionBase"):get_method("updateDirection"), function(args)
@@ -300,6 +366,7 @@ end, function(ret)
     end
     return ret
 end)
+end
 
 ---------------------------------------------------------------- weapons of player 2
 -- The case of player 2 is filled the way the game loads a saved one, from what player 1 carries at that moment;
@@ -496,6 +563,10 @@ local function control()
         try("bring", bring) log.info("player 2 brought back")
         if C.armed and not C.found then C.arms, C.armt = 0, C.n + 30 end        -- and its case is filled again, unless it found something
     end
+    if b & PAD.STICKS == PAD.STICKS and C.p2 then
+        C.both = C.both or os.clock()
+        if C.both > 0 and os.clock() - C.both > 2 then C.both = -1 try("next character", cast.next) end
+    elseif (C.both or 0) ~= 0 then C.both = nil end
     if C.p2 and C.aim and down & PAD.R2 ~= 0 then C.pull = C.n + 6 end
     if C.pull and C.n >= C.pull then C.pull = nil if C.p2 then try("trigger", trigger) end end
 end
@@ -1297,6 +1368,12 @@ sdk.hook(sdk.find_type_definition("chainsaw.InventoryControllersInfo"):get_metho
     if loot.shared <= 30 then log.info("player 2 picks up item " .. what .. " for player 1") end
     args[3] = sdk.to_ptr(addr(C.p1:call("get_ID")))
 end, nil)
+-- Another character has no inventories in the list: for the steps around that one it is as if player 1 had asked.
+sdk.hook(sdk.find_type_definition("chainsaw.ChainsawGuiUtil"):get_method("getInventoryControllers(chainsaw.ContextID)"), function(args)
+    if not C.other or not C.p2 or not C.p1 then return end
+    local id = sdk.to_managed_object(args[3])
+    if id and id:call("get_Group") == GROUP and id:call("get_Index") == INDEX then args[3] = sdk.to_ptr(addr(C.p1:call("get_ID"))) end
+end, nil)
 -- Whether there is room is asked to the case the item will go to.
 sdk.hook(sdk.find_type_definition("chainsaw.DropItem"):get_method("checkEnablePickup"), function(args)
     local a, d = sdk.to_managed_object(args[3]), sdk.to_managed_object(args[2])
@@ -1304,21 +1381,23 @@ sdk.hook(sdk.find_type_definition("chainsaw.DropItem"):get_method("checkEnablePi
     if not C.body or not C.armed or not a or not d or a:read_qword(loot.WHO) ~= C.body then return end
     local item = d:read_qword(loot.ITEM)
     item = item ~= 0 and sdk.to_managed_object(sdk.to_ptr(item))
-    if item and loot.name(item:read_dword(loot.ID)) then loot.asking = addr(loot.case()) end
+    if item and loot.name(item:read_dword(loot.ID)) then loot.asking = addr(loot.case())
+    elseif item and C.other then loot.asking = addr(C.p1:call("get_HeadUpdater"):call("get_InventoryController")) end
 end, function(ret) loot.asking = nil return ret end)
 sdk.hook(STORE:get_method("findInventoryController(chainsaw.InventoryManager.GetInventoryKey, chainsaw.InventoryControllerBase)"), function(args)
     if (loot.asking or 0) ~= 0 then thread.get_hook_storage().out = sdk.to_int64(args[4]) end
 end, function(ret)
     local out = thread.get_hook_storage().out
-    if out and out > 0 and loot.asking and sdk.to_int64(ret) & 0xFF ~= 0 then
+    if out and out > 0 and loot.asking and (C.other or sdk.to_int64(ret) & 0xFF ~= 0) then
         local o = sdk.to_managed_object(sdk.to_ptr(loot.asking))
         o:write_qword(out - loot.asking, loot.asking)
+        if C.other then return sdk.to_ptr(1) end
     end
     return ret
 end)
 function loot.draw()
     if #loot.notes == 0 then return end
-    local t, y = os.clock(), 930
+    local t, y = os.clock(), 900
     while loot.notes[1] and loot.notes[1].till < t do table.remove(loot.notes, 1) end
     imgui.push_font_size(22)
     for i = #loot.notes, 1, -1 do
@@ -1471,6 +1550,8 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("onHi
     local me = who == C.head and C.two or C.one
     me.by, me.by_n = o and tostring(o:call("get_Name")) or "nobody", C.n
     st.who, hurt.inside = who, who
+    -- the game takes this protection off after every hit: with two hits in one frame the second one killed for real
+    if me.hp and (me == C.two or me.mine) and not hurt.ending then me.hp:write_byte(NO_DEATH, 1) end
 end, function(ret)
     if thread.get_hook_storage().who then hurt.inside = nil end
     return ret
@@ -1485,15 +1566,42 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("requ
     me.fatal = sdk.to_int64(args[3]) & 0xFFFFFFFF
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
+-- What a hit calls when it leaves no health at all.
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("onDead"), function(args)
+    if not C.head or hurt.ending then return end
+    local who = sdk.to_int64(args[2])
+    local me = who == C.head and C.two or who == C.head1 and C.one.mine and C.one
+    if not me or not me.hp then return end
+    me.fatal = me.fatal or 0
+    me.hp:write_dword(HP, 1)
+    log.info("death of a hit held back: " .. (me == C.one and "player 1" or "player 2") .. ", by " .. tostring(me.by))
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
 -- In case player 2 reaches the death some other way: it must not end the game while player 1 is alive.
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerBehaviorTreeAction_MFSM_PlayDeadMotion"):get_method("onStart"), function(args)
     local a = sdk.to_managed_object(args[2])
     if a and C.head and a:read_qword(DEAD_HEAD) == C.head then hurt.dying = C.n log.info("player 2 started the death of the game") end
 end, nil)
-sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("requestGameOver"), function()
-    if hurt.ending or not hurt.dying or C.n - hurt.dying > 1800 or not C.p1 then return end
-    local h = C.p1:call("get_HitPoint")
-    if not h or h:call("get_CurrentHitPoint") <= 0 then return end
+-- Some enemies end the game themselves when their grab or attack kills "the player". The cause tells who asked:
+-- 1 to 12 the death of a player, 18 to 65 an enemy; the rest (partner, time, vehicles) is never touched.
+function hurt.not_over(what, cause)
+    cause = sdk.to_int64(cause) & 0xFFFFFFFF
+    local h = C.p1 and C.p1:call("get_HitPoint")
+    local hp, two = h and h:call("get_CurrentHitPoint") or 0, C.two
+    local mine = hurt.dying and C.n - hurt.dying <= 1800
+    if not hurt.ending and C.p2 and hp > 0 and not mine and (cause >= 1 and cause <= 12 or cause >= 18 and cause <= 65) then
+        mine = not C.one.held and (two.held or two.by_n and C.n - two.by_n < 300)
+    end
+    local block = mine and hp > 0 and not hurt.ending
+    log.info(string.format("the game asks for its end (%s): cause %d, health of player 1 %d, player 1 held %s, player 2 held %s, last hit %s: %s", what, cause, hp,
+        tostring(C.one.held), tostring(two.held), two.by_n and C.n - two.by_n .. " frames ago by " .. tostring(two.by) or "none", block and "left out" or "goes on"))
+    return block
+end
+sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("reserveGameOver"), function(args)
+    if hurt.not_over("reserve", args[3]) then return sdk.PreHookResult.SKIP_ORIGINAL end
+end, nil)
+sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("requestGameOver"), function(args)
+    if not hurt.not_over("request", args[4]) then return end
     hurt.dying, C.reborn = nil, true
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
@@ -1501,6 +1609,7 @@ end, nil)
 -- While an enemy holds a player, this step of the enemy counts the presses of its button and frees it. It runs on
 -- every frame of the grab. A player that is down is freed at once: otherwise the grab would never end, because the
 -- game waits for a death that does not come.
+do                                              -- a block of its own: Lua allows 200 names at a time
 local ACTION = { TRIES = 0x24, OWN_BUTTON = 0x21, WHO = 0x38, COUNT = 0x48, WAITED = 0x4C, OWNER = 0x58 }   -- Ch1c0z0BehaviorTreeAction_CheckEscapeGrapple
 local ESCAPE = sdk.find_type_definition("chainsaw.Ch1c0z0BehaviorTreeAction_CheckEscapeGrapple")
 local DRIFT, LOST = 0.8, 4                      -- metres a grab may move by itself, and when it is given up
@@ -1540,7 +1649,7 @@ sdk.hook(sdk.find_type_definition("chainsaw.EnemyBehaviorTreeAction_MFSM_CheckEs
 end, nil)
 -- Seen on console: held by an enemy, player 2 and the enemy slid together across the map. The place where the grab
 -- began is kept, and both are taken back by the same distance.
-local function pin(me, c)
+function hurt.pin(me, c)
     local g = me.grab
     if g and C.n - g.seen > 5 and c:call("get_IsInGrappleDamage") ~= true then
         log.info(string.format("grab of %s over after %d frames, taken back %.1f m in total", me == C.one and "player 1" or "player 2", C.n - g.n, g.sum or 0))
@@ -1568,6 +1677,7 @@ local function pin(me, c)
     c:call("setTransform(via.vec3, via.Quaternion)", Vector3f.new(p.x + dx * k, p.y + dy * k, p.z + dz * k), c:call("get_Rotation"))
     g.foe:call("setTransform(via.vec3, via.Quaternion)", Vector3f.new(f.x + dx * k, f.y + dy * k, f.z + dz * k), g.foe:call("get_Rotation"))
     g.sum = (g.sum or 0) - d * k
+end
 end
 local function name(me) return me == C.one and "player 1" or "player 2" end
 local function crouch(c, on)
@@ -1648,10 +1758,17 @@ local function health()                         -- every frame of play
     if not C.two.hp or not h1 then return end
     if addr(C.one.hp) ~= addr(h1) then C.one = { hp = hold(h1) } end
     local one, two = C.one, C.two
-    try("grab of player 1", pin, one, C.p1)
-    try("grab of player 2", pin, two, C.p2)
+    try("grab of player 1", hurt.pin, one, C.p1)
+    try("grab of player 2", hurt.pin, two, C.p2)
     local hp1 = h1:call("get_CurrentHitPoint")
-    if hp1 <= 0 then return end                 -- the game is already ending
+    if hp1 <= 0 then                            -- the game is already ending
+        if not hurt.over then
+            hurt.over = true
+            log.info(string.format("player 1 has no health: protected %s, it had %s, last hit by %s", tostring(one.mine), tostring(one.last), tostring(one.by)))
+        end
+        return
+    end
+    hurt.over = nil
     local full = h1:call("get_DefaultHitPoint")
     if full > 0 and two.hp:call("get_DefaultHitPoint") ~= full then two.hp:call("set_DefaultHitPoint", full) end
     two.hp:write_byte(NO_DEATH, 1)
@@ -1688,25 +1805,138 @@ local function bar(x, y, w, h, k, c)
     if k > 0 then draw.filled_rect(x, y, max(2, w * min(1, k)), h, c) end
 end
 local function centered(s, x, y) draw.text(s, x - imgui.calc_text_size(s).x / 2, y, 0xFFFFFFFF) end
-local function ammunition()                     -- of player 2: rounds in the gun and in its case
-    if not C.armed then return end
-    if C.n % 6 == 0 or not C.ammo then
-        local inv = C.p2:call("get_HeadUpdater"):call("get_InventoryController")
-        local w = inv and inv:call("getEquippedWeapon(chainsaw.EquipType)", 0)
-        if not w or (w:call("get_CurrentAmmoMax") or 0) <= 0 then C.ammo = "" return end
-        local now = string.format("%d / %d", w:call("get_CurrentAmmoCount") or 0, inv:call("getItemCountSum(chainsaw.ItemID)", w:call("get_CurrentAmmo")) or 0)
-        if now ~= C.ammo then C.ammo = now log.info("ammunition of player 2: " .. now) end
+-- The panel of player 2: the same ring, gun, knife and numbers the game shows to player 1, at the same place of its
+-- half. Everything was measured on the panel of the game; the pictures of the gun and the knife are the game's own.
+local ring = { X = 1817, Y = 976, arcs = {}, count = 0 }
+-- a piece of a ring, from angle a to b in degrees clockwise from the top (180 at most), as thin rows
+function ring.arc(r1, r2, a, b, col, step)
+    if b <= a then return end
+    local key = string.format("%g %g %g %g %g", r1, r2, a, b, step)
+    local rows = ring.arcs[key]
+    if not rows then
+        rows = {}
+        local ax, ay, bx, by = math.sin(math.rad(a)), -math.cos(math.rad(a)), math.sin(math.rad(b)), -math.cos(math.rad(b))
+        local function clip(l, h, k, c)         -- the part of l..h where k * x + c >= 0
+            if abs(k) < 1e-6 then if c < -1e-6 then return 1, 0 end return l, h end
+            if k > 0 then return max(l, -c / k), h end
+            return l, min(h, -c / k)
+        end
+        local function piece(y, l, h)
+            local m = y + step / 2
+            l, h = clip(l, h, -ay, ax * m)
+            l, h = clip(l, h, by, -bx * m)
+            if h - l > 0.05 then rows[#rows + 1] = { l, y, h - l } end
+        end
+        for i = 0, math.ceil(2 * r2 / step) - 1 do
+            local y = -r2 + i * step
+            local m = y + step / 2
+            local o = r2 * r2 - m * m
+            if o > 0 then
+                o = sqrt(o)
+                local n = r1 * r1 - m * m
+                if n > 0 then n = sqrt(n) piece(y, -o, -n) piece(y, n, o) else piece(y, -o, o) end
+            end
+        end
+        ring.count = ring.count + 1
+        if ring.count > 300 then ring.arcs, ring.count = {}, 1 end
+        ring.arcs[key] = rows
     end
-    if not C.ammo or C.ammo == "" then return end
-    imgui.push_font_size(26)
-    draw.text(C.ammo, 1880 - imgui.calc_text_size(C.ammo).x, 984, C.ammo:sub(1, 2) == "0 " and 0xFF3030E0 or 0xFFFFFFFF)
-    imgui.pop_font_size()
+    for i = 1, #rows do local w = rows[i] draw.filled_rect(ring.X + w[1], ring.Y + w[2], w[3], step, col) end
+end
+function ring.field(o, ...)
+    for _, n in ipairs({ ... }) do o = o and o:get_field(n) end
+    return o
+end
+function ring.middle(t)                        -- centre and size of a texture of the game
+    local p, s, c = t:call("get_GlobalPosition"), t:call("get_Size"), t:call("get_ControlPoint") or 0
+    local w, h = s:get_field("w"), s:get_field("h")
+    return p.x + w * (0.5 - (c & 3) / 2), p.y + h * (0.5 - (c >> 2) / 2), w, h
+end
+function ring.pictures()                        -- finds the ones of player 1, to make ours like them
+    local all = {}
+    for k, n in pairs({ g = "chainsaw.RemainingBulletGuiBehavior", f = "chainsaw.KnifeHudGuiBehavior" }) do
+        local list = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene"):call("findComponents(System.Type)", sdk.typeof(n))
+        for _, c in ipairs(list and list:get_elements() or {}) do
+            local t = c:get_field(k == "g" and "_SlotGuiOrg" or "_OrgTexPanel")
+            if k == "g" then t = ring.field(t, "_IconTex") end
+            if t then all[k] = hold(t) break end
+        end
+    end
+    if not all.g then return end
+    local x, y, w, h = ring.middle(all.g)
+    local s = 0.5                               -- how much smaller it is on screen than in the file
+    if all.f then
+        local u, v, a, b = ring.middle(all.f)
+        local d = sqrt((x - u) ^ 2 + (y - v) ^ 2)
+        local k = d > 1 and 37.2 / d or 0
+        log.info(string.format("panel: knife %.0f x %.0f at %.0f %.0f, %.2f of its size", a, b, u, v, k))
+        if k > 0.25 and k < 1.3 then s = k end
+        ring.knife = { a * s, b * s }
+    end
+    log.info(string.format("panel: gun %.0f x %.0f at %.0f %.0f, drawn at %.2f", w, h, x, y, s))
+    ring.gun = { w * s, h * s }
+    __draw.like = all
+end
+function ring.update(inv)                       -- a few times per second
+    if not ring.gun and (ring.tries or 0) < 20 and C.n % 60 == 0 then
+        ring.tries = (ring.tries or 0) + 1
+        try("pictures of the panel", ring.pictures)
+    end
+    local w = inv and inv:call("getEquippedWeapon(chainsaw.EquipType)", 0)
+    ring.item = w and w:call("get_ItemId") or nil
+    ring.parts = w and w:call("get_WeaponCustomPartsId") or -1
+    if w and (w:call("get_CurrentAmmoMax") or 0) > 0 then
+        ring.mag, ring.full = w:call("get_CurrentAmmoCount") or 0, w:call("get_CurrentAmmoMax")
+        ring.rest = inv:call("getItemCountSum(chainsaw.ItemID)", w:call("get_CurrentAmmo")) or 0
+        local now = string.format("%d / %d", ring.mag, ring.rest)
+        if now ~= C.ammo then C.ammo = now log.info("ammunition of player 2: " .. now) end
+    else ring.mag = nil end
+    local k = inv and inv:call("getEquippedWeapon(chainsaw.EquipType)", 1)
+    ring.blade = k and (k:call("get_CurrentDurabilityProportion") or 1) or nil
+end
+function ring.set(o)
+    sdk.find_type_definition("chainsaw.gui.GuiPlayObjectExtension"):get_method("setItemIcon_uvs2030"):call(nil, o, ring.item, ring.parts)
+end
+function ring.draw(part, flash)
+    if C.n % 6 == 0 or ring.item == nil then
+        try("panel", ring.update, C.armed and C.p2:call("get_HeadUpdater"):call("get_InventoryController") or nil)
+    end
+    local X, Y = ring.X, ring.Y
+    local a = math.floor(max(0, min(1, part)) * 67.5 + 0.5) * 2
+    if part > 0 and a == 0 then a = 2 end
+    local vital = C.p2:call("get_HitPointVital") or 0          -- 0 fine, 1 caution, 2 danger
+    local low = part <= 0 or vital == 2
+    draw.filled_circle(X, Y, 36, low and 0x30101078 or 0x20000000)
+    ring.arc(30, 35, a, 135, 0x70181818, 0.5)
+    ring.arc(30, 35, 0, a, flash and 0xFFFFFFFF or low and 0xFF3238D0 or vital == 1 and 0xE878C8D8 or 0xE88CC890, 0.5)
+    ring.arc(29.6, 30.3, 0, 135, 0x70C8C8C8, 0.75)
+    ring.arc(34.7, 35.4, 0, 135, 0x70C8C8C8, 0.75)
+    ring.arc(28, 37, 134, 136.5, 0xE0E8E8E8, 0.5)
+    ring.arc(32, 33.1, 136.5, 270, 0xB0C8C8C8, 0.5)
+    if ring.gun and ring.item then
+        local w, h = ring.gun[1], ring.gun[2]
+        draw.picture("g", X + 1.6 - w / 2, Y - 4.4 - h / 2, w, h, 0xFFFFFFFF, ring.item .. " " .. tostring(ring.parts), ring.set)
+    end
+    if ring.blade then
+        if ring.knife then draw.picture("f", X - 23.3 - ring.knife[1] / 2, Y - 32 - ring.knife[2] / 2, ring.knife[1], ring.knife[2], 0xFFFFFFFF) end
+        draw.filled_rect(X - 29, Y - 20.4, 15.5, 1.4, 0x60808080)
+        draw.filled_rect(X - 29, Y - 20.4, 15.5 * max(0, min(1, ring.blade)), 1.4, 0xE0E0E0E0)
+    end
+    if ring.mag then
+        local s = tostring(ring.mag)
+        imgui.push_font_size(16)
+        draw.text(s, X - imgui.calc_text_size(s).x, Y + 8.5, ring.mag == 0 and 0xFF3030E0 or ring.mag >= ring.full and 0xFF80DC90 or 0xFFF0F0F0)
+        imgui.pop_font_size()
+        imgui.push_font_size(11)
+        draw.text("/" .. ring.rest, X + 1.5, Y + 12, ring.rest == 0 and 0xFF3030E0 or 0xC0C0C0C0)
+        imgui.pop_font_size()
+    end
 end
 local function health_bar()
     if not C.two.hp or not hurt.part or hurt.ending then return end
     if not hurt.drawn then hurt.drawn = true log.info("health bar of player 2 on screen") end
     local k = C.two.down and 0 or hurt.part
-    bar(1650, 1020, 230, 9, k, (C.two.flash or 0) > 0 and 0xFFFFFFFF or k > 0.6 and 0xFF70D060 or k > 0.3 and 0xFF30C0F0 or 0xFF3030E0)
+    ring.draw(k, (C.two.flash or 0) > 0)
     if C.two.prompt and C.n - C.two.prompt < 4 and not C.two.down then
         plate(1440, 579) cross(1440, 579)
         imgui.push_font_size(20)
@@ -1797,7 +2027,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 15. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 16. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
@@ -1807,8 +2037,13 @@ re.on_frame(function()
     draw.text("P1", 24, 24, 0xFFFFFFFF)
     draw.text("P2" .. (C.pad and "" or "   (second controller missing)") .. (C.p2 and "" or "   (no character)"), 984, 24, 0xFF60FF60)
     imgui.pop_font_size()
+    if cast.text and os.clock() < cast.till then
+        imgui.push_font_size(24)
+        draw.text(cast.text, 1440 - imgui.calc_text_size(cast.text).x / 2, 200, 0xFFFFFFFF)
+        imgui.pop_font_size()
+    end
     if not C.two.down then try("door icon", door_icon) try("melee prompt", melee.draw) end
-    if C.p2 then try("health bar", health_bar) try("ammunition", ammunition) try("items", loot.draw) end
+    if C.p2 then try("health bar", health_bar) try("items", loot.draw) end
     if C.aim and C.armed then                   -- where player 2 shoots: the middle of its half
         draw.filled_circle(1440, 540, 5, 0xA0000000)
         draw.filled_circle(1440, 540, 3, 0xFF60FF60)

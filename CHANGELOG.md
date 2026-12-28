@@ -2,6 +2,13 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 16
+
+- Player 2 has the same panel as player 1: health ring, weapon, ammunition in the gun and in its case, and knife with its durability. It replaces the bar and the plain number
+- A deadly hit on player 2 no longer ends the game. The game turns off its own protection after each hit, so a second hit in the same moment killed for real; the protection is now set again at every hit, a death that still comes through turns into a fall, and requests to end the game are checked against who actually died. The report says who asked for the end and why
+- Player 2 can close the full-screen window of a new item
+- Player 2 can be another character: holding both sticks for 2 seconds goes to the next one loaded in that part of the game. The report lists them. By default it is still the same as player 1
+
 ## 15
 
 - Player 2 can pick up loose items with the button and the icon it already uses for doors. Ammunition, herbs, resources, grenades and knives go to its own case, as many as fit; weapons, treasures, money and keys go to player 1. The game reserves each item for whoever asked first, so nothing is taken twice, and an item behind a wall is not offered

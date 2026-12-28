@@ -7,9 +7,9 @@ local UI = { ready = false, note = nil }
 __draw = UI
 
 ---------------------------------------------------------------- requested this frame
-local function blank() return { r = {}, c = {}, t = {}, k = {} } end   -- k: the order they were requested in, bottom to top
+local function blank() return { r = {}, c = {}, t = {}, g = {}, f = {}, k = {} } end   -- k: the order they were requested in, bottom to top
 local cur = blank()
-local LIM = { r = 900, c = 160, t = 260 }
+local LIM = { r = 1400, c = 160, t = 260, g = 1, f = 1 }     -- g and f: pictures copied from the game's own interface
 local function add(k, v) local l = cur[k] if #l < LIM[k] then l[#l + 1] = v cur.k[#cur.k + 1] = k end end
 local function rect(x, y, w, h, col)
     if w < 0 then x, w = x + w, -w end
@@ -60,6 +60,9 @@ d.outline_rect = function(x, y, w, h, c) rect(x, y, w, 1, c) rect(x, y + h - 1, 
 d.filled_circle = function(x, y, r, c) circle(x, y, r, c) end
 d.outline_circle = function(x, y, r, c) circle(x, y, r, c, r > 2 and (r - 1.2) / r or 0) end
 d.filled_quad = quad
+-- A picture of the game: k is "g" or "f", UI.like[k] the texture of the game it is made like, set(o) picks its image.
+UI.like = {}
+d.picture = function(k, x, y, w, h, col, id, set) if UI.like[k] and w > 0 then add(k, { x, y, w, h, col & 0xFFFFFFFF, id, set }) end end
 d.outline_quad = function() end
 d.line = function(x1, y1, x2, y2, c)
     local dx, dy = x2 - x1, y2 - y1
@@ -131,7 +134,7 @@ local function M(t, n)                                   -- a type's method, loo
     if not m then m = sdk.find_type_definition(t):get_method(n) T[k] = m end
     return m
 end
-local KIND = { r = "via.gui.Rect", c = "via.gui.Circle", t = "via.gui.Text" }
+local KIND = { r = "via.gui.Rect", c = "via.gui.Circle", t = "via.gui.Text", g = "via.gui.Texture", f = "via.gui.Texture" }
 local vsize, vcol
 local function set_size(t, o, n, w, h) vsize:set_field("w", w + 0.0) vsize:set_field("h", h + 0.0) M(t, n):call(o, vsize) end
 local function set_color(t, o, c) vcol:set_field("rgba", c) M(t, "set_Color"):call(o, vcol) end
@@ -151,6 +154,7 @@ local function make(host, k)
     if not o then return nil end
     o = o:add_ref()
     host.made = (host.made or 0) + 1
+    if UI.like[k] then M("via.gui.PlayObject", "copyProperties"):call(o, UI.like[k]) end       -- before the name: it is copied too
     -- It is created pointing at a fixed empty string (not null), so always overwrite it.
     -- Bit 0x20 of +0x50 (0x40 in RE2 and RE3) means "the name is mine, free it": this one is not, so clear it.
     local was, flags = o:read_qword(0x10), o:read_dword(0x50)
@@ -179,6 +183,7 @@ local function make(host, k)
         o = dup:add_ref()
     end
     o:call("set_ControlPoint", 0)
+    if UI.like[k] then o:call("set_Visible", true) end
     if k == "t" then
         o:call("set_AutoWrap", false) o:call("set_DisableMessageTag", true)
         o:call("set_PageAlignment", 0) o:call("set_LetterAlignment", 0)
@@ -202,6 +207,7 @@ local function put(host, k, e, v)
         local w, h = v[3] * sx, v[4] * sy
         if e.w ~= w or e.h ~= h then set_size(t, o, "set_Size", w, h) e.w, e.h = w, h end
         if e.col ~= v[5] then set_color(t, o, v[5]) e.col = v[5] end
+        if v[7] and e.id ~= v[6] then v[7](o) e.id = v[6] end
         if k == "c" and e.inner ~= v[6] then M(t, "set_InnerRatio"):call(o, v[6] + 0.0) e.inner = v[6] end
     end
     if not e.on then M("via.gui.PlayObject", "set_Visible"):call(o, true) e.on = true end
@@ -251,7 +257,7 @@ local function build(i, out)
     gui:call("set_Segment", M(GUI, "get_Segment"):call(sgui) or 0)
     gui:call("set_RenderOutputID", out)
     gui:call("set_Asset", M(GUI, "get_Asset"):call(sgui))
-    return { go = go, gui = gui, r = {}, c = {}, t = {}, src = UI.donor, age = 0 }
+    return { go = go, gui = gui, r = {}, c = {}, t = {}, g = {}, f = {}, src = UI.donor, age = 0 }
 end
 local function prepare(h)                                -- once loaded: hide its original content, leaving an empty view
     if h.view then return true end
@@ -278,7 +284,7 @@ local function flush(list)
     for _, h in ipairs(hosts) do
         if h.use and h.view then
             local budget = 60                                -- new elements per frame
-            local at, used, show, shown, full = { r = 0, c = 0, t = 0 }, { r = 0, c = 0, t = 0 }, {}, 0, {}
+            local at, used, show, shown, full = { r = 0, c = 0, t = 0, g = 0, f = 0 }, { r = 0, c = 0, t = 0, g = 0, f = 0 }, {}, 0, {}
             local prev = 0
             for _, k in ipairs(list.k) do
                 at[k] = at[k] + 1

@@ -73,11 +73,15 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Player 2 opening, pushing and bursting doors | Works on console |
 | Damage, falling and being lifted, both players | Works on console |
 | An enemy lets go of a player that falls while held | Works on console |
-| Lifting by holding the button, ammunition of player 2 on screen | Version 13, not yet tested on console |
+| Player 2 picking up items | Works on console |
+| Finishing moves for player 2 | Works on console |
+| Lifting by holding the button | Version 13, not yet tested on console |
 | Player 2 breaking free of a grab | Not yet tested on console |
 | The game ending with both players down | Not yet tested on console |
-| Melee attacks and finishing moves for player 2 | Version 14, not yet tested on console |
-| Player 2 picking up items | Version 15, not yet tested on console |
+| Kicks for player 2 | Version 14, not yet tested on console |
+| Panel of player 2 with health, weapon and ammunition | Version 16, not yet tested on console |
+| Deadly hits on player 2 not ending the game | Version 16, not yet tested on console |
+| Choosing the character of player 2 | Version 16, not yet tested on console. Depends on who the game has loaded |
 | Saving the case of player 2, healing and scopes for player 2 | Missing |
 | Bosses, long sessions, later chapters | Untested |
 
@@ -113,6 +117,7 @@ Player 2 uses the game's own controls, plus:
 | Action | Who | Buttons |
 |---|---|---|
 | Bring player 2 next to player 1 and, until it has picked something up, fill its case again | Player 2 | **L3 + R3** |
+| Change the character of player 2, among those loaded | Player 2 | Hold **L3 + R3** for 2 seconds |
 | Lift the other player | Either | Hold **Cross** next to it |
 
 ## Troubleshooting
