@@ -165,7 +165,7 @@ static uint64_t f_devs(void *c, uint64_t s, uint64_t u) { (void)c; (void)s; retu
 static uint64_t f_dev(void *c, uint64_t l) { (void)c; return devs[l == dlist[1]]; }
 static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == devs[1]]; }
 static uint64_t f_link(void *c, uint64_t s, uint64_t u, uint64_t p) { (void)c; (void)s; given_to[u & 1] = p; return 1; }
-static uint64_t f_button(void) { return calls % 250 > 200 ? 8 : calls % 250 > 100 ? 512 : 0; }
+static uint64_t f_button(void) { return calls % 250 > 200 ? 8 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
 static uint64_t cmd[2], keys;
 static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t last) { (void)c; if (k != keys || d != devs[1] || given_to[1] != pad[1] || to != cmd[1] || (last & 1)) { puts("WRONG CONTROLLER"); bad++; } return 0; }
 /* menus: interface 9 is always open, 53 (pause) from time to time */
@@ -173,7 +173,16 @@ static uint64_t f_open(void *c, uint64_t m, uint64_t k) { (void)c; (void)m; k = 
 /* inventories: player 1 carries two items, player 2 must receive copies of them */
 static uint64_t cases[2], items[2], twins[2], equipped;
 static int copies;
-static uint64_t f_case(void) { static int n; for (int i = 0; i < 2; i++) if (!cases[i]) cases[i] = obj(T_CASE, 0x200); return cases[n++ != 0]; }
+static uint64_t pending[2];                                   /* what each case of player 2 was about to equip */
+static uint64_t f_case(void) {
+    static int n;
+    for (int i = 0; i < 2; i++) if (!cases[i]) {
+        cases[i] = obj(T_CASE, 0x200);
+        uint64_t in = obj(T_CONTENT, 0x200), a = obj(T_ARR, 0x40); w64(cases[i] + 0xA0, in); w64(in + 0x50, a); w64(a + 0x18, 2ull << 32);
+        for (int k = 0; k < 2; k++) { uint64_t e = obj(T_NEXT, 0x40); w64(e + 0x10, 7 + k); w64(e + 0x18, 9); w64(a + 0x20 + k * 8, e); if (i) pending[k] = e; }
+    }
+    return cases[n++ != 0];
+}
 static uint64_t f_save(void) {
     uint64_t s = obj(T_SAVE, 0x100), a = obj(T_ARR, 0x60); w64(s + 0x38, a);
     w64(a + 0x10, A(types_at) + T_SLOT * 0x48ull); w64(a + 0x18, 3ull << 32);          /* the third slot is empty */
@@ -184,6 +193,7 @@ static uint64_t f_twin(void *c, uint64_t x) { (void)c; if (x != items[copies & 1
 static uint64_t f_apply(void *c, uint64_t to, uint64_t s) {
     uint64_t a = *(uint64_t *)(uintptr_t)(s + 0x38); (void)c;
     for (int i = 0; i < 2; i++) if (*(uint64_t *)(uintptr_t)(*(uint64_t *)(uintptr_t)(a + 0x20 + i * 8) + 0x10) != twins[i] || !twins[i]) { puts("ITEM NOT COPIED"); bad++; }
+    for (int k = 0; k < 2; k++) if (*(uint64_t *)(uintptr_t)(pending[k] + 0x10) || *(uint64_t *)(uintptr_t)(pending[k] + 0x18)) { puts("WRONG: A PENDING WEAPON WAS LEFT"); bad++; }
     if (to != cases[1]) { puts("WRONG INVENTORY"); bad++; }
     return 0;
 }
@@ -207,6 +217,11 @@ static void coop(void) {                                     /* what the game wo
     uint32_t which = 4 + (calls & 1); memcpy((void *)(uintptr_t)(act + 0x70), &which, 4); w64(act + 0x20, 0);
     ((void (*)(void *, uint64_t))(void *)(g + 0x23e3620))(ctx, act);
     if (equipped) shoot(head);
+    static uint64_t box, id; if (!box && equipped) {                     /* the inventories of player 2 come and go */
+        box = obj(T_CASE, 0x200); id = obj(T_ID, 0x100); w64(box + 0x58, shared(T_P2));
+        ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x27a49c0))(ctx, cmgr, id, box);
+        ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x27a4b10))(ctx, cmgr, id);
+    }
     if (!keys) { keys = obj(T_KEYS, 0x100); for (int i = 0; i < 2; i++) cmd[i] = obj(T_CMD, 0x100); }
     for (uint64_t u = 0; u < 2; u++) ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x29de830))(ctx, cmd[u], keys, u);
     float *d = (float *)(uintptr_t)(act + 0x30); double l = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];

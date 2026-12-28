@@ -2,7 +2,7 @@
 -- and driven by the second controller; the script adds a camera, splits the screen and keeps both apart.
 -- Lines starting with @ are shown as console notifications.
 local max, min, abs, sin, cos, sqrt, pi = math.max, math.min, math.abs, math.sin, math.cos, math.sqrt, math.pi
-local PAD = { L2 = 512, STICKS = 4096 | 8192 }  -- both sticks pressed: bring player 2 back
+local PAD = { L2 = 512, R2 = 2048, STICKS = 4096 | 8192 }  -- both sticks pressed: bring player 2 back
 local GROUP, INDEX = 2, 9                       -- context id of player 2; player 1 uses 2/0, and 2/4 and 2/5 are taken
 local PURPOSE, SLOT = 2, 1                      -- use purpose "game", and the control slot of the second player
 local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
@@ -151,6 +151,27 @@ local function request()
     cm:call("requestSpawn(chainsaw.ContextID, chainsaw.ContextID, chainsaw.CharacterKindID, chainsaw.CharacterUsePurposeFlag, System.UInt32)", S.id, S.id, S.kind, PURPOSE, S.costume)
     log.info(string.format("requested: head %s, body %s", tostring(S.head), tostring(S.body)))
 end
+-- The game files every inventory under the kind of character, not under the player. Player 2 is the same character,
+-- so its empty case would take the place of the one of player 1 in menus, pickups and saves. Keep it off that list.
+local own = {}                                  -- keys of the inventories of player 2 that were kept off
+local INV_OWNER = 0x58                          -- InventoryControllerBase._CharacterContext
+local STORE = sdk.find_type_definition("chainsaw.InventoryManager")
+sdk.hook(STORE:get_method("registerInventoryController"), function(args)
+    local c = sdk.to_managed_object(args[4])
+    local who = c and c:read_qword(INV_OWNER) or 0
+    if who == 0 or not is_p2(sdk.to_managed_object(sdk.to_ptr(who))) then return end
+    own[sdk.to_int64(args[3])] = sdk.to_managed_object(args[3]):add_ref()       -- held, so that the address is not reused
+    C.kept = (C.kept or 0) + 1
+    log.info("inventory of player 2 kept apart: " .. c:get_type_definition():get_full_name())
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+sdk.hook(STORE:get_method("unregisterInventoryController"), function(args)
+    local k = sdk.to_int64(args[3])
+    if not own[k] then return end
+    own[k] = nil                                -- it was never listed: the entry with that key is the one of player 1
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+
 local function remove(why)                      -- undoes request(), in the same order as the game
     log.info("removing player 2: " .. why)
     local cm, id = manager(), S.id
@@ -272,8 +293,27 @@ end, function(ret)
 end)
 
 ---------------------------------------------------------------- weapons of player 2
--- Player 2 starts with an empty case. It is filled the way the game loads a saved one, from what player 1 carries
--- at that moment; every item is a copy, so ammunition is not shared.
+-- The case of player 2 is filled the way the game loads a saved one, from what player 1 carries at that moment;
+-- every item is a copy, so ammunition is not shared.
+local CASE_BODY, NEXT_EQUIP = 0xA0, 0x50        -- CsInventoryController.CsInventory, CsInventory._TempEquipInfos
+local function unhand(ctl)
+    -- Loading a case empties what is equipped but not what was about to be, and the game refuses to equip an item it
+    -- already sees there. A case that is loaded twice would end up with nothing in hand, and its gun would only click.
+    local body = ctl:read_qword(CASE_BODY)
+    body = body ~= 0 and sdk.to_managed_object(sdk.to_ptr(body))
+    if not body or body:get_type_definition():get_full_name() ~= "chainsaw.gui.inventory.CsInventory" then log.info("the case has no known contents") return end
+    local list = sdk.to_managed_object(sdk.to_ptr(body:read_qword(NEXT_EQUIP)))
+    local n = 0
+    for i = 0, list and min(list:read_dword(0x1C), 4) - 1 or -1 do
+        local e = list:read_qword(0x20 + i * 8)
+        e = e ~= 0 and sdk.to_managed_object(sdk.to_ptr(e))
+        if e then
+            if e:read_qword(0x10) ~= 0 or e:read_qword(0x18) ~= 0 then n = n + 1 end
+            e:write_qword(0x10, 0) e:write_qword(0x18, 0)
+        end
+    end
+    log.info("pending weapons cleared: " .. n)
+end
 local function carried(inv)
     local id = inv:call("getEquippedItemId(chainsaw.EquipType)", 0)
     local w = inv:call("getEquippedWeapon(chainsaw.EquipType)", 0)
@@ -295,6 +335,8 @@ local function arm()
         if twin then e:set_field("Item", twin) n = n + 1 end
     end
     log.info("items copied: " .. n)
+    log.info("player 2 had: " .. carried(to))
+    unhand(to)
     to:call("applySaveData(chainsaw.InventorySaveDataBase)", save)
     C.armed = true
     log.info("player 2 carries: " .. carried(to))
@@ -306,6 +348,24 @@ local function gear()                           -- for the report
     if not C.armed then return "unarmed" end
     local h = C.p2:call("get_HeadUpdater")
     return string.format("weapon %s, gun %s, %s; shots %d, sight %d, skipped %d", tostring(h:call("get_EquipWeaponID")), tostring(h:call("get_IsEquipGun")), carried(h:call("get_InventoryController")), C.shots, C.sights, C.skipped)
+end
+
+local EMPTY = 0xFFFFFFFF
+local function rearm()                          -- player 1 found its first gun, or player 2 was left without one
+    if not C.armed or C.armt or C.menu or (C.arms or 0) >= 8 then return end
+    local function has(c)
+        local id = c:call("get_HeadUpdater"):call("get_InventoryController"):call("getEquippedItemId(chainsaw.EquipType)", 0)
+        return id ~= nil and id & EMPTY ~= EMPTY
+    end
+    if has(C.p1) and not has(C.p2) then C.arms, C.armt = (C.arms or 0) + 1, C.n + 60 log.info("player 2 has no weapon in hand: filling its case again") end
+end
+local function trigger()                        -- why a shot leaves or not: only the first ones are logged
+    if (C.pulls or 0) >= 24 or not C.armed then return end
+    C.pulls = (C.pulls or 0) + 1
+    local h = C.p2:call("get_HeadUpdater")
+    local eq = h:call("get_IsEquipGun") and h:call("get_Equipment")     -- the two questions below need a gun in hand
+    log.info(string.format("trigger: %s; can shoot %s/%s, can fire %s, gun empty %s, holding %s, dry %s, safe room %s/%s, shots %d", gear(), tostring(h:call("checkShootEnable")), tostring(C.p2:call("get_IsShootEnable")),
+        tostring(eq and eq:call("isEnableFire")), tostring(eq and eq:call("isGunAmmoEmpty")), tostring(C.p2:call("get_IsHolding")), tostring(C.p2:call("get_IsShootDryFire")), tostring(C.p2:call("get_InSafeRoom")), tostring(C.p1:call("get_InSafeRoom")), C.shots))
 end
 
 -- Aiming asks the camera of the character for a position and a direction, and player 2 has none. These steps
@@ -387,7 +447,12 @@ local function control()
         C.yaw = (C.yaw - dead(r.x) * k * dt) % (2 * pi)
         C.pitch = max(-1.0, min(0.9, C.pitch + dead(r.y) * k * 0.7 * dt))
     end
-    if down & PAD.STICKS ~= 0 and b & PAD.STICKS == PAD.STICKS and C.p2 then try("bring", bring) log.info("player 2 brought back") end
+    if down & PAD.STICKS ~= 0 and b & PAD.STICKS == PAD.STICKS and C.p2 then
+        try("bring", bring) log.info("player 2 brought back")
+        if C.armed then C.arms, C.armt = 0, C.n + 30 end        -- and its case is filled again
+    end
+    if C.p2 and C.aim and down & PAD.R2 ~= 0 then C.pull = C.n + 6 end
+    if C.pull and C.n >= C.pull then C.pull = nil if C.p2 then try("trigger", trigger) end end
 end
 
 ---------------------------------------------------------------- second camera
@@ -668,6 +733,17 @@ local function playing()                        -- cutscenes, shops, photo mode 
     if t ~= C.kind then C.kind = t log.info("camera type: " .. tostring(t)) end
     return t ~= nil and t >= 0 and t <= 5
 end
+local function stray()                          -- the game only loads the ground around player 1: too far away, player 2 falls
+    local p, q = C.p1:call("get_Position"), C.p2:call("get_Position")
+    local dx, dy, dz = q.x - p.x, q.y - p.y, q.z - p.z
+    local far = dx * dx + dz * dz > 25 * 25 or abs(dy) > 12
+    C.far = far and (C.far or 0) + 1 or 0
+    if C.far < 3 then return end
+    C.far = 0
+    try("bring", bring)
+    C.brought = (C.brought or 0) + 1
+    if C.brought <= 20 then log.info("player 2 was left behind and comes back: " .. vec(q)) end
+end
 local function report()
     local cm = manager()
     local list = cm:call("get_PlayerContextList")
@@ -703,6 +779,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     -- one second after the split, so that a problem here is easy to tell apart in the report
     if C.p2 and S.stage == "ready" and not C.armt and cam.on and C.user2 == SLOT then C.armt = C.n + 60 end
     if C.armt and C.n == C.armt then try("weapons", arm) if not C.armed and (C.arms or 0) < 5 then C.arms, C.armt = (C.arms or 0) + 1, C.n + 120 end end
+    if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on and C.n % 30 == 0 then try("stray", stray) try("rearm", rearm) end
     try("control", control)
 end)
 re.on_application_entry("LateUpdateBehavior", function()
@@ -718,7 +795,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("camera 2", aim_camera)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 4. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 5. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

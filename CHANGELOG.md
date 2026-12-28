@@ -10,4 +10,5 @@
 - `re4coop` 2: fixed a crash the moment the second character received its controller. The body asked a component that had not started yet where to look
 - `re4coop` 3: player 2 walks with its own controller. On PS5 the game reads the first controller for every character, whatever user it asks for. Camera 2 now has the same field of view and color grading as camera 1, and each half has its own label
 - `re4coop` 4: menus, map and case use the whole screen. Player 2 gets a copy of what player 1 carries, and its shots go where camera 2 looks
+- `re4coop` 5: the game files each inventory under the kind of character, so the one of player 2 replaced the one of player 1 and opening the case could freeze the game; it is now kept apart. The gun of player 2 no longer clicks without firing: loading its case a second time left nothing equipped. Player 2 comes back by itself when it is left behind, and both sticks also fill its case again
 - `re4lua`, a self test that puts everything back and detaches

@@ -64,7 +64,7 @@ build/ingame.so: $(CORE_SRC) ingame/runtime.c $(wildcard core/*.h ingame/*.h)
 LOADER_SRC := payload/loader.c payload/blob.S ingame/bridge.S
 LOADER_DEP := build/ingame.so $(wildcard ingame/*.lua payload/*.h ingame/*.h)
 # One loader, two scripts: the co-op, which stays until the game closes, and a self test that detaches.
-COOP := -DNAME='"re4coop"' -DVERSION='"4"' -DSCRIPT='"ingame/coop.lua"'
+COOP := -DNAME='"re4coop"' -DVERSION='"5"' -DSCRIPT='"ingame/coop.lua"'
 SELF := -DNAME='"re4lua"' -DVERSION='"1"' -DSCRIPT='"ingame/selftest.lua"' -DDETACH=1
 SIM  := -DNO_BLACK_BOX -Ihost -Iingame $(LOADER_SRC) tests/sim_lua.c host/image.c -lpthread -lm -ldl
 re4lua_pc: tests/sim_lua.c tests/sim_types.h host/image.c $(LOADER_SRC) $(LOADER_DEP)

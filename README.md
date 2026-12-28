@@ -29,7 +29,8 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | On-screen drawing with the game's own GUI | Works on console |
 | Second character, split screen | Works on console |
 | Second controller, movement and camera | Works on console |
-| Full-screen menus, weapons for player 2 | Added in version 4, not yet tested on console |
+| Full-screen pause menu, map and case | Works on console |
+| Separate inventory and shooting for player 2 | Reworked in version 5, not yet tested on console |
 
 ## Requirements
 
