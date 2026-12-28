@@ -424,6 +424,7 @@ local function carried(inv)
 end
 local function arm()
     local h1, h2 = C.p1:call("get_HeadUpdater"), C.p2:call("get_HeadUpdater")
+    if not h1 or not h2 then return end          -- the game is changing player 1
     local from, to = h1:call("get_InventoryController"), h2:call("get_InventoryController")
     if not from or not to or addr(from) == addr(to) then log.info("player 2 has no case of its own: " .. addr(from) .. " " .. addr(to)) return end
     log.info("player 1 carries: " .. carried(from))
@@ -533,6 +534,39 @@ sdk.hook(sdk.find_type_definition("chainsaw.Gun"):get_method("castLaserSightTip"
     g:write_byte(GUN_AIM, 1)
     C.sights = C.sights + 1
 end, nil)
+
+-- The arms follow the height of the camera of the character. Without one the game answered zero, and player 2 held
+-- the gun level whatever it looked at. The first result is how much of the range is used, the second the angle.
+do
+local UNIT_HEAD, LOW63 = 0x60, 0x7FFFFFFFFFFFFFFF    -- WeaponHoldStanceAdjusterUnit.HeadUpdater; the top bit of the results is a mark
+local range = { up = 1.0, down = 1.0 }               -- the limits of the camera, learned from player 1
+sdk.hook(sdk.find_type_definition("chainsaw.WeaponHoldStanceAdjusterUnit"):get_method("getRotateStatusByCamera"), function(args)
+    local st = thread.get_hook_storage()
+    st.unit = nil
+    if not C.head or not C.pitch then return end
+    local a = sdk.to_managed_object(args[2])
+    local who = a and a:read_qword(UNIT_HEAD) or 0
+    if who ~= C.head and (who ~= C.head1 or (range.n or 0) > 200) then return end
+    local base = a:get_address()
+    local rate, angle = (sdk.to_int64(args[3]) & LOW63) - base, (sdk.to_int64(args[4]) & LOW63) - base
+    if who == C.head1 then st.unit, st.rate, st.angle = a, rate, angle return end
+    a:write_float(rate, min(1, abs(C.pitch) / (C.pitch < 0 and range.down or range.up)))
+    a:write_float(angle, C.pitch)
+    C.arms_n = (C.arms_n or 0) + 1
+    if C.arms_n == 1 then log.info("the arms of player 2 follow its camera") end
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if not st.unit then return ret end
+    local r, a = st.unit:read_float(st.rate), st.unit:read_float(st.angle)
+    if r > 0.05 and r <= 1 and abs(a) > 0.05 and abs(a / r) < 1.6 then
+        local k = a < 0 and "down" or "up"
+        if not range[k .. "_n"] then range[k .. "_n"] = true log.info(string.format("arms of player 1: angle %.3f is %.2f of the range %s", a, r, k)) end
+        range[k], range.n = abs(a / r), (range.n or 0) + 1
+    end
+    return ret
+end)
+end
 
 ---------------------------------------------------------------- what the script itself reads from the second controller
 local cam = {}
@@ -1413,18 +1447,26 @@ end
 -- is done here with camera 2; the game still decides which move each enemy allows and plays it.
 local melee = { offers = 0, asks = 0 }
 melee.HEAD, melee.TARGET, melee.TYPE = 0x50, 0x40, 0x74  -- PlayerTargetSelector: HeadUpdater, LockonTarget, _TargetType
-melee.SEEN, melee.CLEAR = 0x284, 0x285                   -- EnemyBaseContext: IsInsideCameraMain, HasRayToPlayer
+melee.MARKS = { 0x284, 0x285, 0x286 }                    -- EnemyBaseContext: IsInsideCameraMain, HasRayToPlayer, HasRayToPlayerNPC
 melee.MOVES = { { 1024, "Knife", 1.2 }, { 512, "Kick", 1.2 }, { 256, "Kick", 1.2 }, { 128, "Melee", 1.2 }, { 64, "Stealth kill", 1.3 }, { 32, "Finish", 0.4 }, { 16, "Stomp", 0.4 } }
 melee.CHECK = "checkTargetType(chainsaw.EnemyBaseContext, System.Boolean, System.Boolean)"
 local function own_selector(a)
     local o = C.head and sdk.to_managed_object(a)
     return o and o:read_qword(melee.HEAD) == C.head and o or nil
 end
-function melee.ask(sel, e, stealth, again)       -- which move the game allows; both marks are only lent while it answers
-    local a, b = e:read_byte(melee.SEEN), e:read_byte(melee.CLEAR)
-    e:write_byte(melee.SEEN, 1) e:write_byte(melee.CLEAR, 1)
+function melee.why(sel, e)                       -- for the report: an enemy that could be kicked or finished, but not by player 2
+    local h = e:call("get_HeadUpdater")
+    if not h or h:call("isEnableFatal", C.p2) ~= true then return end
+    melee.whys, melee.why_n = (melee.whys or 0) + 1, C.n
+    local p, q = e:call("get_Position"), C.p2:call("get_Position")
+    log.info(string.format("melee: an enemy %.1f m away is open to move %s but the game refuses player 2: free %s", sqrt((p.x - q.x) ^ 2 + (p.z - q.z) ^ 2), tostring(h:call("getAvailableFatalType")), tostring(sel:call("checkFatal"))))
+end
+function melee.ask(sel, e, stealth, again)       -- which move the game allows; the marks are only lent while it answers
+    local was = {}
+    for i, m in ipairs(melee.MARKS) do was[i] = e:read_byte(m) e:write_byte(m, 1) end
     local ok, t = pcall(sel.call, sel, melee.CHECK, e, stealth, again)
-    e:write_byte(melee.SEEN, a) e:write_byte(melee.CLEAR, b)
+    if ok and t == 0 and (melee.whys or 0) < 40 and C.n - (melee.why_n or -60) >= 30 then pcall(melee.why, sel, e) end
+    for i, m in ipairs(melee.MARKS) do e:write_byte(m, was[i]) end
     if not ok then error(t, 0) end
     return (t or 0) & 0xFFFFFFFF
 end
@@ -1592,6 +1634,9 @@ function hurt.not_over(what, cause)
     if not hurt.ending and C.p2 and hp > 0 and not mine and (cause >= 1 and cause <= 12 or cause >= 18 and cause <= 65) then
         mine = not C.one.held and (two.held or two.by_n and C.n - two.by_n < 300)
     end
+    local one_n = C.one.by_n or -9999
+    if two.by_n and C.n - two.by_n <= 60 and two.by_n > one_n and cause >= 18 and cause <= 65 then mine = true end      -- player 1 may be held by another enemy
+    if hurt.spared and C.n - hurt.spared <= 1800 and cause == hurt.spared_by then mine = true end      -- see GoGameOver below
     local block = mine and hp > 0 and not hurt.ending
     log.info(string.format("the game asks for its end (%s): cause %d, health of player 1 %d, player 1 held %s, player 2 held %s, last hit %s: %s", what, cause, hp,
         tostring(C.one.held), tostring(two.held), two.by_n and C.n - two.by_n .. " frames ago by " .. tostring(two.by) or "none", block and "left out" or "goes on"))
@@ -1602,9 +1647,48 @@ sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("reser
 end, nil)
 sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("requestGameOver"), function(args)
     if not hurt.not_over("request", args[4]) then return end
-    hurt.dying, C.reborn = nil, true
+    if hurt.spared then hurt.spared = nil else hurt.dying, C.reborn = nil, true end
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
+-- The deadly attack of an enemy, such as the chainsaw: its behaviour tree takes the first character of the game, always
+-- player 1, and empties its health, whoever was hit. When it was player 2, that part and the red screen are left out,
+-- and player 2 falls instead.
+do
+local KIND, CAUSE, RED = 0x50, 0x54, 0x58               -- BehaviorTreeAction_MFSM_GoGameOver: GameOverType, GameOverCause, _PostEffectSetted
+local PLAYER_DIES = 1
+local function victim(arg)                             -- the player it hit, by what was last hit and by who is closer
+    local tree = arg and arg:read_qword(0x10) or 0
+    local go = tree ~= 0 and sdk.to_managed_object(sdk.to_ptr(tree)):call("get_GameObject")
+    local p = go and go:call("get_Transform"):call("get_Position")
+    local function far(c) local q = c:call("get_Position") return p and sqrt((p.x - q.x) ^ 2 + (p.y - q.y) ^ 2 + (p.z - q.z) ^ 2) or 0 end
+    local function since(me) return me.by_n and C.n - me.by_n or 9999 end
+    local a, b, i, j = far(C.p1), far(C.p2), since(C.one), since(C.two)
+    local two
+    local own = go and addr(go)                         -- the tree may be the one of the player itself
+    if own == C.body then two = true
+    elseif own == C.body1 then two = false
+    elseif j <= 90 and i > j + 5 and (not p or b < 4) then two = true              -- just hit, and player 1 was not
+    elseif i <= 90 and j > i + 5 and (not p or a < 4) then two = false
+    else two = p ~= nil and b < a end
+    log.info(string.format("deadly attack of %s: %.1f m from player 1, %.1f m from player 2, hits %d and %d frames ago: it was player %d", go and tostring(go:call("get_Name")) or "?", a, b, i, j, two and 2 or 1))
+    return two
+end
+sdk.hook(sdk.find_type_definition("chainsaw.BehaviorTreeAction_MFSM_GoGameOver"):get_method("start"), function(args)
+    local st = thread.get_hook_storage()
+    st.act = nil
+    if not C.head or not C.p2 or not C.two.hp or hurt.ending then return end
+    local a = sdk.to_managed_object(args[2])
+    if not a or a:read_dword(KIND) ~= PLAYER_DIES or not try("deadly attack", victim, sdk.to_managed_object(args[3])) then return end
+    hurt.spared, hurt.spared_by = C.n, a:read_dword(CAUSE)
+    C.two.fatal = hurt.spared_by
+    st.act = a
+    a:write_dword(KIND, 0)
+end, function(ret)
+    local a = thread.get_hook_storage().act
+    if a then a:write_dword(KIND, PLAYER_DIES) a:write_byte(RED, 1) end
+    return ret
+end)
+end
 ---------------------------------------------------------------- grabs
 -- While an enemy holds a player, this step of the enemy counts the presses of its button and frees it. It runs on
 -- every frame of the grab. A player that is down is freed at once: otherwise the grab would never end, because the
@@ -1695,6 +1779,7 @@ local function get_up(me, c, part, why)
     local full = me.hp:call("get_DefaultHitPoint")
     me.hp:write_dword(HP, max(1, math.floor(full * part)))
     me.down, me.last, me.shield = nil, nil, 3
+    if me == C.two and hurt.spared_by then hurt.check, hurt.spared_by = C.n + 150, nil end
     try("stand up", crouch, c, false)
     log.info(string.format("%s is back on its feet (%s), health %d/%d", name(me), why, me.hp:call("get_CurrentHitPoint"), full))
 end
@@ -1747,6 +1832,10 @@ local function wait_for_help(me, c, other, dt)
 end
 local function health()                         -- every frame of play
     if C.reborn then return remove("the game took it for dead") end
+    if hurt.check and C.n >= hurt.check then              -- the animation of a deadly attack may not have a way out
+        hurt.check = nil
+        if C.p2:call("get_IsInGrappleDamage") == true then return remove("it could not get up from a deadly attack") end
+    end
     if hurt.ending then                         -- until the game gives player 1 its health back
         if C.p1:call("get_HitPoint"):call("get_CurrentHitPoint") > 0 then C.free_one() end
         return
@@ -1863,19 +1952,15 @@ function ring.pictures()                        -- finds the ones of player 1, t
         end
     end
     if not all.g then return end
-    local x, y, w, h = ring.middle(all.g)
-    local s = 0.5                               -- how much smaller it is on screen than in the file
-    if all.f then
-        local u, v, a, b = ring.middle(all.f)
-        local d = sqrt((x - u) ^ 2 + (y - v) ^ 2)
-        local k = d > 1 and 37.2 / d or 0
-        log.info(string.format("panel: knife %.0f x %.0f at %.0f %.0f, %.2f of its size", a, b, u, v, k))
-        if k > 0.25 and k < 1.3 then s = k end
-        ring.knife = { a * s, b * s }
+    local s, like = 0.5, {}                     -- each half shows the interface at half its size
+    for k, o in pairs(all) do
+        local x, y, w, h = ring.middle(o)
+        local text
+        like[k], text = __draw.study(o)
+        log.info(string.format("panel: %s %.0f x %.0f at %.0f %.0f: %s", k == "g" and "gun" or "knife", w, h, x, y, text))
+        ring[k == "g" and "gun" or "knife"] = { w * s, h * s }
     end
-    log.info(string.format("panel: gun %.0f x %.0f at %.0f %.0f, drawn at %.2f", w, h, x, y, s))
-    ring.gun = { w * s, h * s }
-    __draw.like = all
+    __draw.like = like
 end
 function ring.update(inv)                       -- a few times per second
     if not ring.gun and (ring.tries or 0) < 20 and C.n % 60 == 0 then
@@ -2027,7 +2112,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 16. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 17. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
@@ -2045,7 +2130,14 @@ re.on_frame(function()
     if not C.two.down then try("door icon", door_icon) try("melee prompt", melee.draw) end
     if C.p2 then try("health bar", health_bar) try("items", loot.draw) end
     if C.aim and C.armed then                   -- where player 2 shoots: the middle of its half
-        draw.filled_circle(1440, 540, 5, 0xA0000000)
-        draw.filled_circle(1440, 540, 3, 0xFF60FF60)
+        local open = 5 + 9 * (C.m or 0) + (C.shots ~= C.shot_seen and 12 or 0)      -- wider when walking or after a shot
+        C.shot_seen = C.shots
+        C.open = (C.open or open) + (open - (C.open or open)) * (open > (C.open or 0) and 0.6 or 0.12)
+        for _, a in ipairs({ { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }) do
+            local x, y = 1440 + a[1] * (C.open + 8), 540 + a[2] * (C.open + 8)
+            local w, h = a[1] ~= 0 and 16 or 1.4, a[1] ~= 0 and 1.4 or 16
+            draw.filled_rect(x - w / 2 - 0.8, y - h / 2 - 0.8, w + 1.6, h + 1.6, 0x50000000)
+            draw.filled_rect(x - w / 2, y - h / 2, w, h, 0xE0FFFFFF)
+        end
     end
 end)

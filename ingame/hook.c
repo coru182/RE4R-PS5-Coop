@@ -48,7 +48,7 @@ static int layout(Frame *f, uint8_t **at, int max) {
     int n = 0;
     uint32_t lead = 1 + !(tdb_method_flags(T, m) & TDB_STATIC) + game_returns_memory(tdb_method_return(T, m));
     for (uint32_t i = 0; i < lead + np && n < max; i++) {
-        bool fl = i >= lead && is_float(tdb_method_param_type(T, m, i - lead));
+        bool fl = i >= lead && is_float(tdb_method_param_type(T, m, i - lead)) && !tdb_method_param_byref(T, m, i - lead);
         if (fl && nf < 8) at[n++] = f->xmm[nf++];
         else if (!fl && ni < 6) at[n++] = (uint8_t *)&f->in[ni++];
         else at[n++] = (uint8_t *)&f->st[ns++];

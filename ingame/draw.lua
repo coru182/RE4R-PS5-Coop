@@ -60,8 +60,24 @@ d.outline_rect = function(x, y, w, h, c) rect(x, y, w, 1, c) rect(x, y + h - 1, 
 d.filled_circle = function(x, y, r, c) circle(x, y, r, c) end
 d.outline_circle = function(x, y, r, c) circle(x, y, r, c, r > 2 and (r - 1.2) / r or 0) end
 d.filled_quad = quad
--- A picture of the game: k is "g" or "f", UI.like[k] the texture of the game it is made like, set(o) picks its image.
+-- A picture of the game: k is "g" or "f", UI.like[k] what UI.study read from a texture of the game, set(o) picks its image.
+-- The texture of the game is only read: copyProperties, called on ours, wrote on the one of player 1 instead.
 UI.like = {}
+local TRAITS = { "AssetType", "UVType", "AlphaChannelType", "SamplerType", "ReverseType", "IgnoreAlpha", "UVSequence", "UVSequenceNo", "UVPatternNo", "U0", "V0", "U1", "V1", "UVU", "UVV", "UVW", "UVH" }
+function UI.study(o)
+    local out, text = {}, {}
+    for _, n in ipairs(TRAITS) do
+        local ok, v = pcall(o.call, o, "get_" .. n)
+        if ok and v ~= nil then
+            if type(v) == "userdata" then v = v:add_ref() end
+            out[#out + 1] = { "set_" .. n, v }
+            text[#text + 1] = n .. " " .. tostring(v)
+        end
+    end
+    local ok, v = pcall(o.call, o, "getTexture")
+    if ok and v then out[#out + 1] = { "setTexture", v:add_ref() } text[#text + 1] = "texture" end
+    return out, table.concat(text, ", ")
+end
 d.picture = function(k, x, y, w, h, col, id, set) if UI.like[k] and w > 0 then add(k, { x, y, w, h, col & 0xFFFFFFFF, id, set }) end end
 d.outline_quad = function() end
 d.line = function(x1, y1, x2, y2, c)
@@ -154,7 +170,6 @@ local function make(host, k)
     if not o then return nil end
     o = o:add_ref()
     host.made = (host.made or 0) + 1
-    if UI.like[k] then M("via.gui.PlayObject", "copyProperties"):call(o, UI.like[k]) end       -- before the name: it is copied too
     -- It is created pointing at a fixed empty string (not null), so always overwrite it.
     -- Bit 0x20 of +0x50 (0x40 in RE2 and RE3) means "the name is mine, free it": this one is not, so clear it.
     local was, flags = o:read_qword(0x10), o:read_dword(0x50)
@@ -183,7 +198,10 @@ local function make(host, k)
         o = dup:add_ref()
     end
     o:call("set_ControlPoint", 0)
-    if UI.like[k] then o:call("set_Visible", true) end
+    for _, a in ipairs(UI.like[k] or {}) do
+        local fine, e = pcall(o.call, o, a[1], a[2])
+        if not fine and not UI.traits then UI.traits = true log.info("[draw] " .. a[1] .. ": " .. tostring(e)) end
+    end
     if k == "t" then
         o:call("set_AutoWrap", false) o:call("set_DisableMessageTag", true)
         o:call("set_PageAlignment", 0) o:call("set_LetterAlignment", 0)
@@ -215,7 +233,7 @@ end
 
 ------------------------------------------------------------------------------- layers
 local GO, GUI = "via.GameObject", "via.gui.GUI"
-local DONORS = { "GUI_RemainingBullet", "GUI_CombatIcon", "GUI_Reticle", "GUI_Shortcut" }   -- otherwise, the first one that works
+local DONORS = { "Gui_ui3121", "Gui_ui3120", "Gui_ui3020" }          -- seen to work; otherwise, the first one that is not of a cutscene
 local hosts, n, wait = {}, 0, 0
 local function comp(go, t) return go and go:call("getComponent(System.Type)", sdk.typeof(t)) end
 local function scene() return sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene") end
@@ -230,7 +248,9 @@ end
 local function build(i, out)
     local sc = scene()
     local src, sgui
-    for _, name in ipairs(DONORS) do
+    local first = i == 2 and hosts[1]                    -- what already draws one half also draws the other
+    if first and first.view and M(GUI, "get_Asset"):call(first.gui) then src, sgui, UI.donor = first.go, first.gui, "layer 1" end
+    for _, name in ipairs(sgui and {} or DONORS) do
         src = sc and sc:call("findGameObject(System.String)", name)
         sgui = src and comp(src, GUI)
         if sgui and M(GUI, "get_Asset"):call(sgui) then UI.donor = name break end
@@ -242,7 +262,8 @@ local function build(i, out)
             if M(GUI, "get_Asset"):call(c) and c:call("get_Ready") == true then
                 sgui, src = c, c:call("get_GameObject")
                 UI.donor = src and tostring(src:call("get_Name"))
-                if src then break end
+                -- the GUI of a cutscene loads and reports itself ready, but nothing put in it is ever seen
+                if src and not UI.donor:find("Timeline") and not UI.donor:find("^re4coop") then break end
                 sgui = nil
             end
         end
@@ -333,6 +354,7 @@ local function layers()
         local w, h = want[i], hosts[i]
         if h and h.go:call("get_Valid") ~= true then hosts[i], h = nil, nil end
         if w then
+            if not h and i == 2 and not (hosts[1] and hosts[1].view) then break end      -- it is made from the first one
             if not h then h = build(i, w[1]) hosts[i] = h end
             if not h then return false end
             h.x, h.y, h.x2, h.y2 = w[2] * W, w[3] * H, w[4] * W, w[5] * H

@@ -48,6 +48,7 @@ uint32_t tdb_method_declaring(const Tdb *t, uint32_t m);
 uint32_t tdb_method_invoke_id(const Tdb *t, uint32_t m);      /* which game wrapper knows how to call it */
 uint32_t tdb_method_nparams(const Tdb *t, uint32_t m);
 uint32_t tdb_method_param_type(const Tdb *t, uint32_t m, uint32_t i);
+bool tdb_method_param_byref(const Tdb *t, uint32_t m, uint32_t i);    /* v71: ref or out, the argument is an address */
 uint32_t tdb_method_return(const Tdb *t, uint32_t m);
 uint32_t tdb_method_flags(const Tdb *t, uint32_t m);
 int32_t tdb_method_encoded(const Tdb *t, uint32_t m);         /* v71: stored distance, 0 = no code */

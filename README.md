@@ -78,10 +78,11 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Lifting by holding the button | Version 13, not yet tested on console |
 | Player 2 breaking free of a grab | Not yet tested on console |
 | The game ending with both players down | Not yet tested on console |
-| Kicks for player 2 | Version 14, not yet tested on console |
-| Panel of player 2 with health, weapon and ammunition | Version 16, not yet tested on console |
-| Deadly hits on player 2 not ending the game | Version 16, not yet tested on console |
-| Choosing the character of player 2 | Version 16, not yet tested on console. Depends on who the game has loaded |
+| Kicks for player 2 | Fixed in version 17, not yet tested on console |
+| Reticle of player 2, and arms that follow its camera | Version 17, not yet tested on console |
+| Panel of player 2 with health, weapon and ammunition | Did not show in 16, fixed in version 17, not yet tested on console |
+| Deadly hits on player 2 not ending the game | The chainsaw still did in 16, fixed in version 17, not yet tested on console |
+| Choosing the character of player 2 | Only Ashley for now: the campaign does not load Ada |
 | Saving the case of player 2, healing and scopes for player 2 | Missing |
 | Bosses, long sessions, later chapters | Untested |
 

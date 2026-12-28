@@ -372,6 +372,20 @@ static uint64_t striker;
 static uint64_t f_striker(void) { return striker; }
 static uint64_t head_one;                                    /* each player has its own */
 static uint64_t f_headof(void *c, uint64_t x) { (void)c; if (!head_one) head_one = obj(T_HEAD, 0x1000); return x == cond ? head_one : shared(T_HEAD); }
+/* the chainsaw reaches player 2: its behaviour tree must not kill player 1; and the arms of player 2 follow its camera */
+static void saw(uint64_t head, uint64_t foe, uint64_t info, void (*hit)(void *, uint64_t, uint64_t)) {
+    uint64_t end = obj(T_GOVER, 0x100), arg = obj(T_ARG, 0x40), tree = obj(T_TREE, 0x100), unit = obj(T_STANCE, 0x100);
+    w64(tree + 0x10, foe); w64(arg + 0x10, tree);
+    ((uint32_t *)(uintptr_t)(end + 0x50))[0] = 1; ((uint32_t *)(uintptr_t)(end + 0x50))[1] = 45;
+    hit(ctx, head, info);
+    ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x613cd70))(ctx, end, arg);
+    if (*(uint32_t *)(uintptr_t)(end + 0x50) != 1 || !*(uint8_t *)(uintptr_t)(end + 0x58)) { puts("WRONG: THE DEADLY ATTACK WENT ON"); bad++; }
+    ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x19d64e0))(ctx, cmgr, 45);
+    ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x19d5fd0))(ctx, cmgr, 1, 45);
+    float *r = (float *)(uintptr_t)obj(T_STANCE, 0x40); r[0] = r[1] = 9; w64(unit + 0x60, head);
+    ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x1d177d0))(ctx, unit, A(&r[0]), A(&r[1]));
+    if (r[0] < 0 || r[0] > 1 || r[1] < -1.1f || r[1] > 1 || (r[1] != 0) != (r[0] != 0)) { printf("WRONG STANCE %f %f\n", r[0], r[1]); bad++; }
+}
 static void enemies(uint64_t head) {
     static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "mortal")) step = 8; if (!strcmp(mode, "cast")) return; if (!step && !strcmp(mode, "first")) step = 20;
     if (!strcmp(mode, "melee")) { kick(head); pick(); return; }
@@ -388,7 +402,8 @@ static void enemies(uint64_t head) {
     else if (step == 5) { if (flags[1] || h[1] < 400) return; ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x3a8c0c0))(ctx, head, 4, 0); step++; wait = 100; }
     else if (step == 6) { if (flags[1] || h[1] < 400) return; ((int *)hp)[1] -= 200; step++; }
     else if (step == 7) { ((int *)hp)[1] += 200; step = 9; }
-    else if (step == 8) { if (flags[1] || h[1] < 400) return; hit(ctx, head, info); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x3a98bd0))(ctx, head, info); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x19d64e0))(ctx, cmgr, 47); step = 10; }
+    else if (step == 8) { if (flags[1] || h[1] < 400) return; hit(ctx, head, info); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x3a98bd0))(ctx, head, info); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x19d64e0))(ctx, cmgr, 47); step = 10; wait = 100; }
+    else if (step == 10 && !strcmp(mode, "mortal")) { if (flags[1] || h[1] < 400) return; saw(head, foe, info, hit); step = 11; }
     else if (step == 9) { if (flags[1] || h[1] < 400) return; ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x34f88c0))(ctx, dead, 0); ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x19d5fd0))(ctx, cmgr, 0, 0); step++; }
     /* player 1 falls and is lifted, a trap asks for its death, and then both fall */
     int *one = (int *)hp; uint8_t *of = (uint8_t *)hp + 8;

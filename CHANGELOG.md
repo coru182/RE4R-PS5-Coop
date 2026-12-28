@@ -2,6 +2,15 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 17
+
+- Everything drawn on the half of player 2 is visible again: panel, buttons and icons. In 16 it was built on an interface of a cutscene that the game never shows. The panel no longer paints a white and a black square over the one of player 1 either
+- Player 2 has a reticle in the middle of its half, like the one of the game: it opens when walking and after a shot
+- The arms of player 2 follow its camera up and down. The game reads the height from the camera of the character, player 2 has none, and the gun always stayed level
+- Kicks for player 2: the game also asks for a third mark that only enemies near player 1 had. The report now says why a stunned enemy is refused
+- The chainsaw and other deadly attacks on player 2 make it fall instead of ending the game. The attack always kills the first player of the list, whoever it hits; it now looks at who was hit
+- Hooks read `ref` and `out` numbers correctly: they were taken for plain numbers
+
 ## 16
 
 - Player 2 has the same panel as player 1: health ring, weapon, ammunition in the gun and in its case, and knife with its durability. It replaces the bar and the plain number
