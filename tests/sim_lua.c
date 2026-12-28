@@ -293,6 +293,24 @@ static void shoot(uint64_t head) {                           /* what aiming and 
     ((void (*)(float *, void *, uint64_t))(void *)(g + 0x550a3d0))(out, ctx, bomb);
     if (!*(uint64_t *)(uintptr_t)(bomb + 0xF0)) { static int n; if (n++ > 400) { puts("THROWN WEAPON WITHOUT CAMERA"); bad++; } }
 }
+/* an enemy holds player 2 and both slide away, as seen on console; then player 2 falls while it is still held */
+static uint64_t foe_ctx;
+static uint64_t f_foectx(void) { return foe_ctx; }
+static uint64_t f_place(void *c, uint64_t x, const float *p, const float *q) { (void)c; (void)q; for (int i = 0; i < 3; i++) put(x, 0x60 + i * 4, p[i]); return 0; }
+static void grabbed(uint64_t head) {
+    static uint64_t step_of, body; static int n; static float x0; uint64_t me = shared(T_P2);
+    if (!step_of) { step_of = obj(T_ESCAPE, 0x200); body = obj(T_BODY, 0x1000); foe_ctx = obj(T_COND, 0x1000); w64(step_of + 0x38, head); w64(step_of + 0x58, body); *(int *)(uintptr_t)(step_of + 0x24) = 8; for (int i = 0x60; i < 0x80; i += 4) put(foe_ctx, i, at(me, i)); put(foe_ctx, 0x60, at(me, 0x60) + .7f); x0 = at(me, 0x60); }
+    if (n < 500) {
+        n++;
+        ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x2708da0))(ctx, step_of, 0);
+        ((void (*)(void *, uint64_t))(void *)(g + 0x2709df0))(ctx, step_of);
+        put(me, 0x60, at(me, 0x60) + .1f); put(foe_ctx, 0x60, at(foe_ctx, 0x60) + .1f);
+        if (n > 20 && (at(me, 0x60) - x0 > 1.2f || at(foe_ctx, 0x60) - at(me, 0x60) > .75f || at(foe_ctx, 0x60) - at(me, 0x60) < .65f)) { static int k; if (k++ == 3) { printf("WRONG: THE GRAB SLIDES AWAY %d: %.2f %.2f\n", n, at(me, 0x60) - x0, at(foe_ctx, 0x60) - x0); bad++; } }
+        if (n == 300) ((int *)(uintptr_t)hpp2)[5] = 1;
+        if (n == 320 && at(step_of, 0x48) < 100) { puts("WRONG: THE GRAB DOES NOT END"); bad++; }
+        if (n == 320) { puts("held player let go"); n = 500; }
+    }
+}
 /* player 2 gets hurt: by its partner, by an enemy until it falls, by a deadly attack, and by the game's own death */
 static uint64_t striker;
 static uint64_t f_striker(void) { return striker; }
@@ -300,6 +318,7 @@ static uint64_t head_one;                                    /* each player has 
 static uint64_t f_headof(void *c, uint64_t x) { (void)c; if (!head_one) head_one = obj(T_HEAD, 0x1000); return x == cond ? head_one : shared(T_HEAD); }
 static void enemies(uint64_t head) {
     static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "first")) step = 20;
+    if (!strcmp(mode, "grab")) { if (calls > 2420) grabbed(head); return; }
     int *h = (int *)(uintptr_t)(hpp2 + 0x10); uint8_t *flags = (uint8_t *)(uintptr_t)(hpp2 + 0x18);
     if (!info) { info = obj(T_HIT, 0x200); foe = obj(T_GO, 0x100); w64(foe + 0x20, 1); w64(foe + 0x30, *(uint64_t *)(uintptr_t)(the_go + 0x30)); dead = obj(T_DEAD, 0x200); w64(dead + 0x20, head); }
     if (flags[0] || !flags[2]) { static int n; if (n++ > 400) { puts("WRONG PROTECTION OF PLAYER 2"); bad++; } }
@@ -394,7 +413,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }

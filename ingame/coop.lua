@@ -129,6 +129,7 @@ local function bring()
     local p, q = side_of_p1()
     C.p2:call("setTransform(via.vec3, via.Quaternion)", p, q)
     C.p2:call("set_CurrentStageID", C.p1:call("get_CurrentStageID"))
+    C.two.place = nil
 end
 local function request()
     local cm = manager()
@@ -1202,6 +1203,15 @@ sdk.hook(sdk.find_type_definition("chainsaw.GmDoorBase"):get_method("onStartOpen
     local a, b = sdk.to_int64(args[4]) & 0xFF, sdk.to_int64(args[5]) & 0xFF
     try("door opens", function() log.info(string.format("a door opens: %d %d; running: player 1 %s, player 2 %s", a, b, tostring(C.p1:call("get_IsRun")), tostring(C.p2:call("get_IsRun")))) end)
 end, nil)
+local function plate(x, y)                      -- the size and look of the buttons the game draws for player 1
+    draw.filled_circle(x, y, 11, 0x80202020)
+    draw.outline_circle(x, y, 11.8, 0xFFD8D8D8)
+end
+local function cross(x, y)
+    local a, b = 4.6, 1.5                       -- half the length and the thickness of each stroke, seen at 45 degrees
+    draw.filled_quad(x - a - b / 2, y - a + b / 2, x - a + b / 2, y - a - b / 2, x + a + b / 2, y + a - b / 2, x + a - b / 2, y + a + b / 2, 0xFFF0F0F0)
+    draw.filled_quad(x + a - b / 2, y - a - b / 2, x + a + b / 2, y - a + b / 2, x - a + b / 2, y + a + b / 2, x - a - b / 2, y + a - b / 2, 0xFFF0F0F0)
+end
 local function door_icon()                      -- the button over the door, on the half of player 2
     local i = C.icon
     if not i or C.n - i.n > 4 or not C.eye or not cam.fov then return end
@@ -1215,16 +1225,13 @@ local function door_icon()                      -- the button over the door, on 
     local sy = 540 - (x * -rz * f.y + y * (rz * f.x - rx * f.z) + z * rx * f.y) * k
     sx, sy = max(1000, min(1880, sx)), max(80, min(1000, sy))
     if not use.shown then use.shown = true log.info(string.format("door icon of player 2 at %.0f %.0f, %.1f m away", sx, sy, depth)) end
-    draw.filled_circle(sx, sy, 11, 0x80202020)       -- the size and look of the one the game draws for player 1
-    draw.outline_circle(sx, sy, 11.8, 0xFFD8D8D8)
+    plate(sx, sy)
     if i.stick then                             -- the arrow of the doors that are pushed
         draw.filled_quad(sx - 5.5, sy - 3, sx, sy - 0.4, sx, sy + 5.6, sx - 5.5, sy - 3, 0xFFF0F0F0)
         draw.filled_quad(sx + 5.5, sy - 3, sx, sy - 0.4, sx, sy + 5.6, sx + 5.5, sy - 3, 0xFFF0F0F0)
         return
     end
-    local a, b = 4.6, 1.5                       -- half the length and the thickness of each stroke, seen at 45 degrees
-    draw.filled_quad(sx - a - b / 2, sy - a + b / 2, sx - a + b / 2, sy - a - b / 2, sx + a + b / 2, sy + a - b / 2, sx + a - b / 2, sy + a + b / 2, 0xFFF0F0F0)
-    draw.filled_quad(sx + a - b / 2, sy - a - b / 2, sx + a + b / 2, sy - a + b / 2, sx - a + b / 2, sy + a + b / 2, sx - a - b / 2, sy + a - b / 2, 0xFFF0F0F0)
+    cross(sx, sy)
 end
 
 ---------------------------------------------------------------- every frame
@@ -1251,7 +1258,7 @@ end
 -- Neither player reaches the game's own death while the other one stands: health stops at 1 and that player is out
 -- of action until the other stays close for a moment, or until some time passes. With both down the game ends.
 local HP, NO_DAMAGE, NO_DEATH = 0x14, 0x19, 0x1A        -- fields of chainsaw.HitPoint
-local LIFT, REACH, ALONE = 2.5, 2.2, 30                 -- seconds next to the other, metres, seconds until it gets up by itself
+local LIFT, REACH, ALONE = 2.5, 3, 30                   -- seconds next to the other, metres, seconds until it gets up by itself
 local DEAD_HEAD = 0x20                                  -- PlayerBehaviorTreeAction_MFSM_Base.HeadUpdater
 local NORMAL = 1                                        -- PlayerDefine.DeadType.Normal
 local hurt = { hits = 0, falls = 0, blocked = 0 }
@@ -1297,6 +1304,78 @@ sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("reque
     hurt.dying, C.reborn = nil, true
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
+---------------------------------------------------------------- grabs
+-- While an enemy holds a player, this step of the enemy counts the presses of its button and frees it. It runs on
+-- every frame of the grab. A player that is down is freed at once: otherwise the grab would never end, because the
+-- game waits for a death that does not come.
+local ACTION = { TRIES = 0x24, OWN_BUTTON = 0x21, WHO = 0x38, COUNT = 0x48, WAITED = 0x4C, OWNER = 0x58 }   -- Ch1c0z0BehaviorTreeAction_CheckEscapeGrapple
+local ESCAPE = sdk.find_type_definition("chainsaw.Ch1c0z0BehaviorTreeAction_CheckEscapeGrapple")
+local DRIFT, LOST = 0.8, 4                      -- metres a grab may move by itself, and when it is given up
+local function victim(a, at)
+    local who = C.head and a and a:read_qword(at) or 0
+    return who ~= 0 and (who == C.head and C.two or who == C.head1 and C.one) or nil
+end
+sdk.hook(ESCAPE:get_method("update"), function(args)
+    local a = sdk.to_managed_object(args[2])
+    local me = victim(a, ACTION.WHO)
+    if not me then return end
+    local g = me.grab
+    if not g then g = { n = C.n } me.grab = g end
+    g.seen = C.n
+    if not g.foe and a:read_qword(ACTION.OWNER) ~= 0 then
+        g.foe = hold(sdk.to_managed_object(sdk.to_ptr(a:read_qword(ACTION.OWNER))):call("get_Context"))
+    end
+    if me.down or g.lost then
+        a:write_byte(ACTION.OWN_BUTTON, 1)
+        a:write_dword(ACTION.TRIES, max(1, min(100, a:read_dword(ACTION.TRIES))))
+        a:write_float(ACTION.COUNT, 1000)
+        a:write_float(ACTION.WAITED, 1000)
+        if not g.freed then g.freed = true log.info("grab ended: " .. (me.down and "the player is down" or "it went too far")) end
+    end
+end, nil)
+sdk.hook(ESCAPE:get_method("updateGUI"), function(args)        -- the game would show it to player 1
+    local a = sdk.to_managed_object(args[2])
+    local me = victim(a, ACTION.WHO)
+    if me ~= C.two then return end
+    me.prompt, me.effort = C.n, a:read_float(ACTION.COUNT) / max(1, a:read_dword(ACTION.TRIES))
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+sdk.hook(sdk.find_type_definition("chainsaw.EnemyBehaviorTreeAction_MFSM_CheckEscapeGrapple"):get_method("openGUI"), function(args)
+    if victim(sdk.to_managed_object(args[2]), 0x48) ~= C.two then return end
+    C.two.prompt, C.two.effort = C.n, 0
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+-- Seen on console: held by an enemy, player 2 and the enemy slid together across the map. The place where the grab
+-- began is kept, and both are taken back by the same distance.
+local function pin(me, c)
+    local g = me.grab
+    if g and C.n - g.seen > 5 and c:call("get_IsInGrappleDamage") ~= true then
+        log.info(string.format("grab of %s over after %d frames, taken back %.1f m in total", me == C.one and "player 1" or "player 2", C.n - g.n, g.sum or 0))
+        me.grab, g = nil, nil
+    end
+    if not g and c:call("get_IsInGrappleDamage") == true then g = { n = C.n, seen = C.n } me.grab = g end
+    me.held = g ~= nil
+    local p = c:call("get_Position")
+    if not g then me.place = p return end
+    local a = me.place or p
+    me.place = a
+    local dx, dy, dz = p.x - a.x, p.y - a.y, p.z - a.z
+    local d = sqrt(dx * dx + dy * dy + dz * dz)
+    g.logs = g.logs or 0
+    if g.logs < 12 and (C.n - g.n) % 4 == 0 and (me.grabs or 0) < 4 then
+        g.logs = g.logs + 1
+        local f = g.foe and g.foe:call("get_Position")
+        log.info(string.format("grab of %s, frame %d: %.2f m from the start, at %s, enemy at %s, grapple %s", me == C.one and "player 1" or "player 2", C.n - g.n, d, vec(p), f and vec(f) or "?", tostring(c:call("get_IsInGrappleDamage"))))
+        if g.logs == 12 then me.grabs = (me.grabs or 0) + 1 end
+    end
+    if me ~= C.two or not g.foe or d <= DRIFT then return end
+    if d > LOST and C.n - g.n > 90 then g.lost = true end
+    local k = DRIFT / d - 1
+    local f = g.foe:call("get_Position")
+    c:call("setTransform(via.vec3, via.Quaternion)", Vector3f.new(p.x + dx * k, p.y + dy * k, p.z + dz * k), c:call("get_Rotation"))
+    g.foe:call("setTransform(via.vec3, via.Quaternion)", Vector3f.new(f.x + dx * k, f.y + dy * k, f.z + dz * k), g.foe:call("get_Rotation"))
+    g.sum = (g.sum or 0) - d * k
+end
 local function name(me) return me == C.one and "player 1" or "player 2" end
 local function crouch(c, on)
     if c:call("get_IsCrouch") ~= on then c:call("requestSwitchCrouch") end
@@ -1326,15 +1405,15 @@ end
 local function apart()
     local p, q = C.p1:call("get_Position"), C.p2:call("get_Position")
     local dx, dy, dz = q.x - p.x, q.y - p.y, q.z - p.z
-    return dx * dx + dz * dz > REACH * REACH or abs(dy) > 1.5
+    return dx * dx + dz * dz > REACH * REACH or abs(dy) > 1.8
 end
 local function track(me, c, dt)                 -- hits, falls and the moment of protection; returns the health
     local h = me.hp
     local hp = h:call("get_CurrentHitPoint")
-    me.held = c:call("get_IsJacked") == true
     if me.last and hp < me.last then
         hurt.hits, me.flash = hurt.hits + 1, 0.4
-        if hurt.hits <= 80 then log.info(string.format("%s hit: %d to %d by %s, reaction %s%s", name(me), me.last, hp, me.by_n and C.n - me.by_n < 5 and me.by or "something else", tostring(c:call("get_DamageType")), me.held and ", held" or "")) end
+        local tick = me.held and me.last - hp < 50              -- a grab hurts little by little
+        if not tick and hurt.hits <= 200 then log.info(string.format("%s hit: %d to %d by %s, reaction %s%s", name(me), me.last, hp, me.by_n and C.n - me.by_n < 5 and me.by or "something else", tostring(c:call("get_DamageType")), me.held and ", held" or "")) end
     end
     me.last, me.flash = hp, max(0, (me.flash or 0) - dt)
     if me.shield then                           -- a moment without damage after getting up
@@ -1371,6 +1450,8 @@ local function health()                         -- every frame of play
     if not C.two.hp or not h1 then return end
     if addr(C.one.hp) ~= addr(h1) then C.one = { hp = hold(h1) } end
     local one, two = C.one, C.two
+    try("grab of player 1", pin, one, C.p1)
+    try("grab of player 2", pin, two, C.p2)
     local hp1 = h1:call("get_CurrentHitPoint")
     if hp1 <= 0 then return end                 -- the game is already ending
     local full = h1:call("get_DefaultHitPoint")
@@ -1414,6 +1495,13 @@ local function health_bar()
     if not hurt.drawn then hurt.drawn = true log.info("health bar of player 2 on screen") end
     local k = C.two.down and 0 or hurt.part
     bar(1650, 1020, 230, 9, k, (C.two.flash or 0) > 0 and 0xFFFFFFFF or k > 0.6 and 0xFF70D060 or k > 0.3 and 0xFF30C0F0 or 0xFF3030E0)
+    if C.two.prompt and C.n - C.two.prompt < 4 and not C.two.down then
+        plate(1440, 579) cross(1440, 579)
+        imgui.push_font_size(20)
+        draw.text("Break Free", 1462, 570, 0xFFFFFFFF)
+        imgui.pop_font_size()
+        if C.two.effort > 0 then bar(1390, 602, 100, 4, C.two.effort, 0xFFF0F0F0) end
+    end
     local me = C.one.down and C.one or C.two
     if not me.down then return end
     local fallen, other = me == C.one and 1 or 2, me == C.one and 2 or 1
@@ -1490,7 +1578,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 11. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 12. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

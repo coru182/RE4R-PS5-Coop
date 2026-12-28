@@ -38,7 +38,9 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Player 2 sees and opens doors | Works on console |
 | Player 2 pushes doors with the stick and bursts them open running | Works on console |
 | Player 2 takes damage, falls and is lifted by player 1 | Works on console |
-| Player 1 falls and is lifted by player 2; the game ends with both down | Version 11, not yet tested on console |
+| Player 1 falls and is lifted by player 2 | Works on console |
+| The game ends with both players down | Not yet tested on console |
+| Grabs: player 2 breaks free with its own button, and an enemy lets go of a fallen player | Version 12, not yet tested on console |
 
 ## Requirements
 
