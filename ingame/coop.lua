@@ -857,10 +857,22 @@ local function menu_open()                      -- true, or nil; anything alread
     if open ~= menu.last then menu.last = open log.info(open and "menu open: " .. open or "menus closed") end
     return open ~= nil
 end
+-- The game works out the field of view from the shape of the picture, which the engine only updates on the next frame.
+-- Both are changed together with the region, so that nothing sees the picture of one shape with the view of the other.
+local function lens(c, aspect)
+    local was, f = c:call("get_AspectRatio"), c:call("get_FOV")
+    if not was or was < 0.1 or abs(was - aspect) < 0.01 then return end
+    f = math.deg(2 * math.atan(math.tan(math.rad(f) / 2) * aspect / was))
+    c:call("set_AspectRatio", aspect)
+    c:call("set_FOV", f)
+    return f
+end
 local function whole(on)                        -- full screen for player 1, keeping camera 2 for later
     if cam.whole == on then return end
     if cam.go:call("get_Valid") ~= true or not cam.mro or cam.mgo:call("get_Valid") ~= true then return end
     cam.whole = on
+    cam.at = C.n
+    cam.wide = lens(cam.mcam, on and 16 / 9 or 8 / 9)
     if on then interfaces_back() end
     cam.on, C.view = not on, not on and 0.5 or nil
     cam.mro:call("set_Region", rect(0, 0, on and 1 or 0.5, 1))
@@ -890,7 +902,7 @@ local function split(on)
         end
         if not cam.mro then cam.mgo, cam.mcam, cam.mro, cam.id0 = mgo:add_ref(), mcam:add_ref(), mro:add_ref(), mro:call("get_RenderOutputID") end
         if mro:call("get_RenderOutputID") ~= 1 then mro:call("set_RenderOutputID", 1) end
-        if mro:call("get_Region"):get_field("r") > 0.6 then mro:call("set_Region", rect(0, 0, 0.5, 1)) end
+        if mro:call("get_Region"):get_field("r") > 0.6 then mro:call("set_Region", rect(0, 0, 0.5, 1)) lens(mcam, 8 / 9) end
         cam.c:call("set_NearClipPlane", mcam:call("get_NearClipPlane")) cam.c:call("set_FarClipPlane", mcam:call("get_FarClipPlane"))
         if not cam.on then cam.on = true cam.go:call("set_DrawSelf", true) C.view = 0.5 log.info("screen split") cam.show = C.n + 40 end
         if cam.show and C.n > cam.show then cam.show = nil if not C.outs then C.outs = true try("outputs", outputs) end numbers("camera 1", mcam, mro) numbers("camera 2", cam.c, cam.ro) end
@@ -900,6 +912,7 @@ local function split(on)
         local _, _, mro = main_camera()
         if mro then
             mro:call("set_Region", rect(0, 0, 1, 1))
+            if cam.mcam and cam.mcam:call("get_Valid") == true then lens(cam.mcam, 16 / 9) end
             if cam.id0 then mro:call("set_RenderOutputID", cam.id0) end
         end
         if cam.go:call("get_Valid") == true then cam.ro:call("set_Region", rect(0, 0, 0, 0)) cam.go:call("set_DrawSelf", false) end
@@ -909,6 +922,39 @@ local function split(on)
         C.wait = C.n + 30
     end
 end
+-- The inventory and the map take several frames to appear, and before that the inventory measures the field of view to
+-- place the case. Waiting for the menu to be open is too late, so player 1 gets the whole screen when it is asked for.
+local function asked(what)
+    C.ask = C.n
+    if not cam.go or not cam.on then return end
+    local f = cam.mcam and cam.mcam:call("get_FOV")
+    whole(true)
+    C.asks = (C.asks or 0) + 1
+    if C.asks <= 10 then log.info(string.format("%s asked for: full screen before it appears, fov %s to %s", what, tostring(f), tostring(cam.wide))) end
+end
+sdk.hook(sdk.find_type_definition("chainsaw.ItemWindowGuiControlBehavior"):get_method("open(chainsaw.ItemWindowGuiOpenParam)"), function() try("inventory", asked, "inventory") end)
+sdk.hook(sdk.find_type_definition("chainsaw.AttacheCaseSetupController"):get_method("open(chainsaw.AttacheCaseSetupController.OpenParam)"), function() try("case", asked, "case") end)
+local case = {}
+sdk.hook(sdk.find_type_definition("chainsaw.AttacheCaseSetupController"):get_method("update"), function(args)
+    case.me = nil
+    if not cam.whole or not cam.wide or C.n - cam.at > 8 then return end
+    try("case size", function()                 -- a last frame of the old shape may still have narrowed the view
+        local c = cam.mcam
+        if c:call("get_Valid") ~= true then return end
+        case.me = args[2]
+        if c:call("get_AspectRatio") < 1.2 then lens(c, 16 / 9) case.fixed = (case.fixed or 0) + 1
+        elseif c:call("get_FOV") < cam.wide * 0.75 then c:call("set_FOV", cam.wide) case.fixed = (case.fixed or 0) + 1 end
+    end)
+end, function(ret)
+    if case.me and (case.logs or 0) < 40 then
+        try("case size", function()
+            local me = sdk.to_managed_object(case.me)
+            local f = me and me:call("get_LastPlayerCameraFOV")
+            if f and f ~= case.last then case.last, case.logs = f, (case.logs or 0) + 1 log.info(string.format("case measured with fov %.2f, screen %.2f wide, corrected %d times", f, cam.mcam:call("get_AspectRatio"), case.fixed or 0)) end
+        end)
+    end
+    return ret
+end)
 -- What stops a camera is decided by a filter the game keeps in a static field, and those are not in the type database:
 -- its place in memory is taken from that of a known function.
 local CLEAR_AT, CAMERA_FILTER = 0x580B50, 0x10F239D8       -- CastRayQuery.clearOptions, CollisionUtil.Filter.TerrainCheckCamera
@@ -1070,6 +1116,8 @@ end)
 re.on_application_entry("LateUpdateBehavior", function()
     if C.n % 2 == 0 and ready >= 16 then
         C.menu = try("menus", menu_open)
+        if C.menu then C.ask = nil              -- it is already there
+        elseif C.ask and C.n - C.ask < 60 then C.menu = true end
         if cam.go and (cam.on or cam.whole) then try("full screen", whole, C.menu == true) end
     end
     if C.n % 5 == 0 then try("screen", split, C.play == true and C.p1 ~= nil and (S.stage == "ready" or S.stage == "failed")) end
@@ -1081,7 +1129,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole and C.n > (cam.show or 0) then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 6. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 7. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

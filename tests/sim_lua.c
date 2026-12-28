@@ -3,6 +3,7 @@
  * With LIVE (tdb_live.bin) it runs real game functions on objects built here.
  * MODE: ok | hit | exception | noplayer | nomem | lowmem | other | dirty | nofunc */
 #include <dlfcn.h>
+#include <math.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -227,6 +228,26 @@ static uint64_t f_find(void *c, uint64_t s, uint64_t t) {
 }
 static uint64_t f_scale(float *o, void *c, uint64_t x) { (void)c; for (int i = 0; i < 3; i++) o[i] = at(x, 0x100 + i * 4); return A(o); }
 static uint64_t f_rescale(void *c, uint64_t x, float *v) { (void)c; for (int i = 0; i < 3; i++) put(x, 0x100 + i * 4, v[i]); return 0; }
+/* the main camera: the shape of the picture follows the region one frame late, and the game works out the field of view from it */
+static uint64_t eye; static float aspect[2] = {16 / 9.f, 16 / 9.f}, fov[2] = {72.8f, 50}, region_w = 1, measured;
+static int calling; static uint64_t update_at; static int wrong_case, right_case;
+static float f_gasp(void *c, uint64_t x) { (void)c; return aspect[x != eye]; }
+static float f_gfov(void *c, uint64_t x) { (void)c; return fov[x != eye]; }
+static void f_sasp(void *c, uint64_t x, float v) { (void)c; aspect[x != eye] = v; }
+static void f_sfov(void *c, uint64_t x, float v) { (void)c; fov[x != eye] = v; }
+static float f_last(void) { return measured; }
+static uint64_t f_region(void *c, uint64_t x, const float *r) { (void)c; (void)x; if (r[0] == 0 && r[2] > 0.4f) region_w = r[2]; return 0; }
+static uint64_t f_measure(void) { if (calling == 3) { measured = fov[0]; if (measured < 70 || measured > 75) { printf("CASE MEASURED WRONG %.2f\n", measured); wrong_case++; } else right_case++; } return 0; }
+static void camera(void) {                                   /* one frame of the game: the case is asked for, set up and measured */
+    static float seen = 1; static uint64_t me, arg;
+    if (!me) me = obj(T_SETUP, 0x200), arg = obj(T_CASE, 0x200);
+    if (calls > 1600 && calls % 700 == 0) calling = 1; else if (calling && ++calling > 100) calling = 0;
+    if (calling == 1) ((uint64_t (*)(void *, uint64_t, uint64_t))(void *)(g + 0x57e3fc0))(ctx, me, arg);
+    if (calling == 2) ((uint64_t (*)(void *, uint64_t, uint64_t))(void *)(g + 0x3fbf060))(ctx, me, arg);
+    if (calling) ((uint64_t (*)(void *, uint64_t))(void *)update_at)(ctx, me);
+    fov[0] = 2 * atanf(0.7373f * aspect[0] * 0.5625f) * 57.29578f;
+    aspect[0] = seen * 16 / 9; seen = region_w;
+}
 /* the wall behind player 2: half a metre from the start of the ray */
 static uint64_t f_cast(void) { return obj(T_RAY, 0x80); }
 static float ray_at[3];
@@ -315,6 +336,7 @@ static void redirect(uint8_t *mt) {
         if (sscanf(f, "%u:%c%u", &m, &k, &v) != 3) break;
         uint64_t x = k == 'o' ? v == T_GO ? the_go : obj(v, 0x1000) : v; void *at = made;
         if (k == 'a') { x = obj(T_ARR, 0x40); w64(x + 0x10, A(types_at) + v * 0x48ull); w64(x + 0x18, 1ull << 32); w64(x + 0x20, obj(v, 0x1000)); }   /* one-element list */
+        if (k == 'o' && v == T_CAMERA) eye = x;
         if (k == 'o' && v == T_COLOR) w64(x + 0x18, obj(v, 0x100));
         if (k == 's') x = shared(v);
         if (k == 'd') x = obj(T_GO, 0x100);                  /* an object of its own */
@@ -324,10 +346,14 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
+        if (at == f_measure) {                               /* in its place and with a normal start, because it is hooked */
+            uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
+            memcpy(code + 10, &at, 8); memcpy(g + 0x3fbd310, code, sizeof code); update_at = A(g) + 0x3fbd310; continue;
+        }
         point(mt, m, at);
     }
     uint64_t *all = calloc(N_TYPES, 8);
@@ -362,6 +388,7 @@ static void *loop(void *x) {
         if (cond_slot && i == 1500 && strcmp(mode, "noplayer")) { w64(cond_slot, cond); *cm_count = 1; }
         if (hp && i == 2400 && !strcmp(mode, "blow")) ((void (*)(void *, uint64_t, int))(void *)(g + 0x8170a0))(ctx, A(hp) - 0x10, 350);
         coop();
+        if (update_at) camera();
         for (int k = 0; entries && k < 6; k++) { uint8_t *e = entries + (40 + k * 7) * 0xD0; uint64_t f, o, adj; memcpy(&f, e + 8, 8); memcpy(&o, e, 8); memcpy(&adj, e + 0x10, 8); o += adj;
             if (f & 1) memcpy(&f, (void *)(uintptr_t)(*(uint64_t *)(uintptr_t)o + f - 1), 8);       /* the engine calls it this way */
             ((void (*)(void *))(uintptr_t)f)((void *)(uintptr_t)o); }
