@@ -1213,10 +1213,9 @@ local function cross(x, y)
     draw.filled_quad(x - a - b / 2, y - a + b / 2, x - a + b / 2, y - a - b / 2, x + a + b / 2, y + a - b / 2, x + a - b / 2, y + a + b / 2, 0xFFF0F0F0)
     draw.filled_quad(x + a - b / 2, y - a - b / 2, x + a + b / 2, y - a + b / 2, x - a + b / 2, y + a + b / 2, x - a - b / 2, y + a - b / 2, 0xFFF0F0F0)
 end
-local function door_icon()                      -- the button over the door, on the half of player 2
-    local i = C.icon
-    if not i or C.n - i.n > 4 or not C.eye or not cam.fov then return end
-    local x, y, z, f = i.x - C.eye.x, i.y - C.eye.y, i.z - C.eye.z, C.fwd
+local function project(p)                        -- where camera 2 sees a point, kept inside its half, and how far away it is
+    if not p or not C.eye or not cam.fov then return end
+    local x, y, z, f = p.x - C.eye.x, p.y - C.eye.y, p.z - C.eye.z, C.fwd
     local l = sqrt(f.x * f.x + f.z * f.z)
     local rx, rz = -f.z / l, f.x / l            -- to the right of the camera
     local depth = x * f.x + y * f.y + z * f.z
@@ -1224,7 +1223,13 @@ local function door_icon()                      -- the button over the door, on 
     local k = 480 / math.tan(math.rad(cam.fov) / 2) / depth
     local sx = 1440 + (x * rx + z * rz) * k
     local sy = 540 - (x * -rz * f.y + y * (rz * f.x - rx * f.z) + z * rx * f.y) * k
-    sx, sy = max(1000, min(1880, sx)), max(80, min(1000, sy))
+    return max(1000, min(1880, sx)), max(80, min(1000, sy)), depth
+end
+local function door_icon()                      -- the button over the door, on the half of player 2
+    local i = C.icon
+    if not i or C.n - i.n > 4 then return end
+    local sx, sy, depth = project(i)
+    if not sx then return end
     if not use.shown then use.shown = true log.info(string.format("door icon of player 2 at %.0f %.0f, %.1f m away", sx, sy, depth)) end
     plate(sx, sy)
     if i.stick then                             -- the arrow of the doors that are pushed
@@ -1233,6 +1238,105 @@ local function door_icon()                      -- the button over the door, on 
         return
     end
     cross(sx, sy)
+end
+
+---------------------------------------------------------------- kicks and finishing moves of player 2
+-- The game looks for enemies to kick or finish among those the camera of player 1 sees, needs a clear line between them
+-- and player 1, and ranks them with the camera of the character, which player 2 does not have. For player 2 the search
+-- is done here with camera 2; the game still decides which move each enemy allows and plays it.
+local melee = { offers = 0, asks = 0 }
+melee.HEAD, melee.TARGET, melee.TYPE = 0x50, 0x40, 0x74  -- PlayerTargetSelector: HeadUpdater, LockonTarget, _TargetType
+melee.SEEN, melee.CLEAR = 0x284, 0x285                   -- EnemyBaseContext: IsInsideCameraMain, HasRayToPlayer
+melee.MOVES = { { 1024, "Knife", 1.2 }, { 512, "Kick", 1.2 }, { 256, "Kick", 1.2 }, { 128, "Melee", 1.2 }, { 64, "Stealth kill", 1.3 }, { 32, "Finish", 0.4 }, { 16, "Stomp", 0.4 } }
+melee.CHECK = "checkTargetType(chainsaw.EnemyBaseContext, System.Boolean, System.Boolean)"
+local function own_selector(a)
+    local o = C.head and sdk.to_managed_object(a)
+    return o and o:read_qword(melee.HEAD) == C.head and o or nil
+end
+function melee.ask(sel, e, stealth, again)       -- which move the game allows; both marks are only lent while it answers
+    local a, b = e:read_byte(melee.SEEN), e:read_byte(melee.CLEAR)
+    e:write_byte(melee.SEEN, 1) e:write_byte(melee.CLEAR, 1)
+    local ok, t = pcall(sel.call, sel, melee.CHECK, e, stealth, again)
+    e:write_byte(melee.SEEN, a) e:write_byte(melee.CLEAR, b)
+    if not ok then error(t, 0) end
+    return (t or 0) & 0xFFFFFFFF
+end
+function melee.find(sel)
+    local list = manager():call("get_EnemyContextList")
+    local me = C.p2:call("get_Position")
+    if not list or not C.eye then return end
+    local h = C.p2:call("get_HeadUpdater")
+    local stealth = h:call("hasStealthKillWeapon") == true and not h:call("get_IsBurning") and not h:call("get_IsOldBurning")
+    local held, best = sel:read_qword(melee.TARGET), nil
+    for i = 0, (list:call("get_Count") or 0) - 1 do
+        local e = list:call("get_Item", i)
+        local p = e and e:call("get_Valid") == true and e:call("get_Position")
+        local dx, dy, dz = p and p.x - me.x or 99, p and p.y - me.y or 99, p and p.z - me.z or 99
+        if dx * dx + dz * dz < 36 and abs(dy) < 3 then
+            local x, y, z = p.x - C.eye.x, p.y + 0.8 - C.eye.y, p.z - C.eye.z
+            local along = (x * C.fwd.x + y * C.fwd.y + z * C.fwd.z) / max(0.01, sqrt(x * x + y * y + z * z))
+            local again = addr(e) == held
+            local t = along > 0.35 and melee.ask(sel, e, stealth, again) or 0
+            if t ~= 0 and (not best or t > best.t or t == best.t and along > best.along) then
+                local far = sqrt(dx * dx + dz * dz)
+                local hit = wall(me.x, me.y + 1.3, me.z, p.x, p.y + 0.7, p.z)
+                if not hit or hit > sqrt(far * far + (dy - 0.6) ^ 2) - 0.5 then best = { e = e, t = t, along = along, x = p.x, y = p.y, z = p.z, far = far, n = C.n }
+                else melee.walls = (melee.walls or 0) + 1 end
+            end
+        end
+    end
+    return best
+end
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerTargetSelector"):get_method("findTarget"), function(args)
+    thread.get_hook_storage().sel = own_selector(args[2])
+end, function(ret)
+    local sel = thread.get_hook_storage().sel
+    if not sel then return ret end
+    local b = not C.two.down and C.p2 and C.play and cam.on and try("melee", melee.find, sel) or nil
+    melee.now = b
+    sel:write_dword(melee.TYPE, b and b.t or 0)
+    return sdk.to_ptr(b and addr(b.e) or 0)
+end)
+-- The game would draw the button with the camera of player 1, on the wrong half.
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerTargetSelector"):get_method("openGui"), function(args)
+    if own_selector(args[2]) then return sdk.PreHookResult.SKIP_ORIGINAL end
+end, nil)
+for _, m in ipairs({ "requestFatal", "requestStompFatal", "requestKnifeFatal" }) do        -- for the report
+    sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method(m), function(args)
+        thread.get_hook_storage().go = C.head ~= nil and sdk.to_int64(args[2]) == C.head
+    end, function(ret)
+        if thread.get_hook_storage().go and melee.asks < 40 then
+            melee.asks = melee.asks + 1
+            log.info(string.format("melee of player 2: %s answered %d", m, sdk.to_int64(ret) & 0xFF))
+        end
+        return ret
+    end)
+end
+function melee.move(t) for _, m in ipairs(melee.MOVES) do if t & m[1] ~= 0 then return m end end end
+function melee.draw()
+    local b = melee.now
+    local m = b and C.n - b.n < 4 and melee.move(b.t)
+    if not m then melee.last = nil return end
+    if melee.last ~= m then
+        melee.last = m
+        melee.offers = melee.offers + 1
+        if melee.offers <= 40 then log.info(string.format("melee of player 2: %s offered (type %d), enemy %.1f m away", m[2], b.t, b.far)) end
+    end
+    local pressed = C.pad and (C.pad:call("get_Button") or 0) & PAD.R2 ~= 0
+    if pressed and not melee.held and melee.offers <= 40 then log.info("melee of player 2: button pressed for " .. m[2]) end
+    melee.held = pressed
+    local x, y = project({ x = b.x, y = b.y + m[3], z = b.z })
+    if not x then return end
+    imgui.push_font_size(20)
+    local w = imgui.calc_text_size(m[2]).x
+    x = max(1000, min(1890 - w - 22, x))
+    draw.filled_rect(x - 16, y - 11, 32, 22, 0xC0202020)
+    draw.outline_rect(x - 16, y - 11, 32, 22, 0xFFD8D8D8)
+    draw.text(m[2], x + 22, y - 10, 0xFFFFFFFF)
+    imgui.pop_font_size()
+    imgui.push_font_size(16)
+    draw.text("R2", x - imgui.calc_text_size("R2").x / 2, y - 8, 0xFFF0F0F0)
+    imgui.pop_font_size()
 end
 
 ---------------------------------------------------------------- every frame
@@ -1545,6 +1649,7 @@ local function report()
     local axis = l and string.format("%.2f %.2f", l.x, l.y) or "none"
     log.info(string.format("health: hits %d, falls %d, between players %d, down %s", hurt.hits, hurt.falls, hurt.blocked, tostring(C.one.down and "player 1" or C.two.down and "player 2")))
     log.info(string.format("doors: player 2 reached %d areas, used %d", use.hits or 0, use.done))
+    log.info(string.format("melee: offered to player 2 %d times, asked %d, behind a wall %d", melee.offers, melee.asks, melee.walls or 0))
     log.info(string.format("camera 2: %.2f of the way back, stopped %d times; interfaces followed %d, corrected %d times", C.free or 1, C.walls or 0, #hud.order, hud.fixed or 0))
     log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s; %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
         tostring(list and list:call("get_Count")), C.swaps, C.moves, C.looks, C.stolen, C.early or 0, C.fed, C.x, C.y, axis, C.p2 and try("gear", gear) or ""))
@@ -1603,7 +1708,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 13. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 14. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
@@ -1613,7 +1718,7 @@ re.on_frame(function()
     draw.text("P1", 24, 24, 0xFFFFFFFF)
     draw.text("P2" .. (C.pad and "" or "   (second controller missing)") .. (C.p2 and "" or "   (no character)"), 984, 24, 0xFF60FF60)
     imgui.pop_font_size()
-    if not C.two.down then try("door icon", door_icon) end
+    if not C.two.down then try("door icon", door_icon) try("melee prompt", melee.draw) end
     if C.p2 then try("health bar", health_bar) try("ammunition", ammunition) end
     if C.aim and C.armed then                   -- where player 2 shoots: the middle of its half
         draw.filled_circle(1440, 540, 5, 0xA0000000)

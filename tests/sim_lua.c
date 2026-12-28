@@ -272,7 +272,8 @@ static void door(void) {
 static uint64_t f_cast(void) { return obj(T_RAY, 0x80); }
 static float ray_at[3];
 static uint64_t f_ray(void *c, uint64_t q, float *a, float *b) { (void)c; (void)q; float d[3], l = 0; for (int i = 0; i < 3; i++) { d[i] = b[i] - a[i]; l += d[i] * d[i]; } l = __builtin_sqrtf(l); for (int i = 0; i < 3; i++) ray_at[i] = a[i] + d[i] / l * .5f; if (!(l > 1 && l < 4)) { puts("WRONG RAY"); bad++; } return 0; }
-static uint64_t f_hit(float *o, void *c, uint64_t r, uint64_t i) { (void)c; (void)r; (void)i; memset(o, 0, 64); memcpy(o, ray_at, 12); return A(o); }
+static int no_wall;
+static uint64_t f_hit(float *o, void *c, uint64_t r, uint64_t i) { (void)c; (void)r; (void)i; memset(o, 0, 64); memcpy(o, ray_at, 12); if (no_wall) o[0] += 100; return A(o); }
 static void shapes(void) {                                   /* both states must be exact, and both must be reached */
     static int split, whole, off; if (!ui || !asked) return;
     float x = at(ui, 0x1e0 + 48), y = at(ui, 0x1e4 + 48), c = at(ui, 0x280 + 96), s = at(ui, 0x1e0), k = at(icon_panel, 0x100) / at(icon_panel, 0x104);
@@ -312,6 +313,37 @@ static void grabbed(uint64_t head) {
         if (n == 320) { puts("held player let go"); n = 500; }
     }
 }
+/* player 2 next to four enemies it could kick, one on each side, and one far away; the search of the game itself runs too */
+static uint64_t foes[5], chooser, chosen; static int checked;
+static uint64_t f_foes(void) { return shared(T_FOES); }
+static uint64_t f_foecount(void) { return 5; }
+static uint64_t f_foeat(void *c, uint64_t l, uint64_t i) { (void)c; (void)l; return foes[(uint32_t)i % 5]; }
+static uint64_t f_check(void *c, uint64_t s, uint64_t e) {
+    (void)c; const uint8_t *m = (const uint8_t *)(uintptr_t)(e + 0x284);
+    if (s != chooser || !m[0] || !m[1] || e == foes[4]) { puts("WRONG ENEMY ASKED"); bad++; }
+    checked++; return e == foes[0] || e == foes[2] ? 512 : 32;
+}
+static uint64_t f_none(void) { return 0; }
+static void kick(uint64_t head) {
+    uint64_t me = shared(T_P2), list = 0; static uint64_t stat[2], methods[0x100]; static int n;
+    if (!chooser) {
+        for (int i = 0; i < 5; i++) { foes[i] = obj(T_FOE, 0x1000); for (int k = 0x60; k < 0x6c; k += 4) put(foes[i], k, at(me, k)); put(foes[i], i & 1 ? 0x60 : 0x68, at(me, i & 1 ? 0x60 : 0x68) + (i == 4 ? 20 : i & 2 ? 1.5f : -1.5f)); }
+        chooser = obj(T_CHOOSER, 0x200); w64(chooser + 0x50, head);
+        for (int i = 0; i < 0x100; i++) methods[i] = A(f_none);
+        uint64_t *vt = calloc(4, 8); vt[0] = A(methods); vt[2] = A(types_at) + T_HEAD * 0x48ull; w64(head, A(vt + 2));       /* its virtual methods */
+        stat[0] = obj(T_CM, 0x200); stat[1] = obj(T_CM, 0x200); w64(stat[0] + 0x48, stat[1]);
+    }
+    uint64_t old = *(uint64_t *)(void *)(g + 0x10f68b20); w64(A(g + 0x10f68b20), stat[0]);
+    no_wall = calls % 200 < 150;
+    chosen = ((uint64_t (*)(void *, uint64_t, uint64_t, uint64_t *))(void *)(g + 0x5b10f20))(ctx, chooser, chooser + 0x74, &list);
+    no_wall = 0;
+    w64(A(g + 0x10f68b20), old);
+    ((void (*)(void *, uint64_t))(void *)(g + 0x5b114b0))(ctx, chooser);
+    uint32_t type = *(uint32_t *)(uintptr_t)(chooser + 0x74);
+    if ((chosen != 0) != (type != 0)) { puts("WRONG TARGET TYPE"); bad++; }
+    for (int i = 0; i < 5; i++) if (*(uint16_t *)(uintptr_t)(foes[i] + 0x284)) { puts("WRONG: THE MARKS STAY"); bad++; }
+    if (chosen && n++ == 0) printf("player 2 may attack: type %u after %d questions\n", type, checked);
+}
 /* player 2 gets hurt: by its partner, by an enemy until it falls, by a deadly attack, and by the game's own death */
 static uint64_t striker;
 static uint64_t f_striker(void) { return striker; }
@@ -319,6 +351,7 @@ static uint64_t head_one;                                    /* each player has 
 static uint64_t f_headof(void *c, uint64_t x) { (void)c; if (!head_one) head_one = obj(T_HEAD, 0x1000); return x == cond ? head_one : shared(T_HEAD); }
 static void enemies(uint64_t head) {
     static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "first")) step = 20;
+    if (!strcmp(mode, "melee")) { kick(head); return; }
     if (!strcmp(mode, "grab")) { if (calls > 2420) grabbed(head); return; }
     int *h = (int *)(uintptr_t)(hpp2 + 0x10); uint8_t *flags = (uint8_t *)(uintptr_t)(hpp2 + 0x18);
     if (!info) { info = obj(T_HIT, 0x200); foe = obj(T_GO, 0x100); w64(foe + 0x20, 1); w64(foe + 0x30, *(uint64_t *)(uintptr_t)(the_go + 0x30)); dead = obj(T_DEAD, 0x200); w64(dead + 0x20, head); }
@@ -414,7 +447,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }

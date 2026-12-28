@@ -2,6 +2,10 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 14
+
+- Player 2 can kick stunned enemies and finish those on the floor, with the button (R2) over the enemy on its own half. The game only looked for them among the enemies player 1 sees, and ranked them with a camera player 2 does not have; the search is now done with the camera of player 2, and nothing is offered through a wall
+
 ## 13
 
 - A fallen player is lifted by holding the button next to it for 2 seconds. Being close was enough before, and players lifted each other without meaning to
