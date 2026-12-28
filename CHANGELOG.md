@@ -2,6 +2,13 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 21
+
+- Fixed a crash of the game when player 2 was removed in the middle of an animation for two, such as the killing move of the chainsaw: when it ended, the game read the lists of a character that was already gone
+- When the chainsaw kills player 1 while player 2 is down, the game ends as it should. It was taken for a hit on player 2, which was then removed
+- Player 2 sees when an attack can be stopped with the knife or dodged, in its half. The game warned it, but drew the button for the whole screen
+- Kicks and finishing moves are offered to player 2 for the enemies its camera sees in reach, not only for the ones in front of its body, and it turns to the enemy when the button is pressed
+
 ## 20
 
 - Test build (`make re4coop_test.elf`): the same co-op, where player 2 also carries a shotgun and a submachine gun and never runs out of ammunition. Player 1 and the saves are not touched

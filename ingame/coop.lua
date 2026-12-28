@@ -443,6 +443,22 @@ end, function(ret)
 end)
 end
 
+-- An animation for two keeps the skeleton of the other one until it ends. If that character is gone by then its lists
+-- are already empty, and the game reads them anyway: it crashed when player 2 was removed in the middle of one.
+do
+local BONES, LISTS_OF = 0x28, 0x68              -- IkHumanRetargetSwitchAction.IkHumanRetarget and what it points at
+sdk.hook(sdk.find_type_definition("chainsaw.IkHumanRetargetSwitchAction"):get_method("end"), function(args)
+    local a = sdk.to_managed_object(args[2])
+    local o = a and a:read_qword(BONES) or 0
+    if o == 0 then return end
+    local b = sdk.to_managed_object(sdk.to_ptr(o))
+    if b and b:read_qword(LISTS_OF) ~= 0 then return end
+    a:write_qword(BONES, 0)
+    log.info("an animation for two ended after the other character was gone: nothing to put back")
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+end
+
 ---------------------------------------------------------------- weapons of player 2
 -- The case of player 2 is filled the way the game loads a saved one, from what player 1 carries at that moment;
 -- every item is a copy, so ammunition is not shared.
@@ -1716,6 +1732,48 @@ function melee.why(sel, e)                       -- for the report: an enemy tha
     local p, q = e:call("get_Position"), C.p2:call("get_Position")
     log.info(string.format("melee: an enemy %.1f m away is open to move %s but the game refuses player 2: free %s", sqrt((p.x - q.x) ^ 2 + (p.z - q.z) ^ 2), tostring(h:call("getAvailableFatalType")), tostring(sel:call("checkFatal"))))
 end
+-- The game only offers a move to what is in front of the body, with the same angles for everybody. Player 1 is turned by
+-- its camera all the time; player 2 looks somewhere else more often, so what its camera sees in reach is good for it,
+-- and it turns to the enemy when the button is pressed.
+melee.REACH = { [32] = 0, [1024] = 0, [256] = 1, [512] = 2, [64] = 4 }     -- TargetType to CharacterFatalRange.Type
+melee.SURE = { [0] = 1.5, 2.0, 2.0, 0, 1.2 }
+function melee.reach(t, again)                  -- metres, from the tables of the game
+    local k = melee.REACH[t]
+    if not k then return 0 end
+    local key = k * 2 + (again and 1 or 0)
+    melee.far = melee.far or {}
+    if not melee.far[key] then
+        local ok, d = pcall(function()
+            local all = sdk.find_type_definition("chainsaw.PlayerCommonParameter"):get_method("get_PlayerCommonParamUserData"):call(nil)
+            local set = sdk.to_managed_object(sdk.to_ptr(all:read_qword(0xB8)))
+            return sdk.to_managed_object(sdk.to_ptr(set:read_qword(0x20))):call("getRangeXZ(chainsaw.CharacterFatalRange.Type, System.Boolean)", k, again)
+        end)
+        melee.far[key] = ok and type(d) == "number" and d > 0.3 and d < 6 and d or melee.SURE[k]
+        log.info(string.format("melee: reach of move %d is %.2f m%s", t, melee.far[key], ok and "" or " (guessed)"))
+    end
+    return melee.far[key]
+end
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerTargetSelector"):get_method("isInsideTargetArea"), function(args)
+    local st = thread.get_hook_storage()
+    st.t = melee.asked and sdk.to_int64(args[2]) == melee.asked.sel and sdk.to_int64(args[4]) & 0xFFFFFFFF or nil
+    st.again = st.t and sdk.to_int64(args[6]) & 0xFF ~= 0
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if not st.t or sdk.to_int64(ret) & 0xFF ~= 0 then return ret end
+    local q = melee.asked
+    if q.along < 0.7 or abs(q.dy) > 0.8 or q.far > melee.reach(st.t, st.again) then return ret end
+    q.turn = true
+    return sdk.to_ptr(1)
+end)
+function melee.face()                           -- player 2 turns to the enemy it is about to hit
+    local b = melee.now
+    if not b or not b.turn or C.n - b.n > 3 or not C.p2 then return end
+    local p = C.p2:call("get_Position")
+    local a = math.atan(b.x - p.x, b.z - p.z) / 2
+    C.p2:call("setTransform(via.vec3, via.Quaternion)", p, Quaternion.new(cos(a), 0, sin(a), 0))
+    melee.turns = (melee.turns or 0) + 1
+    if melee.turns <= 20 then log.info("melee of player 2: turned to the enemy") end
+end
 function melee.ask(sel, e, stealth, again)       -- which move the game allows; the marks are only lent while it answers
     local was = {}
     for i, m in ipairs(melee.MARKS) do was[i] = e:read_byte(m) e:write_byte(m, 1) end
@@ -1740,11 +1798,15 @@ function melee.find(sel)
             local x, y, z = p.x - C.eye.x, p.y + 0.8 - C.eye.y, p.z - C.eye.z
             local along = (x * C.fwd.x + y * C.fwd.y + z * C.fwd.z) / max(0.01, sqrt(x * x + y * y + z * z))
             local again = addr(e) == held
-            local t = along > 0.35 and melee.ask(sel, e, stealth, again) or 0
+            melee.asked = { sel = addr(sel), along = along, dy = dy, far = sqrt(dx * dx + dz * dz) }
+            local ok, t = pcall(function() return along > 0.35 and melee.ask(sel, e, stealth, again) or 0 end)
+            local turn = melee.asked.turn
+            melee.asked = nil
+            if not ok then error(t, 0) end
             if t ~= 0 and (not best or t > best.t or t == best.t and along > best.along) then
                 local far = sqrt(dx * dx + dz * dz)
                 local hit = wall(me.x, me.y + 1.3, me.z, p.x, p.y + 0.7, p.z)
-                if not hit or hit > sqrt(far * far + (dy - 0.6) ^ 2) - 0.5 then best = { e = e, t = t, along = along, x = p.x, y = p.y, z = p.z, far = far, n = C.n }
+                if not hit or hit > sqrt(far * far + (dy - 0.6) ^ 2) - 0.5 then best = { e = e, t = t, along = along, x = p.x, y = p.y, z = p.z, far = far, n = C.n, turn = turn }
                 else melee.walls = (melee.walls or 0) + 1 end
             end
         end
@@ -1768,10 +1830,11 @@ end, nil)
 for _, m in ipairs({ "requestFatal", "requestStompFatal", "requestKnifeFatal" }) do        -- for the report
     sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method(m), function(args)
         thread.get_hook_storage().go = C.head ~= nil and sdk.to_int64(args[2]) == C.head
+        if thread.get_hook_storage().go then try("turning", melee.face) end
     end, function(ret)
-        if thread.get_hook_storage().go and melee.asks < 40 then
+        if thread.get_hook_storage().go and (melee.now or sdk.to_int64(ret) & 0xFF ~= 0) and melee.asks < 40 then
             melee.asks = melee.asks + 1
-            log.info(string.format("melee of player 2: %s answered %d", m, sdk.to_int64(ret) & 0xFF))
+            log.info(string.format("melee of player 2: %s answered %d, offered %s", m, sdk.to_int64(ret) & 0xFF, melee.now and melee.now.t or "nothing"))
         end
         return ret
     end)
@@ -1801,6 +1864,71 @@ function melee.draw()
     imgui.push_font_size(16)
     draw.text("R2", x - imgui.calc_text_size("R2").x / 2, y - 8, 0xFFF0F0F0)
     imgui.pop_font_size()
+end
+
+---------------------------------------------------------------- the warning of an attack that can be stopped or dodged
+-- The game warns every player on its own, but there is one drawing for all, placed for the whole screen. The one of
+-- player 2 is left out and drawn in its half.
+do
+local sign = { seen = 0 }
+C.sign = sign
+local OWNER = 0x10
+local PARRY, AVOID, ON, LARGE = 0x60, 0x68, 0x10, 0x4A       -- PlayerHeadActionSign.ParryInfo, AvoidInfo; Info.IsEnable, IsLargeActionSign
+local function own(a)                           -- the part of player 2 that receives them
+    if not C.head or a == 0 then return false end
+    if sign.head ~= C.head then
+        local h = C.p2 and C.p2:call("get_HeadUpdater")
+        if not h or addr(h) ~= C.head then return false end
+        local o = h:call("get_ActionSignDriver")
+        sign.head, sign.at = C.head, o and addr(o) or 0
+        log.info("warnings of player 2: " .. (o and "found" or "none"))
+    end
+    return a == sign.at
+end
+local function info(o, i)
+    local p = o:read_qword(i)
+    p = p ~= 0 and sdk.to_managed_object(sdk.to_ptr(p))
+    if p and p:read_byte(ON) ~= 0 then return p:read_byte(LARGE) ~= 0 and 2 or 1 end
+end
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign.ActionSignGuiUnit"):get_method("update"), function(args)
+    local u = sdk.to_managed_object(args[2])
+    local o = u and u:read_qword(OWNER) or 0
+    if not own(o) then return end
+    o = sdk.to_managed_object(sdk.to_ptr(o))
+    local parry, avoid = info(o, PARRY), info(o, AVOID)
+    if parry or avoid then
+        if not sign.n or C.n - sign.n > 30 then
+            sign.seen, sign.t = sign.seen + 1, os.clock()
+            if sign.seen <= 60 then log.info(string.format("player 2 is warned: parry %s, dodge %s, knife %s", tostring(parry), tostring(avoid), tostring(C.p2:call("get_HeadUpdater"):call("hasParryWeapon")))) end
+        end
+        sign.n, sign.parry, sign.avoid = C.n, parry, avoid
+    end
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign"):get_method("onHitParry"), function(args)
+    thread.get_hook_storage().mine = own(sdk.to_int64(args[2]))
+end, function(ret)
+    if thread.get_hook_storage().mine then sign.stops = (sign.stops or 0) + 1 if sign.stops <= 30 then log.info("player 2 stops an attack with the knife: " .. (sdk.to_int64(ret) & 0xFF)) end end
+    return ret
+end)
+function sign.draw()
+    if not sign.n or C.n - sign.n > 6 or C.two.down then return end
+    local key, what = "L1", "Knife"
+    if not sign.parry then key, what = "O", "Dodge" end
+    local big = (sign.parry or sign.avoid) == 2
+    local size = big and 34 or 26
+    local w, h, x, y = size * 2.1, size * 1.5, 1440, 690
+    local beat = (os.clock() - sign.t) * 2.5 % 1
+    draw.outline_rect(x - w / 2 - beat * 14, y - h / 2 - beat * 14, w + beat * 28, h + beat * 28, math.floor((1 - beat) * 200) << 24 | 0xFFFFFF)
+    draw.filled_rect(x - w / 2, y - h / 2, w, h, 0xE0202020)
+    draw.outline_rect(x - w / 2, y - h / 2, w, h, 0xFFF0F0F0)
+    imgui.push_font_size(size)
+    draw.text(key, x - imgui.calc_text_size(key).x / 2, y - size / 2, 0xFFFFFFFF)
+    imgui.pop_font_size()
+    imgui.push_font_size(20)
+    draw.text(what, x - imgui.calc_text_size(what).x / 2, y + h / 2 + 6, 0xFFFFFFFF)
+    imgui.pop_font_size()
+end
 end
 
 ---------------------------------------------------------------- every frame
@@ -1926,6 +2054,7 @@ local function victim(arg)                             -- the player it hit, by 
     local own = go and addr(go)                         -- the tree may be the one of the player itself
     if own == C.body then two = true
     elseif own == C.body1 then two = false
+    elseif hurt.sawn and C.n - hurt.sawn <= 1800 then two, hurt.sawn = false, nil       -- seen when it started
     elseif j <= 90 and i > j + 5 and (not p or b < 4) then two = true              -- just hit, and player 1 was not
     elseif i <= 90 and j > i + 5 and (not p or a < 4) then two = false
     else two = p ~= nil and b < a end
@@ -1956,6 +2085,7 @@ local DEADLY = 0xD0C3ECBC                       -- the other action asked for he
 sdk.hook(sdk.find_type_definition("chainsaw.Ch1d1z1HeadUpdater"):get_method("requestGrappleAction"), function(args)
     if sdk.to_int64(args[4]) & 0xFFFFFFFF ~= DEADLY or not C.p2 or hurt.ending then return end
     local who = sdk.to_int64(args[3])
+    if who == C.body1 and not C.one.mine then hurt.sawn = C.n log.info("deadly grapple of the chainsaw on player 1, with nobody to lift it") end
     local me = who == C.body and C.two or who == C.body1 and C.one.mine and C.one
     if not me or not me.hp then return end
     hurt.saws = (hurt.saws or 0) + 1
@@ -2434,7 +2564,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 20" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 21" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
@@ -2449,7 +2579,7 @@ re.on_frame(function()
         draw.text(cast.text, 1440 - imgui.calc_text_size(cast.text).x / 2, 200, 0xFFFFFFFF)
         imgui.pop_font_size()
     end
-    if not C.two.down then try("door icon", door_icon) try("melee prompt", melee.draw) end
+    if not C.two.down then try("door icon", door_icon) try("melee prompt", melee.draw) try("warning", C.sign.draw) end
     if C.p2 then try("health bar", health_bar) try("items", loot.draw) end
     if C.aim and C.armed then                   -- where player 2 shoots: the middle of its half
         local open = 5 + 9 * (C.m or 0) + (C.shots ~= C.shot_seen and 12 or 0)      -- wider when walking or after a shot

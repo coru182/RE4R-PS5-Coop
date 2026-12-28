@@ -392,6 +392,20 @@ static void arms(void) {                        /* asked for a weapon of player 
     endless = (int)(full(ctx, bag[1]) & 0xFF);
     if (full(ctx, other) & 0xFF) { puts("WRONG: ENDLESS FOR ALL"); bad++; }
 }
+/* an animation for two ends after the other one is gone, the knife stops an attack on player 2, and an enemy at its side */
+static void signs(void) {
+    static uint64_t act, bones, unit, info, other; static int n; if (n++ > 200) return;
+    if (!act) { act = obj(T_BONEACT, 0x80); bones = obj(T_BONES, 0x100); unit = obj(T_SIGNUI, 0x40); info = obj(T_PARRY, 0xA0); other = obj(T_SIGN, 0x90); }
+    if (n == 20) {
+        *(uint64_t *)(uintptr_t)(act + 0x28) = bones; *(uint32_t *)(uintptr_t)(act + 0x40) = 7;
+        ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x5af4f70))(ctx, act, 0);
+        if (*(uint64_t *)(uintptr_t)(act + 0x28)) { puts("WRONG: BONES KEPT"); bad++; }
+    }
+    uint64_t sign = shared(T_SIGN);
+    *(uint64_t *)(uintptr_t)(sign + 0x60) = info; *(uint64_t *)(uintptr_t)(sign + 0x68) = 0; *(uint8_t *)(uintptr_t)(info + 0x10) = 1; *(uint8_t *)(uintptr_t)(info + 0x4A) = 1;
+    *(uint64_t *)(uintptr_t)(unit + 0x10) = sign;
+    ((void (*)(void *, uint64_t))(void *)(g + 0x563c5f0))(ctx, unit);
+}
 static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (arming()) { if (!nospace++) return 0; if (bagged < 4) bag[bagged++] = i; return 1; } if (casting()) stored += 20; else if (i != bullet || !x) { puts("WRONG ITEM TAKEN"); bad++; } if (dropped_kind == 800) stored += 20; return 1; }
 static uint64_t f_sum(void) { return 21 + (uint64_t)stored; }
 static void pick(void) {
@@ -422,6 +436,7 @@ static void saw(uint64_t head, uint64_t foe, uint64_t info, void (*hit)(void *, 
 static void enemies(uint64_t head) {
     static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "mortal")) step = 8; if (!step && !strcmp(mode, "sawn")) step = 12; if (casting()) { static int n; if (n++ == 100) { ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x874910))(ctx, cmgr, obj(T_SAVED, 0x40)); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x2111ba0))(ctx, cmgr, obj(T_LOADED, 0x40)); } return; } if (!step && !strcmp(mode, "first")) step = 20;
     if (arming()) { arms(); return; }
+    if (!strcmp(mode, "signs")) { signs(); return; }
     if (!strcmp(mode, "melee")) { kick(head); pick(); return; }
     if (!strcmp(mode, "grab")) { if (calls > 2420) grabbed(head); return; }
     int *h = (int *)(uintptr_t)(hpp2 + 0x10); uint8_t *flags = (uint8_t *)(uintptr_t)(hpp2 + 0x18);
