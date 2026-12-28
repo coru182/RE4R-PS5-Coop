@@ -8,6 +8,7 @@ Numbers are the versions of `re4coop`, shown when it starts. There are no releas
 - When the chainsaw kills player 1 while player 2 is down, the game ends as it should. It was taken for a hit on player 2, which was then removed
 - Player 2 sees when an attack can be stopped with the knife or dodged, in its half. The game warned it, but drew the button for the whole screen
 - Kicks and finishing moves are offered to player 2 for the enemies its camera sees in reach, not only for the ones in front of its body, and it turns to the enemy when the button is pressed
+- Test build: the weapons of player 2 really do not run out. The game answers with copies when asked for what is in the case, and the mark was put on those
 
 ## 20
 

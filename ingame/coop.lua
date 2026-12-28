@@ -1628,7 +1628,7 @@ C.heal = loot.heal
 if __arsenal then
 local ARMS = { { 274995456, 4100, "shotgun" }, { 275155456, 4200, "submachine gun" } }     -- item, weapon
 local WEAPON, GUID = 5, 0x18                    -- ItemType, Item.ID
-local mine, held = {}, nil
+local mine, names, held = {}, {}, nil
 local function room(case)                       -- with endless ammunition, spare rounds and resources only take space
     local n = 0
     for id, k in pairs(loot.count(case)) do
@@ -1644,13 +1644,20 @@ local function find(case, id)
         if item and item:call("get_ItemId") == id then return item end
     end
 end
-local function know(case)                       -- the weapons that never run out
-    local out = {}
-    local list = case and case:call("getItems()")
+local function know(case)                       -- the weapons that never run out; the list of the controller only has copies
+    local out, body = {}, case and contents(case)
+    local list = body and body:call("getItemList()")
     for i = 0, (list and list:call("get_Count") or 0) - 1 do
-        local item = list:call("get_Item", i)
+        local slot = list:call("get_Item", i)
+        local p = slot and slot:read_qword(0x10) or 0          -- CsInventoryItem.Item
+        local item = p ~= 0 and sdk.to_managed_object(sdk.to_ptr(p))
         local id = item and item:call("get_ItemId")
-        if id and loot.KIND:call(nil, id) == WEAPON then out[addr(item)] = true end
+        if id and loot.KIND:call(nil, id) == WEAPON then
+            out[addr(item)] = true
+            for _, a in ipairs(ARMS) do if id == a[1] then names[item:read_qword(GUID)] = true end end      -- copies keep it, and nobody else has it
+            local full = item:call("get_CurrentAmmoMax") or 0
+            if full > 0 and (item:call("get_CurrentAmmoCount") or full) < full then item:call("forceSetAmmoCount", full) C.filled = (C.filled or 0) + 1 end
+        end
     end
     mine = out
 end
@@ -1694,7 +1701,9 @@ function C.arsenal_watch()
 end
 -- The game has weapons that never run out, as an upgrade: this is where it asks, for shooting, reloading and the counter.
 sdk.hook(sdk.find_type_definition("chainsaw.WeaponItem"):get_method("get_IsBulletFull"), function(args)
-    thread.get_hook_storage().mine = mine[sdk.to_int64(args[2])]
+    local a = sdk.to_int64(args[2])
+    local o = not mine[a] and next(names) and sdk.to_managed_object(args[2])
+    thread.get_hook_storage().mine = mine[a] or o and names[o:read_qword(GUID)]
 end, function(ret)
     if thread.get_hook_storage().mine then C.endless = (C.endless or 0) + 1 if C.endless == 1 then log.info("test weapons: the game sees endless ammunition") end return sdk.to_ptr(1) end
     return ret

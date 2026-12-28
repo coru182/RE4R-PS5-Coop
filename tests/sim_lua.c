@@ -379,7 +379,8 @@ static uint64_t f_minus(void *c, uint64_t x, uint64_t n) { (void)c; if (x != dro
 static uint64_t bag[4]; static int bagged, nospace, endless = -1;
 static int arming(void) { return !strcmp(mode, "arms"); }
 static uint64_t f_bagsize(void) { return arming() ? (uint64_t)bagged : 1; }
-static uint64_t f_bagitem(void *c, uint64_t x, uint64_t i) { (void)c; (void)x; return arming() ? bag[i & 3] : shared(T_ITEM); }
+static uint64_t f_bagitem(void *c, uint64_t x, uint64_t i) { (void)c; (void)x; if (!arming()) return shared(T_ITEM); static uint64_t copy[4]; if (!copy[i & 3]) copy[i & 3] = obj(T_WEAPON, 0x80); memcpy((void *)(uintptr_t)(copy[i & 3] + 0x18), (void *)(uintptr_t)(bag[i & 3] + 0x18), 0x18); return copy[i & 3]; }     /* the game gives copies */
+static uint64_t f_bagslot(void *c, uint64_t x, uint64_t i) { (void)c; (void)x; static uint64_t slot[4]; if (!slot[i & 3]) slot[i & 3] = obj(T_KEPT, 0x40); *(uint64_t *)(uintptr_t)(slot[i & 3] + 0x10) = arming() ? bag[i & 3] : 0; return slot[i & 3]; }
 static uint64_t f_itemid(void *c, uint64_t x) { (void)c; return arming() ? *(uint32_t *)(uintptr_t)(x + 0x28) : 800; }
 static uint64_t f_weapon(void *c, uint64_t x, uint64_t id, uint64_t n, uint64_t ammo) {
     (void)c; if (n != 1 || (uint32_t)ammo != 0xFFFFFFFF) { puts("WRONG WEAPON MADE"); bad++; }
@@ -537,7 +538,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
