@@ -7,9 +7,9 @@ local UI = { ready = false, note = nil }
 __draw = UI
 
 ---------------------------------------------------------------- requested this frame
-local function blank() return { r = {}, c = {}, t = {}, g = {}, f = {}, k = {} } end   -- k: the order they were requested in, bottom to top
+local function blank() return { r = {}, c = {}, t = {}, g = {}, f = {}, i = {}, k = {} } end   -- k: the order they were requested in, bottom to top
 local cur = blank()
-local LIM = { r = 1400, c = 160, t = 260, g = 1, f = 1 }     -- g and f: pictures copied from the game's own interface
+local LIM = { r = 1400, c = 160, t = 260, g = 1, f = 1, i = 90 }     -- g, f and i: pictures of the game: gun, knife, items
 local function add(k, v) local l = cur[k] if #l < LIM[k] then l[#l + 1] = v cur.k[#cur.k + 1] = k end end
 local function rect(x, y, w, h, col)
     if w < 0 then x, w = x + w, -w end
@@ -60,7 +60,7 @@ d.outline_rect = function(x, y, w, h, c) rect(x, y, w, 1, c) rect(x, y + h - 1, 
 d.filled_circle = function(x, y, r, c) circle(x, y, r, c) end
 d.outline_circle = function(x, y, r, c) circle(x, y, r, c, r > 2 and (r - 1.2) / r or 0) end
 d.filled_quad = quad
--- A picture of the game: k is "g" or "f", UI.like[k] what UI.study read from a texture of the game, set(o) picks its image.
+-- A picture of the game: k is "g", "f" or "i", UI.like[k] what UI.study read from a texture of the game, set(o) picks its image.
 -- The texture of the game is only read: copyProperties, called on ours, wrote on the one of player 1 instead.
 UI.like = {}
 local TRAITS = { "AssetType", "UVType", "AlphaChannelType", "SamplerType", "ReverseType", "IgnoreAlpha", "UVSequence", "UVSequenceNo", "UVPatternNo" }
@@ -151,7 +151,7 @@ local function M(t, n)                                   -- a type's method, loo
     if not m then m = sdk.find_type_definition(t):get_method(n) T[k] = m end
     return m
 end
-local KIND = { r = "via.gui.Rect", c = "via.gui.Circle", t = "via.gui.Text", g = "via.gui.Texture", f = "via.gui.Texture" }
+local KIND = { r = "via.gui.Rect", c = "via.gui.Circle", t = "via.gui.Text", g = "via.gui.Texture", f = "via.gui.Texture", i = "via.gui.Texture" }
 local vsize, vcol
 local function set_size(t, o, n, w, h) vsize:set_field("w", w + 0.0) vsize:set_field("h", h + 0.0) M(t, n):call(o, vsize) end
 local function set_color(t, o, c) vcol:set_field("rgba", c) M(t, "set_Color"):call(o, vcol) end
@@ -279,7 +279,7 @@ local function build(i, out)
     gui:call("set_Segment", M(GUI, "get_Segment"):call(sgui) or 0)
     gui:call("set_RenderOutputID", out)
     gui:call("set_Asset", M(GUI, "get_Asset"):call(sgui))
-    return { go = go, gui = gui, r = {}, c = {}, t = {}, g = {}, f = {}, src = UI.donor, age = 0 }
+    return { go = go, gui = gui, r = {}, c = {}, t = {}, g = {}, f = {}, i = {}, src = UI.donor, age = 0 }
 end
 local function prepare(h)                                -- once loaded: hide its original content, leaving an empty view
     if h.view then return true end
@@ -306,7 +306,7 @@ local function flush(list)
     for _, h in ipairs(hosts) do
         if h.use and h.view then
             local budget = 60                                -- new elements per frame
-            local at, used, show, shown, full = { r = 0, c = 0, t = 0, g = 0, f = 0 }, { r = 0, c = 0, t = 0, g = 0, f = 0 }, {}, 0, {}
+            local at, used, show, shown, full = { r = 0, c = 0, t = 0, g = 0, f = 0, i = 0 }, { r = 0, c = 0, t = 0, g = 0, f = 0, i = 0 }, {}, 0, {}
             local prev = 0
             for _, k in ipairs(list.k) do
                 at[k] = at[k] + 1

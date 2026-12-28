@@ -45,7 +45,10 @@ re4list: host/list.c core/tdb.c $(HEADERS)
 relocate_pc: tests/relocate.c payload/relocate.h
 	$(CC) $(CFLAGS) -o $@ $<
 
-test: re4host re4dump_pc re4hook_pc
+run_lua: tests/run_lua.c $(LUA)
+	$(CC) $(CFLAGS) -o $@ $^ -lm
+test: re4host re4dump_pc re4hook_pc run_lua
+	./run_lua tests/test_case.lua
 	python3 tests/test_core.py
 	python3 tests/test_hook.py
 
@@ -64,9 +67,9 @@ build/ingame.so: $(CORE_SRC) ingame/runtime.c $(wildcard core/*.h ingame/*.h)
 LOADER_SRC := payload/loader.c payload/blob.S ingame/bridge.S
 LOADER_DEP := build/ingame.so $(wildcard ingame/*.lua payload/*.h ingame/*.h)
 # One loader, two scripts: the co-op, which stays until the game closes, and a self test that detaches.
-COOP := -DNAME='"re4coop"' -DVERSION='"24"' -DSCRIPT='"ingame/coop.lua"'
+COOP := -DNAME='"re4coop"' -DVERSION='"25"' -DSCRIPT='"ingame/coop.lua"'
 # The co-op with a shotgun, a submachine gun and endless ammunition for player 2, to try things faster.
-ARMS := -DNAME='"re4coop"' -DVERSION='"24"' -DSCRIPT='"build/arsenal.lua"'
+ARMS := -DNAME='"re4coop"' -DVERSION='"25"' -DSCRIPT='"build/arsenal.lua"'
 build/arsenal.lua: ingame/coop.lua
 	@mkdir -p build
 	{ printf '__arsenal = true '; cat $<; } > $@

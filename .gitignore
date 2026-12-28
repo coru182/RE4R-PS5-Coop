@@ -1,5 +1,6 @@
 /build/
 /re4host
+/run_lua
 /re4list
 /relocate_pc
 /re4*_pc

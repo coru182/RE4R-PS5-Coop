@@ -102,7 +102,7 @@ local function pads()
     C.pad1 = one and hold(one.pad) or nil
     if not two then return end
     C.id2 = two.id
-    if (C.links or 0) >= 6 or C.bag.on then return end
+    if (C.links or 0) >= 6 then return end
     if n2 == 0 then
         if C.made then return end
         C.made = true
@@ -397,7 +397,7 @@ sdk.hook(sdk.find_type_definition("share.hid.Command"):get_method("updateKeyAssi
     if user == 0 and C.one.down and not C.one.held and C.n - C.one.down < 3 then return sdk.PreHookResult.SKIP_ORIGINAL end
     if user ~= SLOT then return end
     local keys = sdk.to_managed_object(args[3])
-    if C.dev and keys and (not C.two.down or C.two.held) then
+    if C.dev and keys and (not C.two.down or C.two.held) and not C.bag.mute then
         try("commands", keys.call, keys, FEED, C.dev, sdk.to_managed_object(args[2]), false)
         C.fed = C.fed + 1
     end
@@ -932,6 +932,12 @@ local function control()
         C.pitch = max(-1.0, min(0.9, C.pitch + dead(r.y) * k * 0.7 * dt))
     end
     if C.two.down then C.x, C.y, C.m, C.aim, C.using, C.press, C.pull = 0, 0, 0, false, false, nil, nil return end
+    if C.bag.mute then                          -- its case is open: the buttons are for it
+        local x, y = C.x, C.y
+        C.x, C.y, C.m, C.aim, C.using, C.press, C.pull, C.cure = 0, 0, 0, false, false, nil, nil, nil
+        try("inventory of player 2", C.bag.input, b, down, x, y)
+        return
+    end
     if down & PAD.STICKS ~= 0 and b & PAD.STICKS == PAD.STICKS and C.p2 then
         try("bring", bring) log.info("player 2 brought back")
         if C.armed and not C.found then C.arms, C.armt = 0, C.n + 30 end        -- and its case is filled again, unless it found something
@@ -1040,9 +1046,35 @@ local function color(from, to)                  -- the color grading hangs from 
     return a:add_ref(), b:add_ref()
 end
 -- Ray tracing does not support two cameras: each component updates the same character skins from its own
--- thread and the game crashes. Volumetric fog and lens flares are left out as a precaution.
-local SKIP = { ExperimentalRayTrace = true, RayTraceLensFlare = true, VolumetricFog = true, VolumetricFogControl = true, FakeLensflare = true,
+-- thread and the game crashes. Lens flares are left out as a precaution. The fog that hangs in the air is worked out
+-- for each camera: if the game closes by itself soon after giving it to camera 2, it is left out the next time.
+local SKIP = { ExperimentalRayTrace = true, RayTraceLensFlare = true, FakeLensflare = true,
     RenderOutput = true, CaptureToTexture = true, CapturePlane = true, RenderTargetHandles = true, StereoCelestialSphereView = true }
+local fog = { FILE = "re4coop_fog.json", VERSION = 25 }
+C.fog = fog
+do
+    local k = json.load_file(fog.FILE)
+    if k and k.version == fog.VERSION and k.trying then
+        SKIP.VolumetricFogControl = true
+        log.info("@The fog of player 2 is left out this time: the game closed just after it was added.")
+        json.dump_file(fog.FILE, { version = fog.VERSION })
+    end
+end
+function fog.added(a, b)
+    fog.a, fog.b = a, b
+    if not fog.sure then fog.at = C.n json.dump_file(fog.FILE, { version = fog.VERSION, trying = true }) end
+end
+function fog.step()
+    if not fog.at or C.n - fog.at < 600 then return end
+    fog.at, fog.sure = nil, true
+    json.dump_file(fog.FILE, { version = fog.VERSION })
+    log.info("fog of player 2: ten seconds without trouble")
+end
+function fog.report()
+    if not cam.on or not fog.b or fog.b:call("get_Valid") ~= true then return log.info("fog in the air: player 2 has none") end
+    log.info(string.format("fog in the air, camera 1/camera 2: on %s/%s, running %s/%s, clouds %s/%s", tostring(fog.a:call("get_Enabled")), tostring(fog.b:call("get_Enabled")), tostring(fog.a:call("get_Running")),
+        tostring(fog.b:call("get_Running")), tostring(fog.a:call("get_VolumetricFogCount")), tostring(fog.b:call("get_VolumetricFogCount"))))
+end
 local function rect(l, t, r, b)
     local v = ValueType.new(sdk.find_type_definition("via.Rect"))
     v:set_field("l", l + 0.0) v:set_field("t", t + 0.0) v:set_field("r", r + 0.0) v:set_field("b", b + 0.0)
@@ -1092,6 +1124,7 @@ local function build(mgo, mcam)
                 local y = go:call("createComponent(System.Type)", sdk.typeof(n))
                 if y then log.info(string.format("camera 2: %s, %d settings, %d failed", s, copy(x, y))) end
                 if y and s ~= "DepthOfField" and s ~= "MotionBlur" then cam.same[#cam.same + 1] = { x:add_ref(), y:add_ref() } end
+                if y and s == "VolumetricFogControl" then fog.added(cam.same[#cam.same][1], cam.same[#cam.same][2]) end
                 if y and s == "ToneMapping" then cam.tone = { x:add_ref(), y:add_ref() } end
                 if y and s == "LDRPostProcess" then
                     local a, b = color(x, y)
@@ -1940,6 +1973,15 @@ sdk.hook(sdk.find_type_definition("chainsaw.SaveLoadMenuGuiManager"):get_method(
 end, nil)
 -- Healing: holding the button uses the item of its case that wastes the least. The ones that raise the health for good
 -- are left alone.
+function loot.worth(item, full)                 -- the health an item gives, and if it raises the limit for good
+    if not item:call("get_HasUseResult") then return 0 end
+    local list, g, more = item:call("get_UseResults"), 0, false
+    for _, r in ipairs(list and list:get_elements() or {}) do
+        if r:call("getIncreaseHitPoint") > 0 then more = true end
+        g = g + (r:call("isFullHeal") == true and full or r:call("getHealHitPoint"))
+    end
+    return g, more
+end
 function loot.cure()
     local hp = C.two.hp
     local case = hp and C.armed and loot.case()
@@ -1948,19 +1990,17 @@ function loot.cure()
     local need, best, gain = full - now, nil, 0
     if need <= 0 then return nil, 0 end
     loot.each(case, function(id, item)
-        if not item:call("get_HasUseResult") then return end
-        local list, g = item:call("get_UseResults"), 0
-        for _, r in ipairs(list and list:get_elements() or {}) do
-            if r:call("getIncreaseHitPoint") > 0 then return end
-            g = g + (r:call("isFullHeal") == true and full or r:call("getHealHitPoint"))
-        end
-        if g > 0 and (not best or gain < need and g > gain or g >= need and g < gain) then best, gain = id, g end
+        local g, more = loot.worth(item, full)
+        if not more and g > 0 and (not best or gain < need and g > gain or g >= need and g < gain) then best, gain = id, g end
     end)
     return best, min(need, gain)
 end
 function loot.heal()                            -- a few times per second while the button is held, once when it is due
     local id, gain = loot.cure()
     if not id then loot.note(gain == 0 and "Health is full" or "Nothing to heal with") return end
+    loot.eat(id, gain)
+end
+function loot.eat(id, gain)
     loot.case():call("reduce(chainsaw.ItemID, System.Int32)", id, 1)
     local now = C.two.hp:call("get_CurrentHitPoint") + gain
     C.two.hp:write_dword(0x14, now)
@@ -2887,7 +2927,7 @@ twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x
 twin.OPEN, twin.PLACE = 0x1E8, 0x20             -- FloatIconGuiBehavior._OpenParam, its WorldPos
 twin.CAMERA_OBJECT = 0x208                      -- StealthKillIconGuiBehavior._CameraGameObject
 twin.NEAR, twin.FAR = 0x20C, 0x208              -- ItemNoticeGuiBehavior._MinDistance, _MaxDistance
-twin.FILE, twin.VERSION = "re4coop_interface.json", 23
+twin.FILE, twin.VERSION = "re4coop_interface.json", 25
 twin.DICT = "System.Collections.Generic.Dictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>"
 do                                              -- if the game closed by itself while this was being set up, leave it out the next time
     local k = json.load_file(twin.FILE)
@@ -3142,6 +3182,7 @@ function twin.step()                            -- every frame, before the camer
         try("log", keep_log)
     end
     for _, t in pairs(twin.list) do if t.ready then try("panels", attend, t) end end
+    if alive() then twin.reticle() end
     for _, t in pairs(twin.list) do             -- the manager only updates the controllers of its own table
         if t.ready then twin.with("updating", t.c.call, t.c, "updateProcess()") end
     end
@@ -3170,10 +3211,23 @@ function twin.wrap(type, method, mine, k)       -- runs the original with the se
     end)
 end
 twin.INPUT_HEAD = 0x18                          -- PlayerActionUpdaterInputUnit.PlayerHeadUpdater
-twin.wrap("chainsaw.PlayerActionUpdaterInputUnit", "procReticleGui", function(args)
+-- The game asks for the reticle every frame, from whichever thread is free, and takes it away as soon as one frame goes
+-- by without asking. The second table can only be used on the main thread, so what is asked is noted and done there.
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerActionUpdaterInputUnit"):get_method("procReticleGui"), function(args)
+    local a = sdk.to_int64(args[2])
+    if twin.sighting and twin.sighting == a and sdk.to_int64(args[1]) == twin.main then return end
     local o = C.head and sdk.to_managed_object(args[2])
-    return o ~= nil and o:read_qword(twin.INPUT_HEAD) == C.head
-end, 80)
+    if not o or o:read_qword(twin.INPUT_HEAD) ~= C.head then return end
+    if a ~= twin.sight_a then twin.sight_a, twin.sight = a, o:add_ref() end
+    twin.sight_n = C.n
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+function twin.reticle()
+    if not twin.sight_n or C.n - twin.sight_n > 1 or not twin.usable(80) or C.two.down or C.bag.mute then return end
+    twin.sighting = twin.sight_a
+    twin.with("reticle", twin.sight.call, twin.sight, "procReticleGui")
+    twin.sighting = nil
+end
 -- Which half to draw on is worked out from the camera of the character; player 2 has none, so it gets what player 1 gets.
 sdk.hook(sdk.find_type_definition("chainsaw.GuiUtil"):get_method("findRenderTarget(via.GameObject)"), function(args)
     thread.get_hook_storage().mine = twin.depth > 0 and C.body ~= nil and sdk.to_int64(args[1]) == twin.main and sdk.to_int64(args[2]) == C.body
@@ -3295,47 +3349,449 @@ function twin.report()
 end
 end)()
 
----------------------------------------------------------------- the case of player 2, in the inventory of the game
--- The inventory is told whose case it opens, so it can show the one of player 2. While it is open the second controller
--- counts as one more controller of the first user, which is the one the menus listen to.
+---------------------------------------------------------------- the case of player 2, on its half
+-- The case of the game takes the whole screen, stops everybody and shows whichever case it finds first. This one is
+-- drawn on the half of player 2 while the game goes on. What is in it, where each thing is, the pictures, the names and
+-- the recipes are those of the game, and the game moves, equips, stacks and takes out.
 ;(function()
-local bag = { n = 0 }
+local bag = { n = 0, r = 0, c = 0, list = {}, names = {}, texts = {}, bad = {}, told = 0 }
 C.bag = bag
-local LINK_TO = "linkDevice(share.hid.User, via.hid.NativeDeviceBase)"
-local function to_user(u)
-    local sys = single("share.hid.DeviceSystem")
-    if sys and C.pad then log.info("controller of player 2 to user " .. (u + 1) .. ": " .. tostring(sys:call(LINK_TO, u, C.pad))) end
+local CELLS, TURNED, PLACE, GUID, ID = 0x20, 0x28, 0x30, 0x18, 0x28     -- CsInventoryItem: ConnectedSlotIndexes, CurrDirection, CurrSlotType; Item: ID, ItemID
+local UP, DOWN, LEFT, RIGHT, TRI, X, SQ, O, L1, R1, L3 = 1, 2, 4, 8, 16, 32, 64, 128, 256, 1024, 4096
+local GUN, MELEE, THROWN, KNIFE = 5, 6, 7, 8    -- ItemType
+local DEFINE = sdk.find_type_definition("chainsaw.ItemIDDefine")
+local ICONS = sdk.find_type_definition("chainsaw.gui.GuiPlayObjectExtension")
+local WHITE, GREY, DARK = 0xFFF0F0F0, 0xFFA8A8A8, 0xFF606060
+local function say(s) bag.told = bag.told + 1 if bag.told <= 80 then log.info("case of player 2: " .. s) end end
+local function text_of(id, what)                -- the name or the description of an item, in the language of the game
+    local key = what .. id
+    local s = bag.texts[key]
+    if s then return s end
+    local ok, v = pcall(function()
+        local g = DEFINE:get_method(what .. "(chainsaw.ItemID, chainsaw.ItemConditionFlag)"):call(nil, id, 0)
+        return sdk.find_type_definition("via.gui.message"):get_method("get(System.Guid)"):call(nil, g)
+    end)
+    s = ok and v and tostring(v) or ""
+    s = s:gsub("<[^>]*>", ""):gsub("\r", "")
+    if s == "" and (bag.missing or 0) < 6 then bag.missing = (bag.missing or 0) + 1 say(string.format("no %s for item %d: %s", what, id, ok and "empty" or tostring(v))) end
+    if s == "" and what == "getNameMsgID" then s = loot.name(id) or "Item" end
+    bag.texts[key] = s
+    return s
 end
+local function name(id) return text_of(id, "getNameMsgID") end
+local function guid(q1, q2)
+    local g = ValueType.new(sdk.find_type_definition("System.Guid"))
+    g:write_qword(0, q1) g:write_qword(8, q2)
+    return g
+end
+local function index(r, c)
+    local v = ValueType.new(sdk.find_type_definition("chainsaw.CsSlotIndex"))
+    v:write_dword(0, r) v:write_dword(4, c)
+    return v
+end
+---- what is in it
+function bag.read()
+    local case = loot.case()
+    local body = case and contents(case)
+    if not body then return false end
+    bag.case, bag.body = case, body
+    bag.rows, bag.cols = body:call("get_CurrRowSize") or 0, body:call("get_CurrColumnSize") or 0
+    if bag.rows < 1 or bag.cols < 1 or bag.rows > 30 or bag.cols > 30 then return false end
+    local out, at, held = {}, {}, {}
+    for i = 0, 1 do local e = entry(body, IN_HAND, i) if e and (e:read_qword(0x10) ~= 0 or e:read_qword(0x18) ~= 0) then held[e:read_qword(0x10) .. " " .. e:read_qword(0x18)] = true end end
+    local list = body:call("getItemList()")
+    for i = 0, (list and list:call("get_Count") or 0) - 1 do
+        local slot = list:call("get_Item", i)
+        local item, cells = slot and node(slot, 0x10), slot and node(slot, CELLS)
+        local a = cells and node(cells, 0x10)
+        local n = a and min(cells:read_dword(0x18), 64) or 0
+        if item and n > 0 and slot:read_dword(PLACE) == 0 then
+            local r0, c0, r1, c1 = 99, 99, -1, -1
+            for k = 0, n - 1 do
+                local r, c = a:read_dword(0x20 + k * 8), a:read_dword(0x24 + k * 8)
+                r0, c0, r1, c1 = min(r0, r), min(c0, c), max(r1, r), max(c1, c)
+            end
+            local id = item:call("get_ItemId")
+            local e = { item = item, id = id, q1 = item:read_qword(GUID), q2 = item:read_qword(GUID + 8), r = r0, c = c0, h = r1 - r0 + 1, w = c1 - c0 + 1, turned = slot:read_dword(TURNED) == 1,
+                kind = loot.KIND:call(nil, id), n = item:call("get_CurrentItemCount") or 1, most = item:call("get_StackMax") or 1 }
+            e.key = e.q1 .. " " .. e.q2
+            e.held = held[e.key]
+            if e.kind == GUN then e.ammo, e.full = item:call("get_CurrentAmmoCount") or 0, item:call("get_CurrentAmmoMax") or 0 end
+            if e.kind == KNIFE or e.kind == MELEE then e.edge = item:call("get_CurrentDurabilityProportion") end
+            out[#out + 1] = e
+            for r = r0, r1 do for c = c0, c1 do at[r * 100 + c] = e end end
+        end
+    end
+    bag.list, bag.at = out, at
+    bag.r, bag.c = max(0, min(bag.rows - 1, bag.r)), max(0, min(bag.cols - 1, bag.c))
+    if bag.move then                            -- what is being moved may have been used up
+        local still
+        for _, e in ipairs(out) do if e.key == bag.move.key then still = e end end
+        if still then bag.move.e = still else bag.move = nil end
+    end
+    return true
+end
+local function under() return bag.at and bag.at[bag.r * 100 + bag.c] end
+---- open and close
+local function able() return C.p2 and C.armed and C.play and not C.menu and not C.two.down and not C.twohands and cam.on and not cam.whole end
 function bag.open()
-    if bag.on or not C.p2 or not C.armed or not C.play or C.menu or C.two.down or C.one.down or C.aim or not cam.on or C.twohands then return end
-    local pm = single("share.PauseManager")
-    if pm and pm:call("isPauseCustom(System.UInt32)", 2) == true then return end
-    local id, a, t = C.p2:call("get_ID"), loot.asking, loot.thread
-    loot.asking, loot.thread = addr(loot.case()), C.twin.main
-    local ok, info = pcall(function() return sdk.find_type_definition("chainsaw.ChainsawGuiUtil"):get_method("getInventoryControllers(chainsaw.ContextID)"):call(nil, id) end)
-    loot.asking, loot.thread = a, t
-    if not ok or not info then return log.info("inventory of player 2: no case, " .. tostring(info)) end
-    local c = info:read_qword(0x10)
-    if c ~= addr(loot.case()) then return log.info("inventory of player 2: the game gave another case, left closed") end
-    local p = sdk.create_instance("chainsaw.ItemWindowGuiOpenParam"):add_ref()
-    p:call(".ctor()")
-    p:set_field("User", id) p:set_field("StartType", 4) p:set_field("Info", info)
-    bag.on, bag.at, bag.seen = true, C.n, false
-    asked("inventory of player 2")
-    to_user(0)
-    local r = single("chainsaw.HighwayGuiManager"):call("openCsItemWindowGui(chainsaw.ItemWindowGuiOpenParam)", p)
-    bag.n = bag.n + 1
-    log.info("inventory of player 2 opened: " .. tostring(r))
+    if bag.on or not able() or C.aim then return end
+    if not bag.read() then return say("it cannot be read") end
+    bag.on, bag.mute, bag.n = true, true, bag.n + 1
+    bag.menu, bag.move, bag.recipes, bag.ask, bag.hint = nil, nil, nil, nil, nil
+    bag.hp = C.two.hp and C.two.hp:call("get_CurrentHitPoint")
+    if bag.n <= 12 then say(string.format("open, %d x %d, %d things", bag.cols, bag.rows, #bag.list)) end
+    if bag.n == 1 then for _, e in ipairs(bag.list) do say(string.format("item %d (%s), kind %d, %d x %d at %d %d, turned %s, %d%s", e.id, name(e.id), e.kind, e.w, e.h, e.c, e.r, tostring(e.turned), e.n, e.held and ", in use" or "")) end end
+end
+function bag.close(why)
+    if not bag.on then return end
+    bag.on, bag.closed = false, C.n
+    if bag.n <= 12 then say("closed, " .. why) end
 end
 function bag.step()
-    if not bag.on then return end
-    if C.menu and menu.last then bag.seen = true bag.at = C.n end
-    if C.n - bag.at > (bag.seen and 6 or 90) then
-        bag.on = false
-        log.info("inventory of player 2 closed" .. (bag.seen and "" or ", it never appeared"))
-        C.links = 0
-        to_user(1)
+    if bag.on then
+        local hp = C.two.hp and C.two.hp:call("get_CurrentHitPoint")
+        if not able() then bag.close("not the moment")
+        elseif hp and bag.hp and hp < bag.hp then bag.close("a wound")
+        elseif C.n % 10 == 0 and not bag.read() then bag.close("it cannot be read") end
+        bag.hp = hp
+        if bag.later and C.n >= bag.later.at then local f = bag.later.f bag.later = nil try("case of player 2", f) end
+    elseif bag.mute and (not C.pad or (C.pad:call("get_Button") or 0) & 0xFFFF == 0 or C.n - (bag.closed or 0) > 60) then bag.mute = nil end      -- the press that closed it is not for the game
+end
+---- what can be done
+local function hint(s) bag.hint, bag.hint_t = s, os.clock() + 2 end
+local function equip(e)
+    local i = (e.kind == KNIFE or e.kind == MELEE) and 1 or 0
+    local t = entry(bag.body, NEXT_EQUIP, i)
+    if not t then return say("nowhere to equip") end
+    t:write_qword(0x10, e.q1) t:write_qword(0x18, e.q2)
+    t:write_dword(APPLY, EQUIP)
+    bag.body:call("applyEquipInfo(chainsaw.EquipType)", i)
+    C.found = true
+    local eq = i == 0 and C.p2:call("get_HeadUpdater"):call("get_Equipment")
+    if eq then eq:call("requestEquipGun") end
+    say(string.format("item %d (%s) in hand", e.id, name(e.id)))
+end
+local function use(e)
+    local hp = C.two.hp
+    local full, now = hp:call("get_DefaultHitPoint"), hp:call("get_CurrentHitPoint")
+    local g, more = loot.worth(e.item, full)
+    if more then return hint("Only player 1 can use this") end
+    if now >= full then return hint("Health is full") end
+    loot.eat(e.id, min(full - now, g))
+    bag.hp = nil
+end
+local function carried(id) return bag.case:call("getItemCountSum(chainsaw.ItemID)", id) or 0 end
+local function recipes(e)                       -- what the game can make with it
+    local out = {}
+    local list = single("chainsaw.CraftManager"):call("getCraftableRecipeList(chainsaw.ItemID)", e.id)
+    for i = 0, min(list and list:call("get_Count") or 0, 40) - 1 do
+        local r = list:call("get_Item", i)
+        local res = r and bag.case:call("getCraftResultCount(chainsaw.ItemCraftRecipe)", r)
+        local need = r and r:call("get_RequiredItems")
+        if res and need then
+            local x = { r = r:add_ref(), id = res:read_dword(0x10), n = max(1, res:read_dword(0x14)), need = {}, ok = true }
+            local all = {}
+            for k = 0, (need:call("get_Count") or 0) - 1 do
+                local m = need:call("get_Item", k)
+                all[m:call("get_ItemID")] = (all[m:call("get_ItemID")] or 0) + max(1, m:call("get_RequiredNum") or 1)
+            end
+            for id, n in pairs(all) do x.need[#x.need + 1] = { id, n } if carried(id) < n then x.ok = false end end
+            table.sort(x.need, function(a, b) return a[1] < b[1] end)
+            if #x.need > 0 then out[#out + 1] = x end
+        end
     end
+    table.sort(out, function(a, b) if a.ok ~= b.ok then return a.ok end return a.id < b.id end)
+    while #out > 8 do table.remove(out) end
+    if (bag.crafts or 0) < 5 then bag.crafts = (bag.crafts or 0) + 1 say(string.format("recipes with item %d: %d", e.id, #out)) end
+    return out
+end
+local function craft(x)
+    if not x.ok then return hint("Something is missing") end
+    for _, m in ipairs(x.need) do bag.case:call("reduce(chainsaw.ItemID, System.Int32)", m[1], m[2]) end
+    local left = loot.give(bag.case, x.id, x.n)
+    if left == x.n then                         -- no room for it: everything as it was
+        for _, m in ipairs(x.need) do loot.give(bag.case, m[1], m[2]) end
+        return hint("No room in the case")
+    end
+    C.found = true
+    if not C.twin.got(x.id, x.n - left) then loot.note(name(x.id) .. " +" .. (x.n - left)) end
+    say(string.format("made item %d (%s), %d", x.id, name(x.id), x.n - left))
+end
+local function options(e)
+    local out = {}
+    if e.kind == GUN or e.kind == MELEE or e.kind == THROWN or e.kind == KNIFE then if not e.held then out[#out + 1] = { "Equip", equip } end
+    elseif loot.worth(e.item, 1) > 0 or select(2, loot.worth(e.item, 1)) then out[#out + 1] = { "Use", use } end
+    if e.kind ~= GUN and e.kind ~= KNIFE and e.kind ~= MELEE then
+        local ok, list = pcall(recipes, e)
+        if not ok then say("recipes: " .. tostring(list)) elseif #list > 0 then out[#out + 1] = { "Craft", function() bag.recipes, bag.pick = list, 1 end } end
+    end
+    if not e.held then out[#out + 1] = { "Discard", function() bag.ask = e end } end
+    return out
+end
+local function free(e, r, c, w, h)              -- what is in the way of it there: nothing, one thing, or false
+    if r < 0 or c < 0 or r + h > bag.rows or c + w > bag.cols then return false end
+    local one
+    for i = r, r + h - 1 do for k = c, c + w - 1 do
+        local o = bag.at[i * 100 + k]
+        if o and o.key ~= e.key then if one and one ~= o then return false end one = o end
+    end end
+    return true, one
+end
+local function put(m)
+    local e = m.e
+    local ok, other = free(e, bag.r, bag.c, m.w, m.h)
+    if not ok then return hint("It does not fit") end
+    if other then
+        if other.id == e.id and other.n < other.most then           -- the same thing: one pile
+            local k = min(e.n, other.most - other.n)
+            bag.body:call("reduce(System.Guid, System.Int32)", guid(e.q1, e.q2), k)
+            other.item:call("setItemCount", other.n + k)
+            bag.move = nil
+            return
+        end
+        return hint("Something is there")
+    end
+    local dir = m.turned and 1 or 0
+    local r = bag.body:call("move(System.Guid, chainsaw.InventorySlotType, chainsaw.CsSlotIndex, chainsaw.ItemDirection)", guid(e.q1, e.q2), 0, index(bag.r, bag.c), dir)
+    bag.move = nil
+    bag.read()
+    local now
+    for _, o in ipairs(bag.list) do if o.key == e.key then now = o end end
+    bag.moves = (bag.moves or 0) + 1
+    if bag.moves <= 12 then say(string.format("item %d moved to %d %d: %s, it is at %s %s, %s x %s", e.id, bag.c, bag.r, tostring(r), tostring(now and now.c), tostring(now and now.r), tostring(now and now.w), tostring(now and now.h))) end
+end
+---- the buttons
+local function go(dx, dy)
+    if bag.move then
+        bag.r, bag.c = max(0, min(bag.rows - bag.move.h, bag.r + dy)), max(0, min(bag.cols - bag.move.w, bag.c + dx))
+        return
+    end
+    local e = under()                           -- from the edge of the thing it is on
+    local r, c = bag.r, bag.c
+    if e then
+        if dx > 0 then c = e.c + e.w - 1 elseif dx < 0 then c = e.c end
+        if dy > 0 then r = e.r + e.h - 1 elseif dy < 0 then r = e.r end
+    end
+    r, c = r + dy, c + dx
+    if r < 0 or c < 0 or r >= bag.rows or c >= bag.cols then return end
+    bag.r, bag.c = r, c
+end
+function bag.input(b, down, x, y)
+    if not bag.on then return end
+    local d = b & 15                            -- the D-pad, or the left stick
+    if d == 0 and max(abs(x), abs(y)) > 0.55 then d = abs(x) > abs(y) and (x > 0 and RIGHT or LEFT) or (y > 0 and UP or DOWN) end
+    local now, dx, dy = os.clock(), 0, 0
+    if d ~= 0 and (d ~= bag.dir or now > bag.next) then
+        bag.next = now + (d ~= bag.dir and 0.35 or 0.09)
+        dx, dy = (d & RIGHT ~= 0 and 1 or 0) - (d & LEFT ~= 0 and 1 or 0), (d & DOWN ~= 0 and 1 or 0) - (d & UP ~= 0 and 1 or 0)
+        if dx ~= 0 then dy = 0 end
+    end
+    bag.dir = d
+    local yes, no = down & X ~= 0, down & O ~= 0
+    if bag.ask then
+        if yes then
+            local e = bag.ask
+            bag.ask = nil
+            bag.body:call("remove(System.Guid)", guid(e.q1, e.q2))
+            C.found = true
+            say(string.format("item %d (%s) thrown away", e.id, name(e.id)))
+            bag.read()
+        elseif no then bag.ask = nil end
+        return
+    end
+    if bag.recipes then
+        bag.pick = (bag.pick - 1 + dy) % #bag.recipes + 1
+        if yes then local p = bag.recipes[bag.pick] craft(p) bag.recipes = nil bag.read() elseif no then bag.recipes = nil end
+        return
+    end
+    if bag.menu then
+        bag.menu.i = (bag.menu.i - 1 + dy) % #bag.menu + 1
+        if yes then
+            local m = bag.menu
+            bag.menu = nil
+            m[m.i][2](m.e)
+            bag.read()
+        elseif no then bag.menu = nil end
+        return
+    end
+    if dx ~= 0 or dy ~= 0 then go(dx, dy) end
+    if bag.move then
+        local m = bag.move
+        if down & (L1 | R1) ~= 0 and m.w ~= m.h then
+            m.w, m.h, m.turned = m.h, m.w, not m.turned
+            go(0, 0)
+        end
+        if yes or down & SQ ~= 0 then put(m) elseif no then bag.move = nil end
+        return
+    end
+    local e = under()
+    if yes and e then
+        local list = options(e)
+        if #list > 0 then list.e, list.i = e, 1 bag.menu = list else hint("Nothing to do with it") end
+    elseif down & SQ ~= 0 and e then
+        bag.r, bag.c = e.r, e.c
+        bag.move = { e = e, key = e.key, w = e.w, h = e.h, turned = e.turned }
+    elseif down & L3 ~= 0 then bag.case:call("sort()") bag.read() say("sorted")
+    elseif no or down & TRI ~= 0 then bag.close("by its player") end
+end
+---- how it looks
+local function picture(o, id, gun)              -- the pictures of the case; the ones of the panel if those are not loaded
+    for _, m in ipairs({ "setItemIcon_uvs0100(via.gui.Texture, chainsaw.ItemID)", gun and "setItemIcon_uvs2030" or false, "setItemIcon_uvs3501" }) do
+        if m then
+            local ok, e = pcall(function()
+                local f = ICONS:get_method(m)
+                if m:find("2030") then f:call(nil, o, id, -1) elseif m:find("3501") then f:call(nil, o, id, 0) else f:call(nil, o, id) end
+                return o:call("get_UVSequence") ~= nil
+            end)
+            if ok and e then
+                bag.shown = (bag.shown or 0) + 1
+                if bag.shown <= 12 then say(string.format("picture of item %d: %s, sequence %s, pattern %s", id, m:sub(1, 19), tostring(o:call("get_UVSequenceNo")), tostring(o:call("get_UVPatternNo")))) end
+                bag.bad[id] = nil
+                return
+            end
+        end
+    end
+    if not bag.bad[id] then bag.bad[id] = true say("no picture for item " .. id) end
+end
+local function icon(id, kind, x, y, w, h, col)
+    if not __draw.like.i then __draw.like.i = __draw.like.g end
+    if not __draw.like.i then bag.bad[id] = true return end
+    local gun = kind == GUN or kind == KNIFE or kind == MELEE
+    local k = gun and 2 or 1                    -- weapons are twice as wide as they are tall
+    local a = min(w / k, h)
+    draw.picture("i", x + (w - a * k) / 2, y + (h - a) / 2, a * k, a, col or 0xFFFFFFFF, id, function(o) picture(o, id, gun) end)
+end
+local function width(s) return imgui.calc_text_size(s).x end
+local function right(s, x, y, col) draw.text(s, x - width(s), y, col) end
+local function lines(s, w)                      -- broken where it does not fit
+    local out = {}
+    for part in (s .. "\n"):gmatch("(.-)\n") do
+        local now = ""
+        for word in part:gmatch("%S+") do
+            local t = now == "" and word or now .. " " .. word
+            if now ~= "" and width(t) > w then out[#out + 1] = now now = word else now = t end
+        end
+        if now ~= "" then out[#out + 1] = now end
+    end
+    return out
+end
+local function key(k, x, y)
+    if k == "L1" or k == "L3" then
+        draw.filled_rect(x - 14, y - 10, 28, 20, 0x80202020) draw.outline_rect(x - 14, y - 10, 28, 20, 0xFFD8D8D8)
+        imgui.push_font_size(15) draw.text(k, x - width(k) / 2, y - 8, WHITE) imgui.pop_font_size()
+        return
+    end
+    plate(x, y)
+    if k == "X" then cross(x, y)
+    elseif k == "O" then draw.outline_circle(x, y, 5.5, WHITE)
+    elseif k == "S" then draw.outline_rect(x - 5, y - 5, 10, 10, WHITE) end
+end
+local function keys(...)                        -- the line at the bottom, as the game writes it
+    imgui.push_font_size(19)
+    local list, w = { ... }, 0
+    for _, k in ipairs(list) do w = w + 38 + width(k[2]) + 22 end
+    local x = 1440 - (w - 22) / 2
+    for _, k in ipairs(list) do
+        key(k[1], x + 12, 1022)
+        draw.text(k[2], x + 34, 1012, 0xFFD0D0D0)
+        x = x + 38 + width(k[2]) + 22
+    end
+    imgui.pop_font_size()
+end
+local function box(x, y, w, h, title)
+    draw.filled_rect(x, y, w, h, 0xF0141614) draw.outline_rect(x, y, w, h, 0xFF707870)
+    if title then imgui.push_font_size(22) draw.text(title, x + 14, y + 10, WHITE) imgui.pop_font_size() end
+end
+function bag.draw()
+    if not bag.at then return end
+    local rows, cols = bag.rows, bag.cols
+    local s = math.floor(min(82, 860 / cols, 560 / rows))
+    local gx, gy = math.floor(1440 - s * cols / 2), 190
+    local gw, gh = s * cols, s * rows
+    draw.filled_rect(960, 0, 960, 1080, 0xB0060806)
+    imgui.push_font_size(20) centered("ITEMS", 1440, 128) imgui.pop_font_size()
+    draw.filled_rect(1405, 154, 70, 2, 0xFFD0D0D0)
+    draw.filled_rect(gx - 16, gy - 16, gw + 32, gh + 32, 0xFF23272A)            -- the frame of the case
+    draw.outline_rect(gx - 16, gy - 16, gw + 32, gh + 32, 0xFF8A9296)
+    draw.filled_rect(gx - 7, gy - 7, gw + 14, gh + 14, 0xFF6E767A)
+    draw.filled_rect(gx - 4, gy - 4, gw + 8, gh + 8, 0xFF1C2322)
+    for c = 1, cols - 1 do draw.filled_rect(gx + c * s, gy, 1, gh, 0x50A0B0A8) end
+    for r = 1, rows - 1 do draw.filled_rect(gx, gy + r * s, gw, 1, 0x50A0B0A8) end
+    local m, sel = bag.move, not bag.move and under() or nil
+    local function tile(e, x, y, w, h, on, dim)
+        draw.filled_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and 0xE06A706C or 0xD0343A38)
+        draw.outline_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and WHITE or 0xFF6C7470)
+        icon(e.id, e.kind, x + 4, y + 4, w * s - 8, h * s - 8, dim and 0x60FFFFFF or nil)
+        imgui.push_font_size(s >= 60 and 18 or 14)
+        if bag.bad[e.id] then draw.text(name(e.id):sub(1, math.max(3, w * 6)), x + 6, y + 6, GREY) end
+        local k = e.kind == GUN and e.ammo or e.most > 1 and e.n or nil
+        if k then right(tostring(k), x + w * s - 6, y + h * s - (s >= 60 and 23 or 18), e.kind == GUN and k == 0 and 0xFF4040E8 or WHITE) end
+        imgui.pop_font_size()
+        if e.edge then
+            draw.filled_rect(x + 8, y + h * s - 7, w * s - 16, 3, 0x80808080)
+            draw.filled_rect(x + 8, y + h * s - 7, (w * s - 16) * max(0, min(1, e.edge)), 3, 0xFFE0E0E0)
+        end
+        if e.held then draw.filled_circle(x + w * s - 11, y + 11, 5, 0xFFF0F0F0) draw.filled_circle(x + w * s - 11, y + 11, 3, 0xFF60C070) end
+    end
+    for _, e in ipairs(bag.list) do tile(e, gx + e.c * s, gy + e.r * s, e.w, e.h, e == sel, m and e.key == m.key) end
+    if m then
+        local ok, other = free(m.e, bag.r, bag.c, m.w, m.h)
+        tile(m.e, gx + bag.c * s, gy + bag.r * s, m.w, m.h, true)
+        local good = ok and (not other or other.id == m.e.id)
+        draw.filled_rect(gx + bag.c * s, gy + bag.r * s, m.w * s, m.h * s, good and 0x4060C060 or 0x603030D0)
+    elseif not sel then draw.outline_rect(gx + bag.c * s + 1, gy + bag.r * s + 1, s - 1, s - 1, WHITE) end
+    local e, y = m and m.e or sel, gy + gh + 36
+    if e then
+        imgui.push_font_size(26) centered(name(e.id), 1440, y) imgui.pop_font_size()
+        imgui.push_font_size(19)
+        for i, l in ipairs(lines(text_of(e.id, "getCaptionMsgID"), 620)) do if i <= 5 then draw.text(l, 1440 - width(l) / 2, y + 16 + i * 25, 0xFFC0C0C0) end end
+        imgui.pop_font_size()
+    end
+    if bag.hint and os.clock() < bag.hint_t then
+        imgui.push_font_size(22) centered(bag.hint, 1440, 976) imgui.pop_font_size()
+    end
+    if bag.menu then
+        local a, w, h = bag.menu, 190, 12 + #bag.menu * 38
+        local x = gx + (a.e.c + a.e.w) * s + 8
+        if x + w > 1910 then x = max(968, gx + a.e.c * s - w - 8) end
+        local top = min(gy + a.e.r * s, 1000 - h)
+        box(x, top, w, h)
+        imgui.push_font_size(22)
+        for i, k in ipairs(a) do
+            if i == a.i then draw.filled_rect(x + 5, top + 6 + (i - 1) * 38, w - 10, 38, 0xFF5A625E) end
+            draw.text(k[1], x + 18, top + 13 + (i - 1) * 38, i == a.i and WHITE or GREY)
+        end
+        imgui.pop_font_size()
+    elseif bag.recipes then
+        local h = 56 + #bag.recipes * 74
+        local top = 540 - h / 2
+        box(1080, top, 720, h, "Craft")
+        for i, p in ipairs(bag.recipes) do
+            local ry = top + 48 + (i - 1) * 74
+            if i == bag.pick then draw.filled_rect(1086, ry, 708, 72, 0xFF4A524E) end
+            icon(p.id, loot.KIND:call(nil, p.id), 1094, ry + 4, 64, 64, p.ok and 0xFFFFFFFF or 0x70FFFFFF)
+            imgui.push_font_size(20)
+            draw.text(name(p.id) .. (p.n > 1 and " x" .. p.n or ""), 1170, ry + 24, p.ok and WHITE or DARK)
+            for k, q in ipairs(p.need) do
+                local qx = 1790 - (#p.need - k + 1) * 104
+                icon(q[1], 0, qx, ry + 10, 52, 52, p.ok and 0xFFFFFFFF or 0x70FFFFFF)
+                draw.text(carried(q[1]) .. "/" .. q[2], qx + 52, ry + 38, carried(q[1]) >= q[2] and WHITE or 0xFF4040E8)
+            end
+            imgui.pop_font_size()
+        end
+    elseif bag.ask then
+        box(1240, 470, 400, 110)
+        imgui.push_font_size(22) centered("Discard this item?", 1440, 490) centered(name(bag.ask.id), 1440, 530) imgui.pop_font_size()
+    end
+    if m then keys({ "L1", "Rotate" }, { "X", "Place" }, { "O", "Cancel" })
+    elseif bag.menu or bag.recipes or bag.ask then keys({ "X", "Confirm" }, { "O", "Cancel" })
+    else keys({ "L3", "Auto-sort" }, { "S", "Move" }, { "X", "Confirm" }, { "O", "Close" }) end
+end
+function bag.report()
+    local bad = 0
+    for _ in pairs(bag.bad) do bad = bad + 1 end
+    log.info(string.format("case of player 2: opened %d times, %d things, moved %d, without picture %d", bag.n, #bag.list, bag.moves or 0, bad))
 end
 end)()
 
@@ -3352,6 +3808,8 @@ end
 local function report()
     try("second interface", C.twin.report)
     try("light", light)
+    try("fog", C.fog.report)
+    try("inventory of player 2", C.bag.report)
     local cm = manager()
     local list = cm:call("get_PlayerContextList")
     local l = C.dev and C.dev:call("get_AxisL")
@@ -3414,7 +3872,7 @@ re.on_application_entry("LateUpdateBehavior", function()
         if cam.go and (cam.on or cam.whole) then try("full screen", whole, C.menu == true) end
     end
     if C.n % 5 == 0 then try("screen", split, C.play == true and C.p1 ~= nil and (S.stage == "ready" or S.stage == "failed")) end
-    if cam.on and cam.same and C.n % 3 == 0 then
+    if cam.on and cam.same and #cam.same > 0 and C.n % 3 == 0 then
         local p = cam.same[C.n // 3 % #cam.same + 1]
         if p and cam.go:call("get_Valid") == true and cam.mgo and cam.mgo:call("get_Valid") == true then try("colors", follow, p[1], p[2]) end
     end
@@ -3423,9 +3881,10 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
     try("icons of player 2", C.twin.settle)
     try("inventory of player 2", C.bag.step)
+    try("fog", C.fog.step)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 24" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 25" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
@@ -3440,7 +3899,8 @@ re.on_frame(function()
         draw.text(cast.text, 1440 - imgui.calc_text_size(cast.text).x / 2, 200, 0xFFFFFFFF)
         imgui.pop_font_size()
     end
-    if not C.two.down then try("door icon", door_icon) try("melee prompt", melee.draw) try("warning", C.sign.draw) end
+    if not C.two.down and not C.bag.on then try("door icon", door_icon) try("melee prompt", melee.draw) try("warning", C.sign.draw) end
+    if C.bag.on then try("inventory of player 2", C.bag.draw) end
     if C.p2 then try("health bar", health_bar) try("items", loot.draw) end
     if C.aim and C.armed and not C.twin.on(80) then                   -- where player 2 shoots: the middle of its half
         local open = 5 + 9 * (C.m or 0) + (C.shots ~= C.shot_seen and 12 or 0)      -- wider when walking or after a shot

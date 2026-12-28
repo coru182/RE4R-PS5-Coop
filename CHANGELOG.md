@@ -2,6 +2,12 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 25
+
+- The case of player 2 opens in its own half and the game goes on, instead of asking the game for its inventory, which refused most of the time and stopped both players when it did not. It shows the real contents and the names, pictures and descriptions of the game, and lets player 2 equip, use, craft, discard, move, rotate and sort. A wound, a fall, a cutscene or a menu closes it
+- The reticle of player 2 no longer flickers. The game asks for it every frame from whichever thread is free, and the requests from the other threads were dropped
+- Fog that hangs in the air on the half of player 2: camera 2 was made without that component. If the game closes while it is tried, the next run leaves it out
+
 ## 24
 
 - Vibration for player 2 when it shoots and when it is hurt, given to its controller directly. It stops if the vibration of the game is seen to arrive, and follows the option of the game

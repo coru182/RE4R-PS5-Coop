@@ -82,13 +82,14 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Warning to stop an attack with the knife, for player 2 | Shown on console |
 | Each player changing weapons with its own D-pad | Works on console |
 | Ladders, chests and boxes for player 2 | From version 23, not yet tested on console |
-| Interface of the game on the half of player 2 | From version 23, not yet tested on console |
-| Player 2 opening its own case | From version 23, not yet tested on console |
+| Interface of the game on the half of player 2 | Works on console |
+| Case of player 2 in its own half, without stopping the game | From version 25, not yet tested on console |
+| Fog on the half of player 2 | From version 25, not yet tested on console |
 | Same light and color on both halves | From version 23, not yet tested on console |
 | Adaptive triggers for player 2 | Set on console, feel not confirmed |
 | Vibration for player 2: shots and wounds | From version 24, not yet tested on console |
 | Speaker of the controller for player 2 | Missing |
-| Reticle of player 2, and arms that follow its camera | Works on console |
+| Reticle of player 2, and arms that follow its camera | Works on console; the reticle flickered, fixed in version 25, not yet tested on console |
 | Panel of player 2 with health, weapon and ammunition | Works on console |
 | Deadly hits on player 2 not ending the game | Works on console; the chainsaw enemy goes on. A crash that could follow is fixed in version 21, not yet tested on console |
 | Player 2 looks like Ada, Ashley or Luis | From version 20, not yet tested on console |
@@ -130,7 +131,8 @@ Player 2 uses the game's own controls, plus:
 | Bring player 2 next to player 1 and, until it has picked something up, fill its case again | Player 2 | **L3 + R3** |
 | Change how player 2 looks | Player 2 | Hold **L3 + R3** for 2 seconds |
 | Heal | Player 2 | Hold **Triangle** |
-| Open its case | Player 2 | Press **Triangle** |
+| Open or close its case | Player 2 | Press **Triangle** |
+| In the case | Player 2 | **Cross** options, **Square** move, **L1 / R1** rotate, **L3** sort, **Circle** close |
 | Lift the other player | Either | Hold **Cross** next to it |
 
 ## Troubleshooting
