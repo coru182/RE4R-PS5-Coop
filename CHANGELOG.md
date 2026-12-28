@@ -2,6 +2,11 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 18
+
+- The knife of player 2 shows its picture in the panel, instead of a white box. The numbers of its ammunition have the size of the ones of player 1
+- The chainsaw on player 2 really does not end the game: player 2 fell, but the end was asked for again seconds later, once it was back on its feet
+
 ## 17
 
 - Everything drawn on the half of player 2 is visible again: panel, buttons and icons. In 16 it was built on an interface of a cutscene that the game never shows. The panel no longer paints a white and a black square over the one of player 1 either

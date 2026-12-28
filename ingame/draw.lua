@@ -63,7 +63,8 @@ d.filled_quad = quad
 -- A picture of the game: k is "g" or "f", UI.like[k] what UI.study read from a texture of the game, set(o) picks its image.
 -- The texture of the game is only read: copyProperties, called on ours, wrote on the one of player 1 instead.
 UI.like = {}
-local TRAITS = { "AssetType", "UVType", "AlphaChannelType", "SamplerType", "ReverseType", "IgnoreAlpha", "UVSequence", "UVSequenceNo", "UVPatternNo", "U0", "V0", "U1", "V1", "UVU", "UVV", "UVW", "UVH" }
+local TRAITS = { "AssetType", "UVType", "AlphaChannelType", "SamplerType", "ReverseType", "IgnoreAlpha", "UVSequence", "UVSequenceNo", "UVPatternNo" }
+-- not the corners (U0, UVU...): they share their place with the numbers of the sequence, and writing them left a blank picture
 function UI.study(o)
     local out, text = {}, {}
     for _, n in ipairs(TRAITS) do

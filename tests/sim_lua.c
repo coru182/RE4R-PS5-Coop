@@ -381,7 +381,6 @@ static void saw(uint64_t head, uint64_t foe, uint64_t info, void (*hit)(void *, 
     ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x613cd70))(ctx, end, arg);
     if (*(uint32_t *)(uintptr_t)(end + 0x50) != 1 || !*(uint8_t *)(uintptr_t)(end + 0x58)) { puts("WRONG: THE DEADLY ATTACK WENT ON"); bad++; }
     ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x19d64e0))(ctx, cmgr, 45);
-    ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x19d5fd0))(ctx, cmgr, 1, 45);
     float *r = (float *)(uintptr_t)obj(T_STANCE, 0x40); r[0] = r[1] = 9; w64(unit + 0x60, head);
     ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x1d177d0))(ctx, unit, A(&r[0]), A(&r[1]));
     if (r[0] < 0 || r[0] > 1 || r[1] < -1.1f || r[1] > 1 || (r[1] != 0) != (r[0] != 0)) { printf("WRONG STANCE %f %f\n", r[0], r[1]); bad++; }
@@ -403,7 +402,8 @@ static void enemies(uint64_t head) {
     else if (step == 6) { if (flags[1] || h[1] < 400) return; ((int *)hp)[1] -= 200; step++; }
     else if (step == 7) { ((int *)hp)[1] += 200; step = 9; }
     else if (step == 8) { if (flags[1] || h[1] < 400) return; hit(ctx, head, info); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x3a98bd0))(ctx, head, info); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x19d64e0))(ctx, cmgr, 47); step = 10; wait = 100; }
-    else if (step == 10 && !strcmp(mode, "mortal")) { if (flags[1] || h[1] < 400) return; saw(head, foe, info, hit); step = 11; }
+    else if (step == 10 && !strcmp(mode, "mortal")) { if (flags[1] || h[1] < 400) return; saw(head, foe, info, hit); step = 11; wait = 100; }
+    else if (step == 11) { if (h[1] < 400) return; for (int i = 0; i < 2; i++) ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x19d5fd0))(ctx, cmgr, 1, 45); step = 12; }     /* its request comes when player 2 is up again */
     else if (step == 9) { if (flags[1] || h[1] < 400) return; ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x34f88c0))(ctx, dead, 0); ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x19d5fd0))(ctx, cmgr, 0, 0); step++; }
     /* player 1 falls and is lifted, a trap asks for its death, and then both fall */
     int *one = (int *)hp; uint8_t *of = (uint8_t *)hp + 8;

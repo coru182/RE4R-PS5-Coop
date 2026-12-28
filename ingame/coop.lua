@@ -1638,8 +1638,9 @@ function hurt.not_over(what, cause)
     if two.by_n and C.n - two.by_n <= 60 and two.by_n > one_n and cause >= 18 and cause <= 65 then mine = true end      -- player 1 may be held by another enemy
     if hurt.spared and C.n - hurt.spared <= 1800 and cause == hurt.spared_by then mine = true end      -- see GoGameOver below
     local block = mine and hp > 0 and not hurt.ending
-    log.info(string.format("the game asks for its end (%s): cause %d, health of player 1 %d, player 1 held %s, player 2 held %s, last hit %s: %s", what, cause, hp,
-        tostring(C.one.held), tostring(two.held), two.by_n and C.n - two.by_n .. " frames ago by " .. tostring(two.by) or "none", block and "left out" or "goes on"))
+    hurt.asked = (hurt.asked or 0) + 1
+    if hurt.asked <= 60 then log.info(string.format("the game asks for its end (%s): cause %d, health of player 1 %d, player 1 held %s, player 2 held %s, last hit %s: %s", what, cause, hp,
+        tostring(C.one.held), tostring(two.held), two.by_n and C.n - two.by_n .. " frames ago by " .. tostring(two.by) or "none", block and "left out" or "goes on")) end
     return block
 end
 sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("reserveGameOver"), function(args)
@@ -1647,7 +1648,8 @@ sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("reser
 end, nil)
 sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("requestGameOver"), function(args)
     if not hurt.not_over("request", args[4]) then return end
-    if hurt.spared then hurt.spared = nil else hurt.dying, C.reborn = nil, true end
+    -- the request of a deadly attack comes seconds later, player 2 may be up again by then; it may also come more than once
+    if not hurt.spared or C.n - hurt.spared > 1800 then hurt.dying, C.reborn = nil, true end
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
 -- The deadly attack of an enemy, such as the chainsaw: its behaviour tree takes the first character of the game, always
@@ -1678,8 +1680,9 @@ sdk.hook(sdk.find_type_definition("chainsaw.BehaviorTreeAction_MFSM_GoGameOver")
     st.act = nil
     if not C.head or not C.p2 or not C.two.hp or hurt.ending then return end
     local a = sdk.to_managed_object(args[2])
-    if not a or a:read_dword(KIND) ~= PLAYER_DIES or not try("deadly attack", victim, sdk.to_managed_object(args[3])) then return end
-    hurt.spared, hurt.spared_by = C.n, a:read_dword(CAUSE)
+    if not a or a:read_dword(KIND) ~= PLAYER_DIES then return end
+    if not try("deadly attack", victim, sdk.to_managed_object(args[3])) then hurt.spared = nil return end
+    hurt.spared, hurt.spared_by, hurt.stuck = C.n, a:read_dword(CAUSE), true
     C.two.fatal = hurt.spared_by
     st.act = a
     a:write_dword(KIND, 0)
@@ -1779,7 +1782,7 @@ local function get_up(me, c, part, why)
     local full = me.hp:call("get_DefaultHitPoint")
     me.hp:write_dword(HP, max(1, math.floor(full * part)))
     me.down, me.last, me.shield = nil, nil, 3
-    if me == C.two and hurt.spared_by then hurt.check, hurt.spared_by = C.n + 150, nil end
+    if me == C.two and hurt.stuck then hurt.check, hurt.stuck = C.n + 150, nil end
     try("stand up", crouch, c, false)
     log.info(string.format("%s is back on its feet (%s), health %d/%d", name(me), why, me.hp:call("get_CurrentHitPoint"), full))
 end
@@ -1947,7 +1950,7 @@ function ring.pictures()                        -- finds the ones of player 1, t
         local list = sdk.call_native_func(sdk.get_native_singleton("via.SceneManager"), sdk.find_type_definition("via.SceneManager"), "get_CurrentScene"):call("findComponents(System.Type)", sdk.typeof(n))
         for _, c in ipairs(list and list:get_elements() or {}) do
             local t = c:get_field(k == "g" and "_SlotGuiOrg" or "_OrgTexPanel")
-            if k == "g" then t = ring.field(t, "_IconTex") end
+            if k == "g" then t = ring.field(t, "_IconTex") elseif t then ring.owner = hold(c) end
             if t then all[k] = hold(t) break end
         end
     end
@@ -1977,7 +1980,29 @@ function ring.update(inv)                       -- a few times per second
         if now ~= C.ammo then C.ammo = now log.info("ammunition of player 2: " .. now) end
     else ring.mag = nil end
     local k = inv and inv:call("getEquippedWeapon(chainsaw.EquipType)", 1)
+    ring.blade_item = k and k:call("get_ItemId") or nil
     ring.blade = k and (k:call("get_CurrentDurabilityProportion") or 1) or nil
+end
+function ring.knife_no(item)                    -- the picture of a knife: the panel of player 1 is asked for it, and left as it was
+    ring.nos = ring.nos or {}
+    if ring.nos[item] == nil and ring.owner then
+        local all = {}
+        for _, n in ipairs({ "_OrgTexPanel", "_OrgTexBasePanel", "_TexPanel_Color", "_TexBasePanel_Color" }) do
+            local t = ring.owner:get_field(n)
+            if t then all[#all + 1] = { t, t:call("get_UVPatternNo") } end
+        end
+        if not all[1] then return nil end
+        local ok, e = pcall(ring.owner.call, ring.owner, "changeKnifeIconTex", item)
+        local no = all[1][1]:call("get_UVPatternNo")
+        for _, w in ipairs(all) do w[1]:call("set_UVPatternNo", w[2]) end
+        ring.nos[item] = ok and no or false
+        log.info(string.format("panel: picture of knife %d is %s, the one of player 1 is %s %s", item, tostring(no), tostring(all[1][2]), ok and "" or tostring(e)))
+    end
+    return ring.nos[item]
+end
+function ring.set_knife(o)
+    local no = ring.knife_no(ring.blade_item)
+    if no then o:call("set_UVPatternNo", no) end
 end
 function ring.set(o)
     sdk.find_type_definition("chainsaw.gui.GuiPlayObjectExtension"):get_method("setItemIcon_uvs2030"):call(nil, o, ring.item, ring.parts)
@@ -2003,17 +2028,17 @@ function ring.draw(part, flash)
         draw.picture("g", X + 1.6 - w / 2, Y - 4.4 - h / 2, w, h, 0xFFFFFFFF, ring.item .. " " .. tostring(ring.parts), ring.set)
     end
     if ring.blade then
-        if ring.knife then draw.picture("f", X - 23.3 - ring.knife[1] / 2, Y - 32 - ring.knife[2] / 2, ring.knife[1], ring.knife[2], 0xFFFFFFFF) end
+        if ring.knife then draw.picture("f", X - 23.3 - ring.knife[1] / 2, Y - 32 - ring.knife[2] / 2, ring.knife[1], ring.knife[2], 0xFFFFFFFF, ring.blade_item, ring.set_knife) end
         draw.filled_rect(X - 29, Y - 20.4, 15.5, 1.4, 0x60808080)
         draw.filled_rect(X - 29, Y - 20.4, 15.5 * max(0, min(1, ring.blade)), 1.4, 0xE0E0E0E0)
     end
     if ring.mag then
         local s = tostring(ring.mag)
-        imgui.push_font_size(16)
-        draw.text(s, X - imgui.calc_text_size(s).x, Y + 8.5, ring.mag == 0 and 0xFF3030E0 or ring.mag >= ring.full and 0xFF80DC90 or 0xFFF0F0F0)
+        imgui.push_font_size(14.5)
+        draw.text(s, X + 1.2 - imgui.calc_text_size(s).x, Y + 9.4, ring.mag == 0 and 0xFF3030E0 or ring.mag >= ring.full and 0xFF80DC90 or 0xFFF0F0F0)
         imgui.pop_font_size()
         imgui.push_font_size(11)
-        draw.text("/" .. ring.rest, X + 1.5, Y + 12, ring.rest == 0 and 0xFF3030E0 or 0xC0C0C0C0)
+        draw.text("/" .. ring.rest, X + 2.2, Y + 12, ring.rest == 0 and 0xFF3030E0 or 0xC0C0C0C0)
         imgui.pop_font_size()
     end
 end
@@ -2112,7 +2137,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 17. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 18. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
