@@ -199,7 +199,7 @@ local function adopt(c)
         h:call("set_Invincible", true) h:call("set_NoDeath", true)
     end)
     try("place", bring)
-    C.yaw, C.dist, S.asks = nil, nil, 0
+    C.yaw, C.dist, C.free, S.asks = nil, nil, nil, 0
     log.info("@Player 2 is here. Move with the second controller.")
     go_to("ready")
 end
@@ -296,12 +296,16 @@ end)
 -- The case of player 2 is filled the way the game loads a saved one, from what player 1 carries at that moment;
 -- every item is a copy, so ammunition is not shared.
 local CASE_BODY, NEXT_EQUIP = 0xA0, 0x50        -- CsInventoryController.CsInventory, CsInventory._TempEquipInfos
+local function contents(ctl)
+    local body = ctl:read_qword(CASE_BODY)
+    body = body ~= 0 and sdk.to_managed_object(sdk.to_ptr(body))
+    if body and body:get_type_definition():get_full_name() == "chainsaw.gui.inventory.CsInventory" then return body end
+end
 local function unhand(ctl)
     -- Loading a case empties what is equipped but not what was about to be, and the game refuses to equip an item it
     -- already sees there. A case that is loaded twice would end up with nothing in hand, and its gun would only click.
-    local body = ctl:read_qword(CASE_BODY)
-    body = body ~= 0 and sdk.to_managed_object(sdk.to_ptr(body))
-    if not body or body:get_type_definition():get_full_name() ~= "chainsaw.gui.inventory.CsInventory" then log.info("the case has no known contents") return end
+    local body = contents(ctl)
+    if not body then log.info("the case has no known contents") return end
     local list = sdk.to_managed_object(sdk.to_ptr(body:read_qword(NEXT_EQUIP)))
     local n = 0
     for i = 0, list and min(list:read_dword(0x1C), 4) - 1 or -1 do
@@ -313,6 +317,29 @@ local function unhand(ctl)
         end
     end
     log.info("pending weapons cleared: " .. n)
+end
+-- Loading a case only equips what the game considers new, so the weapon in hand is set the way a weapon change does it:
+-- write what comes next, then apply it. The copies keep the identifiers of the items of player 1.
+local IN_HAND = 0x48                            -- CsInventory._EquipInfos
+local APPLY, EQUIP = 0x28, 0                    -- TempInventoryEquipInfo.ApplyType
+local function entry(body, list, i)
+    local l = body:read_qword(list)
+    l = l ~= 0 and sdk.to_managed_object(sdk.to_ptr(l))
+    local e = l and i < l:read_dword(0x1C) and l:read_qword(0x20 + i * 8) or 0
+    return e ~= 0 and sdk.to_managed_object(sdk.to_ptr(e)) or nil
+end
+local function hand_over(from, to)
+    local a, b = contents(from), contents(to)
+    if not a or not b then return end
+    for i = 0, 1 do                             -- gun, knife
+        local x, y = entry(a, IN_HAND, i), entry(b, NEXT_EQUIP, i)
+        if x and y and (x:read_qword(0x10) ~= 0 or x:read_qword(0x18) ~= 0) then
+            y:write_qword(0x10, x:read_qword(0x10)) y:write_qword(0x18, x:read_qword(0x18))
+            y:write_dword(APPLY, EQUIP)
+            b:call("applyEquipInfo(chainsaw.EquipType)", i)
+            log.info("weapon handed over: " .. i)
+        end
+    end
 end
 local function carried(inv)
     local id = inv:call("getEquippedItemId(chainsaw.EquipType)", 0)
@@ -340,6 +367,8 @@ local function arm()
     to:call("applySaveData(chainsaw.InventorySaveDataBase)", save)
     C.armed = true
     log.info("player 2 carries: " .. carried(to))
+    try("hand over", hand_over, from, to)
+    log.info("player 2 carries now: " .. carried(to))
     local eq = h2:call("get_Equipment")
     C.gear = addr(eq)
     if eq then eq:call("requestEquipGun") end
@@ -396,7 +425,7 @@ sdk.hook(sdk.find_type_definition("chainsaw.ThrowingGrenadeGenerator"):get_metho
 end, nil)
 
 local function sight(d)                         -- a point on the line of sight of camera 2, d metres past player 2
-    local k = C.dist + d
+    local k = C.back + d
     return C.eye.x + C.fwd.x * k, C.eye.y + C.fwd.y * k, C.eye.z + C.fwd.z * k
 end
 -- Where a shot starts and where it goes. The game takes both from the camera while the reticle is on screen.
@@ -629,6 +658,186 @@ local function outputs()                        -- for the report: which output 
     for id, n in pairs(k) do log.info("interfaces on output " .. tostring(id) .. ": " .. n) end
     log.info("interfaces outside output 1: " .. table.concat(some, " "))
 end
+---------------------------------------------------------------- shape of the interface
+-- The engine fits each interface to the size of its output, not to the part of it that is drawn, so on half a screen
+-- everything comes out at half its width. Each interface keeps the scales for every way of fitting in two tables; they
+-- are corrected here. The anchors stay where they are, so what hangs from a corner stays in that corner.
+local FIT, SAFE, ANCHORS = 0x1E0, 0x280, 0x320  -- via.gui.GUI: scales, scales inside the safe area, anchor points (16 bytes each)
+local FITTED = 0x50                             -- the size the tables were filled for
+local NODE_ALL, NODE_DIRTY, CHILD, NEXT = 0x4C, 0x4E, 0x118, 0x38       -- via.gui.PlayObject
+local VIEW_KIND, IN_WORLD, VIEW_SIZE = 0x1D3, 4, 0x1D8                  -- via.gui.View
+local BIG, SMALL = 0.72, 0.5                    -- height kept: comfortable, and what always fits
+local hud = { list = {}, order = {}, at = 0, logged = 0, seen = {}, nodes = {} }
+local function node(o, at)
+    local q = o:read_qword(at)
+    return q ~= 0 and sdk.to_managed_object(sdk.to_ptr(q)) or nil
+end
+local function dirty(o, left)                   -- the same walk the engine does after filling the tables
+    o:write_byte(NODE_DIRTY, o:read_byte(NODE_DIRTY) | 1)
+    local c = o:get_type_definition():is_a("via.gui.Control") and node(o, CHILD)
+    while c and left > 0 do
+        left = left - 1
+        if c:read_byte(NODE_ALL) & 8 ~= 0 then left = dirty(c, left) end
+        c = node(c, NEXT)
+    end
+    return left
+end
+local function on_screen(g)
+    if g:call("get_Valid") ~= true or g:call("get_Ready") ~= true then return end
+    local v = g:call("get_View")
+    if v and v:read_byte(VIEW_KIND) & IN_WORLD == 0 and v:read_float(VIEW_SIZE) > 1 then return v end
+end
+local function factor(i, k)                     -- entries 0-2 stretch on purpose; 3-5 fit inside, 6-8 cover, 9 keeps the size in pixels
+    if i < 3 then return 1, 1 elseif i < 6 then return 2 * k, k elseif i < 9 then return 2, 1 end
+    return 2 * k, k
+end
+local function measure(h, v)                    -- would the comfortable size push something off the screen?
+    local g, w = h.g, v:read_float(VIEW_SIZE)
+    local notes, wide, left = {}, false, 120
+    local function walk(o, anchor, depth)
+        local c = node(o, CHILD)
+        while c and left > 0 do
+            left = left - 1
+            if c:get_type_definition():is_a("via.gui.TransformObject") then
+                local a = anchor
+                if c:call("get_ResolutionAdjust") == true then
+                    local n = c:call("get_ResAdjustAnchor")
+                    if not a and n >= 0 and n <= 8 then a = g:read_float(ANCHORS + n * 16) end
+                    if #notes < 6 then
+                        local p = c:call("get_Position")
+                        notes[#notes + 1] = string.format("%s:%d/%d/%d@%.0f,%.0f", tostring(c:call("get_Name")), c:call("get_ResAdjustCondition"), c:call("get_ResAdjustScale"), n, p.x, p.y)
+                    end
+                elseif depth == 1 and #notes < 6 then
+                    local p = c:call("get_Position")
+                    notes[#notes + 1] = string.format("%s:none@%.0f,%.0f", tostring(c:call("get_Name")), p.x, p.y)
+                end
+                if a then
+                    local x = c:call("get_GlobalPosition").x
+                    local to = a + (x - a) * 2 * BIG
+                    if x > 0 and x < w and (to < w * 0.02 and x > w * 0.02 or to > w * 0.98 and x < w * 0.98) then wide = true end
+                end
+                if depth < 5 and c:get_type_definition():is_a("via.gui.Control") then walk(c, a, depth + 1) end
+            end
+            c = node(c, NEXT)
+        end
+    end
+    walk(v, nil, 1)
+    h.k = wide and SMALL or BIG
+    return notes
+end
+local function shape(h, on)                     -- corrects the tables of one interface, or gives back what they had
+    local v = on_screen(h.g)
+    if not v then return end
+    local g, touched = h.g, false
+    if on and g:read_float(FITTED) <= 0 then return end         -- not filled by the engine yet
+    if on and h[3] and g:read_float(FIT + 48) == h[3][3] and g:read_float(FIT + 52) == h[3][4] then return end
+    if on and not h.k then
+        local notes = measure(h, v)
+        local go = g:call("get_GameObject")
+        local name = go and tostring(go:call("get_Name")) or "?"
+        if not hud.seen[name] and hud.logged < 60 then
+            hud.seen[name], hud.logged = true, hud.logged + 1
+            log.info(string.format("interface %s: output %s, own texture %s, screen %.0f x %.0f, scales %.2f %.2f | %.2f %.2f, size kept %.2f; %s", name, tostring(g:call("get_RenderOutputID")), tostring(g:call("get_RenderTarget") ~= nil),
+                v:read_float(VIEW_SIZE), v:read_float(VIEW_SIZE + 4), g:read_float(FIT + 48), g:read_float(FIT + 52), g:read_float(SAFE + 48), g:read_float(SAFE + 52), h.k, table.concat(notes, " ")))
+        end
+    end
+    for t = 0, 1 do
+        for i = 3, 9 do
+            local at, n = (t == 0 and FIT or SAFE) + i * 16, t * 10 + i
+            local x, y, m = g:read_float(at), g:read_float(at + 4), h[n]
+            local same = m and x == m[3] and y == m[4]              -- still what was written here
+            if on and not same then                                 -- never written, or filled again by the engine
+                local fx, fy = factor(i, h.k)
+                g:write_float(at, x * fx) g:write_float(at + 4, y * fy)
+                h[n] = { x, y, g:read_float(at), g:read_float(at + 4) }
+                touched = true
+            elseif not on and m then
+                if same then g:write_float(at, m[1]) g:write_float(at + 4, m[2]) touched = true end
+                h[n] = nil
+            end
+        end
+    end
+    if touched then dirty(v, 400) hud.fixed = (hud.fixed or 0) + 1 end
+end
+-- Icons placed on top of things in the world do not use the tables. Their panel is scaled around its own position.
+local PANEL = 0xB0                              -- GuiBehaviorBase._ControlPanel
+local LOOSE = { "chainsaw.FloatIconGuiBehavior", "chainsaw.ReticleGuiBehavior" }
+local function loose(on)
+    for a, m in pairs(hud.nodes) do
+        local s = m.o:call("get_Scale")
+        local same = m.x and s.x == m.x and s.y == m.y
+        if on and not same then
+            m.ox, m.oy, m.oz = s.x, s.y, s.z
+            m.o:call("set_Scale", Vector3f.new(s.x * 2 * BIG, s.y * BIG, s.z))
+            s = m.o:call("get_Scale")
+            m.x, m.y = s.x, s.y
+        elseif not on and m.x then
+            if same then m.o:call("set_Scale", Vector3f.new(m.ox, m.oy, m.oz)) end
+            m.x = nil
+        end
+        if not on then hud.nodes[a] = nil end
+    end
+end
+local function find_loose(scene)
+    local was = hud.nodes
+    hud.nodes = {}
+    for _, t in ipairs(LOOSE) do
+        local all = scene:call("findComponents(System.Type)", sdk.typeof(t))
+        for _, b in ipairs(all and all:get_elements() or {}) do
+            local o = b and b:get_type_definition():get_full_name() == t and node(b, PANEL)
+            local g = o and o:call("get_Component")
+            local v = g and on_screen(g)
+            if v then
+                local free, up, p = true, o, o:call("get_Position")
+                while up and up:get_type_definition():is_a("via.gui.TransformObject") and free do
+                    if up:call("get_ResolutionAdjust") == true then free = false end
+                    up = up:call("get_Parent")
+                end
+                local down = free and node(o, CHILD)
+                while down and free do
+                    if down:get_type_definition():is_a("via.gui.TransformObject") and down:call("get_ResolutionAdjust") == true then free = false end
+                    down = node(down, NEXT)
+                end
+                -- a reticle whose origin is a corner would leave the centre of the screen
+                if free and t:find("Reticle") then
+                    local q = o:call("get_GlobalPosition")
+                    free = abs(q.x - v:read_float(VIEW_SIZE) / 2) < 40 and abs(q.y - v:read_float(VIEW_SIZE + 4) / 2) < 40
+                end
+                if not hud.seen[t] then hud.seen[t] = true log.info(string.format("%s: panel %s at %.0f %.0f, scaled %s", t, tostring(o:call("get_Name")), p.x, p.y, tostring(free))) end
+                if free then hud.nodes[addr(o)] = was[addr(o)] or { o = hold(o) } end
+            end
+        end
+    end
+end
+local function interfaces()                     -- every frame while the screen is split; a few of them at a time
+    if C.n - hud.at >= 60 or not hud.on then
+        hud.at, hud.on = C.n, true
+        local scene = native("get_CurrentScene")
+        local all, list = scene and scene:call("findComponents(System.Type)", sdk.typeof("via.gui.GUI")), {}
+        hud.order = {}
+        for _, g in ipairs(all and all:get_elements() or {}) do
+            local id = g:call("get_RenderOutputID")
+            if id == 1 or id == 31 or g:call("get_RenderTarget") ~= nil then
+                local a = addr(g)
+                list[a] = hud.list[a] or { g = hold(g) }
+                hud.order[#hud.order + 1] = list[a]
+            end
+        end
+        hud.list, hud.i = list, 0
+        if scene then try("icons", find_loose, scene) end
+    end
+    for _ = 1, min(8, #hud.order) do
+        hud.i = hud.i % #hud.order + 1
+        try("interface", shape, hud.order[hud.i], true)
+    end
+    try("icons", loose, true)
+end
+local function interfaces_back()                -- the whole screen again: everything as the game left it
+    if not hud.on then return end
+    hud.on = false
+    for _, h in ipairs(hud.order) do try("interface", shape, h, false) end
+    try("icons", loose, false)
+end
 ---------------------------------------------------------------- menus
 -- The game draws its menus on the output of player 1, so half a screen would squeeze them: while one is open,
 -- player 1 gets the whole screen back. Numbers are chainsaw.GuiType.
@@ -652,6 +861,7 @@ local function whole(on)                        -- full screen for player 1, kee
     if cam.whole == on then return end
     if cam.go:call("get_Valid") ~= true or not cam.mro or cam.mgo:call("get_Valid") ~= true then return end
     cam.whole = on
+    if on then interfaces_back() end
     cam.on, C.view = not on, not on and 0.5 or nil
     cam.mro:call("set_Region", rect(0, 0, on and 1 or 0.5, 1))
     cam.mro:call("set_RenderOutputID", on and cam.id0 or 1)
@@ -686,6 +896,7 @@ local function split(on)
         if cam.show and C.n > cam.show then cam.show = nil if not C.outs then C.outs = true try("outputs", outputs) end numbers("camera 1", mcam, mro) numbers("camera 2", cam.c, cam.ro) end
     elseif cam.on or cam.whole then
         cam.on, C.view = false, nil
+        interfaces_back()
         local _, _, mro = main_camera()
         if mro then
             mro:call("set_Region", rect(0, 0, 1, 1))
@@ -697,6 +908,61 @@ local function split(on)
         cam = {}
         C.wait = C.n + 30
     end
+end
+-- What stops a camera is decided by a filter the game keeps in a static field, and those are not in the type database:
+-- its place in memory is taken from that of a known function.
+local CLEAR_AT, CAMERA_FILTER = 0x580B50, 0x10F239D8       -- CastRayQuery.clearOptions, CollisionUtil.Filter.TerrainCheckCamera
+local ray = {}
+local function camera_filter(q)
+    local base = sdk.to_int64(sdk.find_type_definition("via.physics.CastRayQuery"):get_method("clearOptions"):get_function()) - CLEAR_AT
+    local f = q:read_qword(base + CAMERA_FILTER - q:get_address())
+    f = f ~= 0 and sdk.to_managed_object(sdk.to_ptr(f))
+    return f and f:get_type_definition():get_full_name() == "via.physics.FilterInfo" and f or nil
+end
+local function wall(x, y, z, ex, ey, ez)        -- distance from the head to the first thing the game's own camera stops at
+    if ray.off then return end
+    if not ray.q then
+        local q = sdk.create_instance("via.physics.CastRayQuery")
+        if not q then ray.off = true return end
+        local f = camera_filter(q)
+        if not f then ray.off = true log.info("camera 2: no filter for the walls") return end
+        ray.f, ray.q = f:add_ref(), q:add_ref()
+        log.info(string.format("camera 2: walls on layer %s, mask %s", tostring(f:call("get_Layer")), tostring(f:call("get_MaskBits"))))
+        ray.q:call("clearOptions")
+        ray.q:call("enableAllHits")
+        ray.q:call("enableNearSort")
+        ray.q:call("set_FilterInfo", ray.f)
+    end
+    ray.q:call("setRay(via.vec3, via.vec3)", Vector3f.new(x, y, z), Vector3f.new(ex, ey, ez))
+    if not ray.r then
+        local first = sdk.find_type_definition("via.physics.System"):get_method("castRay(via.physics.CastRayQuery)"):call(nil, ray.q)
+        if not first then ray.off = true return end
+        ray.r = first:add_ref()
+    else
+        ray.r:call("clear")
+        ray.cast = ray.cast or sdk.find_type_definition("via.physics.System"):get_method("castRay(via.physics.CastRayQuery, via.physics.CastRayResult)")
+        ray.cast:call(nil, ray.q, ray.r)
+    end
+    local near
+    for i = 0, min(ray.r:call("get_NumContactPoints") or 0, 16) - 1 do
+        local c = ray.r:call("getContactPoint(System.UInt32)", i)
+        local p = c and c:get_field("Position")
+        if p then
+            local dx, dy, dz = p.x - x, p.y - y, p.z - z
+            local d = sqrt(dx * dx + dy * dy + dz * dz)
+            if not near or d < near then near = d end
+        end
+    end
+    return near
+end
+local function person(q, x, z, ex, ez)          -- the same for player 1, taken as a column; nothing if both stand together
+    local dx, dz, px, pz, r = ex - x, ez - z, q.x - x, q.z - z, 0.38
+    local l = sqrt(dx * dx + dz * dz)
+    if l < 0.01 or px * px + pz * pz < r * r then return end
+    local along, off = (px * dx + pz * dz) / l, (px * dz - pz * dx) / l
+    if along <= 0 or abs(off) >= r then return end
+    local at = along - sqrt(r * r - off * off)
+    return at < l and at / l or nil             -- as a fraction of the way
 end
 local function aim_camera()
     if not cam.on then return end
@@ -715,8 +981,22 @@ local function aim_camera()
     local cp = cos(C.pitch)
     local fx, fy, fz = sin(C.yaw) * cp, sin(C.pitch), cos(C.yaw) * cp
     local rx, rz, side = -cos(C.yaw), sin(C.yaw), 0.42
-    
-    C.eye = { x = p.x + rx * side - fx * C.dist, y = p.y + 1.5 - fy * C.dist, z = p.z + rz * side - fz * C.dist }
+    -- from the head to where the camera would be; it stops short of walls and of player 1
+    local hy = p.y + 1.5
+    local ox, oy, oz = rx * side - fx * C.dist, -fy * C.dist, rz * side - fz * C.dist
+    local full = sqrt(ox * ox + oy * oy + oz * oz)
+    local free = 1
+    if C.p2 then
+        local d = try("camera 2 and walls", wall, p.x, hy, p.z, p.x + ox * 1.12, hy + oy * 1.12, p.z + oz * 1.12)
+        if d then free = min(free, max(0.12, (d - 0.2) / full)) C.walls = (C.walls or 0) + 1 end
+        local q = C.p1 and C.p1:call("get_Position")
+        local f = q and abs(q.y - p.y) < 1.7 and person(q, p.x, p.z, p.x + ox, p.z + oz)
+        if f then free = min(free, max(0.3, f - 0.1)) end
+    end
+    local was = C.free or 1
+    C.free = free < was and free or was + (free - was) * 0.12       -- closes in at once, moves back slowly
+    C.back = C.dist * C.free
+    C.eye = { x = p.x + ox * C.free, y = hy + oy * C.free, z = p.z + oz * C.free }
     C.fwd = { x = fx, y = fy, z = fz }
     cam.tr:call("set_Position", Vector3f.new(C.eye.x, C.eye.y, C.eye.z))
     local a, b = math.atan(-fx, -fz) / 2, -math.asin(max(-1, min(1, -fy))) / 2
@@ -749,6 +1029,7 @@ local function report()
     local list = cm:call("get_PlayerContextList")
     local l = C.dev and C.dev:call("get_AxisL")
     local axis = l and string.format("%.2f %.2f", l.x, l.y) or "none"
+    log.info(string.format("camera 2: %.2f of the way back, stopped %d times; interfaces followed %d, corrected %d times", C.free or 1, C.walls or 0, #hud.order, hud.fixed or 0))
     log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s; %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
         tostring(list and list:call("get_Count")), C.swaps, C.moves, C.looks, C.stolen, C.early or 0, C.fed, C.x, C.y, axis, C.p2 and try("gear", gear) or ""))
 end
@@ -777,8 +1058,12 @@ re.on_pre_application_entry("UpdateBehavior", function()
     if ready >= 16 and C.p1 and (C.play or S.stage == "waiting") and C.n % 5 == 0 then try("spawn", spawn_step) end
     if C.n % ((C.reports or 0) < 12 and C.p2 and 60 or 300) == 0 and ready >= 16 and C.p1 and (C.reports or 0) < 60 then C.reports = (C.reports or 0) + 1 try("report", report) end
     -- one second after the split, so that a problem here is easy to tell apart in the report
-    if C.p2 and S.stage == "ready" and not C.armt and cam.on and C.user2 == SLOT then C.armt = C.n + 60 end
-    if C.armt and C.n == C.armt then try("weapons", arm) if not C.armed and (C.arms or 0) < 5 then C.arms, C.armt = (C.arms or 0) + 1, C.n + 120 end end
+    if C.p2 and S.stage == "ready" and not C.armed and not C.armt and (C.arms or 0) < 5 and cam.on and C.user2 == SLOT then C.armt = C.n + 60 end
+    if C.armt and C.n >= C.armt then
+        C.armt = nil
+        if C.p1 and C.p2 then try("weapons", arm) end
+        if not C.armed then C.arms = (C.arms or 0) + 1 end
+    end
     if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on and C.n % 30 == 0 then try("stray", stray) try("rearm", rearm) end
     try("control", control)
 end)
@@ -793,9 +1078,10 @@ re.on_application_entry("LateUpdateBehavior", function()
         if p and cam.go:call("get_Valid") == true and cam.mgo and cam.mgo:call("get_Valid") == true then try("colors", follow, p[1], p[2]) end
     end
     try("camera 2", aim_camera)
+    if cam.on and not cam.whole and C.n > (cam.show or 0) then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 5. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 6. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

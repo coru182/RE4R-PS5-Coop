@@ -100,6 +100,7 @@ static void objects(void) {
     uint64_t app = A(calloc(1, 0x40000)), sm = A(calloc(1, 0x1000)), scene = obj(T_SCENE, 0x181000);
     w64(sm + 0x90, scene);
     motor(app);
+    w64(A(g) + 0x10f239d8, obj(T_FILTER, 0x40));             /* the filter of the game's camera */
     w64(A(g) + 0x10f1e640, app); w64(A(g) + 0x10f1e648, sm);
 }
 /* Another character keeps getting hit from another thread while Lua works. */
@@ -180,6 +181,8 @@ static uint64_t f_case(void) {
         cases[i] = obj(T_CASE, 0x200);
         uint64_t in = obj(T_CONTENT, 0x200), a = obj(T_ARR, 0x40); w64(cases[i] + 0xA0, in); w64(in + 0x50, a); w64(a + 0x18, 2ull << 32);
         for (int k = 0; k < 2; k++) { uint64_t e = obj(T_NEXT, 0x40); w64(e + 0x10, 7 + k); w64(e + 0x18, 9); w64(a + 0x20 + k * 8, e); if (i) pending[k] = e; }
+        uint64_t h = obj(T_ARR, 0x40); w64(in + 0x48, h); w64(h + 0x18, 2ull << 32);
+        for (int k = 0; k < 2; k++) { uint64_t e = obj(T_HELD, 0x40); w64(e + 0x10, i ? 0 : 70 + k); w64(h + 0x20 + k * 8, e); }
     }
     return cases[n++ != 0];
 }
@@ -198,6 +201,46 @@ static uint64_t f_apply(void *c, uint64_t to, uint64_t s) {
     return 0;
 }
 static uint64_t f_equip(void) { equipped++; return 0; }
+static int applied;
+static uint64_t f_hand(void *c, uint64_t in, uint64_t i) {   /* what comes next has to be what player 1 holds */
+    (void)c; uint64_t e = pending[(uint32_t)i & 1];
+    if (in != *(uint64_t *)(uintptr_t)(cases[1] + 0xA0) || *(uint64_t *)(uintptr_t)(e + 0x10) != 70 + (uint32_t)i || *(uint32_t *)(uintptr_t)(e + 0x28)) { puts("WRONG WEAPON HANDED OVER"); bad++; }
+    applied++; return 0;
+}
+/* interfaces: one on the screen with a panel in the corner, and an icon that floats over the world */
+static uint64_t ui, view, icon, icon_panel;
+static void put(uint64_t o, int at, float v) { memcpy((void *)(uintptr_t)(o + at), &v, 4); }
+static float at(uint64_t o, int k) { float v; memcpy(&v, (void *)(uintptr_t)(o + k), 4); return v; }
+static void screens(void) {
+    if (ui) return;
+    ui = obj(T_GUI, 0x1000); view = obj(T_VIEW, 0x1000); icon = obj(T_ICON, 0x1000); icon_panel = obj(T_PANEL, 0x1000);
+    uint64_t kid = obj(T_PANEL, 0x1000);
+    put(view, 0x1d8, 1920); put(view, 0x1dc, 1080); w64(view + 0x118, kid); *(uint8_t *)(uintptr_t)(kid + 0x4c) = 8;
+    put(ui, 0x50, 3840); put(ui, 0x54, 2160);
+    for (int i = 0; i < 20; i++) { put(ui, 0x1e0 + i * 16, 1); put(ui, 0x1e4 + i * 16, 1); }
+    w64(icon + 0xB0, icon_panel); put(icon_panel, 0x100, 1); put(icon_panel, 0x104, 1);
+}
+static uint64_t f_view(void) { screens(); return view; }
+static uint64_t f_find(void *c, uint64_t s, uint64_t t) {
+    (void)c; (void)s; screens(); uint64_t i = *(uint64_t *)(uintptr_t)(t + 0xF0), a = obj(T_ARR, 0x40), o = i == T_ICON ? icon : ui;
+    w64(a + 0x10, A(types_at) + i * 0x48ull); w64(a + 0x18, (i == T_ICON || i == T_GUI ? 1ull : 0ull) << 32); w64(a + 0x20, o); return a;
+}
+static uint64_t f_scale(float *o, void *c, uint64_t x) { (void)c; for (int i = 0; i < 3; i++) o[i] = at(x, 0x100 + i * 4); return A(o); }
+static uint64_t f_rescale(void *c, uint64_t x, float *v) { (void)c; for (int i = 0; i < 3; i++) put(x, 0x100 + i * 4, v[i]); return 0; }
+/* the wall behind player 2: half a metre from the start of the ray */
+static uint64_t f_cast(void) { return obj(T_RAY, 0x80); }
+static float ray_at[3];
+static uint64_t f_ray(void *c, uint64_t q, float *a, float *b) { (void)c; (void)q; float d[3], l = 0; for (int i = 0; i < 3; i++) { d[i] = b[i] - a[i]; l += d[i] * d[i]; } l = __builtin_sqrtf(l); for (int i = 0; i < 3; i++) ray_at[i] = a[i] + d[i] / l * .5f; if (!(l > 1 && l < 4)) { puts("WRONG RAY"); bad++; } return 0; }
+static uint64_t f_hit(float *o, void *c, uint64_t r, uint64_t i) { (void)c; (void)r; (void)i; memset(o, 0, 64); memcpy(o, ray_at, 12); return A(o); }
+static void shapes(void) {                                   /* both states must be exact, and both must be reached */
+    static int split, whole, off; if (!ui || !asked) return;
+    float x = at(ui, 0x1e0 + 48), y = at(ui, 0x1e4 + 48), c = at(ui, 0x280 + 96), s = at(ui, 0x1e0), k = at(icon_panel, 0x100) / at(icon_panel, 0x104);
+    int one = x == 1 && y == 1 && c == 1, half = x / y > 1.99f && x / y < 2.01f && y > .49f && y < .8f && c == 2;
+    if (s != 1 || !(one || half)) { puts("WRONG INTERFACE SCALE"); bad++; }
+    if (half && k > 1.99f && !split++) puts("interface fitted to half a screen");
+    if (one && k == 1 && split && !whole++) puts("interface given back");
+    if (half != (k > 1.99f) && off++ > 200) { puts("WRONG ICON SCALE"); bad++; }
+}
 static void shoot(uint64_t head) {                           /* what aiming and firing would call */
     static uint64_t shot, gun, bomb; static float out[8] __attribute__((aligned(16)));
     if (!shot) { shot = obj(T_SHOT, 0x200); w64(shot + 0x28, head); gun = obj(T_GUN, 0x200); w64(gun + 0x68, shared(T_GEAR)); bomb = obj(T_THROW, 0x200); }
@@ -217,6 +260,7 @@ static void coop(void) {                                     /* what the game wo
     uint32_t which = 4 + (calls & 1); memcpy((void *)(uintptr_t)(act + 0x70), &which, 4); w64(act + 0x20, 0);
     ((void (*)(void *, uint64_t))(void *)(g + 0x23e3620))(ctx, act);
     if (equipped) shoot(head);
+    shapes();
     static uint64_t box, id; if (!box && equipped) {                     /* the inventories of player 2 come and go */
         box = obj(T_CASE, 0x200); id = obj(T_ID, 0x100); w64(box + 0x58, shared(T_P2));
         ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x27a49c0))(ctx, cmgr, id, box);
@@ -280,7 +324,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }

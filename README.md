@@ -13,7 +13,7 @@
 </p>
 
 > [!WARNING]
-> **Not playable yet.** On console the second character appears, the screen splits and each player walks with their own controller. Weapons for the second player are being tested.
+> **Not playable yet.** On console the second character appears, the screen splits and each player walks with their own controller. The second player shoots with its own ammunition.
 
 ## What this is
 
@@ -30,7 +30,9 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Second character, split screen | Works on console |
 | Second controller, movement and camera | Works on console |
 | Full-screen pause menu, map and case | Works on console |
-| Separate inventory and shooting for player 2 | Reworked in version 5, not yet tested on console |
+| Separate inventory and shooting for player 2 | Works on console; gun in hand from the start since version 6, not yet tested |
+| Icons and text in proportion in split screen | Version 6, not yet tested on console |
+| Camera 2 stops at walls | Version 6, not yet tested on console |
 
 ## Requirements
 
