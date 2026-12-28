@@ -259,6 +259,8 @@ static void door(void) {
     int b = (int)bit(ctx, work); if (b != 32) { static int n; if (n++ > 400) { puts("WRONG BUTTON FOR THE DOOR"); bad++; } }
     if (bit(ctx, other) || check(ctx, other) & 255) { puts("WRONG: PLAYER 1 USED THE DOOR"); bad++; }
     if (check(ctx, work) & 255) { if (!opened++) puts("player 2 opened a door"); } else idle++;
+    static uint64_t push, stick; static int pushed; if (!push) { push = obj(T_WORK, 0x100); stick = obj(T_TRIGGER, 0x400); w64(push + 0x30, the_go); w64(push + 0x70, stick); *(char *)(stick + 0x14C) = 1; *(int *)(stick + 0x150) = 8; }
+    if (calls / 400 & 1) { if (check(ctx, push) & 255) { if (!pushed++) puts("player 2 pushed a door open"); if ((uint64_t)pushed > (uint64_t)calls / 30) { puts("DOOR PUSHED TOO OFTEN"); bad++; } } ((uint64_t (*)(void *, uint64_t, uint64_t))(void *)(g + 0x289ee90))(ctx, push, 0); }
     if (opened > 20 && opened > idle / 4) { puts("DOOR OPENED TOO OFTEN"); bad++; }
     ((uint64_t (*)(void *, uint64_t, uint64_t))(void *)(g + 0x289ee90))(ctx, work, 0);
 }

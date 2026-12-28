@@ -1097,11 +1097,29 @@ local function door_of(k)                       -- what the trigger belongs to, 
     end
     return use.door
 end
+-- Most doors are not opened with a button: the game waits for the left stick to push towards them, within 45 degrees and
+-- for a moment. Running into one that way bursts it open. The reading below is the one of player 2, against camera 2.
+local STICK_ANY, STICK_LAST, ALONG_X = 7, 11, 10                -- InputKeyType.StickAny to StickXM; the last two are sideways
+local PUSH = cos(pi / 4)
+local function by_stick(k) local n = key_kind(k) return n >= STICK_ANY and n <= STICK_LAST, n end
+local function pushes(k)
+    local yes, kind = by_stick(k)
+    if not yes or C.m < 0.3 or not C.yaw then return false end
+    if kind == STICK_ANY then return true end
+    local t = k:call("get_Owner"):call("get_Transform")
+    local q, at, me = t:call("get_Rotation"), t:call("get_Position"), C.p2:call("get_Position")
+    local ax, az = 2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)     -- the way the door faces
+    if kind >= ALONG_X then ax, az = az, -ax end
+    if (at.x - me.x) * ax + (at.z - me.z) * az < 0 then ax, az = -ax, -az end       -- from player 2 to the door
+    local x, z = sin(C.yaw), cos(C.yaw)
+    local dx, dz = x * C.y - z * C.x, z * C.y + x * C.x
+    return dx * ax + dz * az >= PUSH * sqrt((dx * dx + dz * dz) * (ax * ax + az * az))
+end
 local function near(w)                          -- remembers where the icon goes; true if player 2 may use it
     local k = node(w, WORK_KEY)
     if not k or not door_of(k) then return false end
     local p = k:call("getIconPos(via.GameObject, chainsaw.collision.GimmickSensorUserData)", node(w, WORK_BODY), node(w, WORK_AREA))
-    if p then C.icon = { x = p.x, y = p.y, z = p.z, n = C.n } end
+    if p then C.icon = { x = p.x, y = p.y, z = p.z, n = C.n, stick = by_stick(k) } end
     return true, k
 end
 local function wants(w)                         -- the button of player 2 instead of the one of player 1
@@ -1111,10 +1129,16 @@ local function wants(w)                         -- the button of player 2 instea
     if check == HOLD or check == HOLD_CUSTOM then
         go = C.using and C.press_t ~= nil and os.clock() - C.press_t >= k:call("get_KeyHoldDownSec")
     else go = C.press ~= nil and C.n - C.press <= 3 end
+    local how, t = "button", os.clock()
+    if not go and pushes(k) then
+        if use.pushed ~= addr(k) or C.n - use.push_n > 3 then use.pushed, use.push_t = addr(k), t end
+        use.push_n = C.n
+        how, go = "stick", t - use.push_t >= ((check == HOLD or check == HOLD_CUSTOM) and k:call("get_KeyHoldDownSec") or 0) and t - (use.last or 0) > 0.5
+    end
     if not go then return false end
-    C.press, C.press_t = nil, nil
+    C.press, C.press_t, use.last = nil, nil, t
     use.done = use.done + 1
-    if use.done <= 20 then log.info("player 2 uses the door " .. tostring(k:call("get_Owner"):call("get_Name"))) end
+    if use.done <= 30 then log.info(string.format("player 2 uses the door %s: %s, running %s", tostring(k:call("get_Owner"):call("get_Name")), how, tostring(C.p2:call("get_IsRun")))) end
     return true
 end
 local INTERACTIONS, WORK = sdk.find_type_definition("chainsaw.InteractManager"), sdk.find_type_definition("chainsaw.InteractTriggerKey.WorkKey")
@@ -1162,6 +1186,12 @@ for _, m in ipairs({ "requestDrawKeyIcon", "requestDrawNoticeIcon" }) do
         return sdk.PreHookResult.SKIP_ORIGINAL
     end, nil)
 end
+sdk.hook(sdk.find_type_definition("chainsaw.GmDoorBase"):get_method("onStartOpen"), function(args)
+    if not C.p1 or not C.p2 or (use.opens or 0) >= 40 then return end                -- for the report
+    use.opens = (use.opens or 0) + 1
+    local a, b = sdk.to_int64(args[4]) & 0xFF, sdk.to_int64(args[5]) & 0xFF
+    try("door opens", function() log.info(string.format("a door opens: %d %d; running: player 1 %s, player 2 %s", a, b, tostring(C.p1:call("get_IsRun")), tostring(C.p2:call("get_IsRun")))) end)
+end, nil)
 local function door_icon()                      -- the button over the door, on the half of player 2
     local i = C.icon
     if not i or C.n - i.n > 4 or not C.eye or not cam.fov then return end
@@ -1175,9 +1205,14 @@ local function door_icon()                      -- the button over the door, on 
     local sy = 540 - (x * -rz * f.y + y * (rz * f.x - rx * f.z) + z * rx * f.y) * k
     sx, sy = max(1000, min(1880, sx)), max(80, min(1000, sy))
     if not use.shown then use.shown = true log.info(string.format("door icon of player 2 at %.0f %.0f, %.1f m away", sx, sy, depth)) end
-    draw.filled_circle(sx, sy, 24, 0xFFE8E8E8)
-    draw.filled_circle(sx, sy, 21.5, 0xFF202020)
-    local a, b = 10, 2.6                        -- half the length and the thickness of each stroke, seen at 45 degrees
+    draw.filled_circle(sx, sy, 11, 0x80202020)       -- the size and look of the one the game draws for player 1
+    draw.outline_circle(sx, sy, 11.8, 0xFFD8D8D8)
+    if i.stick then                             -- the arrow of the doors that are pushed
+        draw.filled_quad(sx - 5.5, sy - 3, sx, sy - 0.4, sx, sy + 5.6, sx - 5.5, sy - 3, 0xFFF0F0F0)
+        draw.filled_quad(sx + 5.5, sy - 3, sx, sy - 0.4, sx, sy + 5.6, sx + 5.5, sy - 3, 0xFFF0F0F0)
+        return
+    end
+    local a, b = 4.6, 1.5                       -- half the length and the thickness of each stroke, seen at 45 degrees
     draw.filled_quad(sx - a - b / 2, sy - a + b / 2, sx - a + b / 2, sy - a - b / 2, sx + a + b / 2, sy + a - b / 2, sx + a - b / 2, sy + a + b / 2, 0xFFF0F0F0)
     draw.filled_quad(sx + a - b / 2, sy - a - b / 2, sx + a + b / 2, sy - a + b / 2, sx - a + b / 2, sy + a + b / 2, sx - a - b / 2, sy + a - b / 2, 0xFFF0F0F0)
 end
@@ -1264,7 +1299,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 8. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 9. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

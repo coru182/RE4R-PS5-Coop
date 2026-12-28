@@ -34,8 +34,9 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Icons and text in proportion in split screen | Works on console |
 | Camera 2 stops at walls | Works on console |
 | Case and map at full size from the first frame | Works on console |
-| Icons with the right shape as soon as a menu closes | Version 8, not yet tested on console |
-| Player 2 sees and opens doors | Version 8, not yet tested on console |
+| Icons with the right shape as soon as a menu closes | Works on console |
+| Player 2 sees and opens doors | Works on console |
+| Player 2 pushes doors with the stick and bursts them open running | Version 9, not yet tested on console |
 
 ## Requirements
 
