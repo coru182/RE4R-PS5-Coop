@@ -112,7 +112,7 @@ Player 2 uses the game's own controls, plus:
 
 | Action | Who | Buttons |
 |---|---|---|
-| Bring player 2 next to player 1 and fill its case again | Player 2 | **L3 + R3** |
+| Bring player 2 next to player 1 and, until it has picked something up, fill its case again | Player 2 | **L3 + R3** |
 | Lift the other player | Either | Hold **Cross** next to it |
 
 ## Troubleshooting
