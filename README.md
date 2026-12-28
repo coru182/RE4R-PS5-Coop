@@ -36,7 +36,8 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Case and map at full size from the first frame | Works on console |
 | Icons with the right shape as soon as a menu closes | Works on console |
 | Player 2 sees and opens doors | Works on console |
-| Player 2 pushes doors with the stick and bursts them open running | Version 9, not yet tested on console |
+| Player 2 pushes doors with the stick and bursts them open running | Works on console |
+| Player 2 takes damage, falls and is lifted by player 1 | Version 10, not yet tested on console |
 
 ## Requirements
 

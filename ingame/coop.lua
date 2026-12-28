@@ -175,7 +175,7 @@ end, nil)
 local function remove(why)                      -- undoes request(), in the same order as the game
     log.info("removing player 2: " .. why)
     local cm, id = manager(), S.id
-    C.p2, C.head, C.gear, C.armed, C.armt = nil, nil, nil, nil, nil
+    C.p2, C.head, C.gear, C.armed, C.armt, C.hp, C.down = nil, nil, nil, nil, nil, nil, nil
     if cm and S.kind then
         try("release costume", function() cm:call("get_CostumeManager"):call("release(chainsaw.CharacterKindID, System.UInt32)", S.kind, S.costume) end)
         try("suspend", function() cm:call("requestSuspend(chainsaw.ContextID)", id) end)
@@ -196,8 +196,10 @@ local function adopt(c)
     try("health", function()
         local h, full = c:call("get_HitPoint"), C.p1:call("get_HitPoint"):call("get_DefaultHitPoint")
         if h:call("get_DefaultHitPoint") <= 0 then h:call("initHitPoint(System.Int32)", full) end
-        h:call("set_Invincible", true) h:call("set_NoDeath", true)
+        h:call("set_Invincible", false) h:call("set_NoDamage", false) h:call("set_NoDeath", true)
+        C.hp = hold(h)
     end)
+    C.down, C.fatal, C.reborn, C.last, C.shield = nil, nil, nil, nil, nil
     try("place", bring)
     C.yaw, C.dist, C.free, S.asks = nil, nil, nil, 0
     log.info("@Player 2 is here. Move with the second controller.")
@@ -255,7 +257,7 @@ local FEED = "updateSub(share.hid.Device, share.hid.Command, System.Boolean)"
 sdk.hook(sdk.find_type_definition("share.hid.Command"):get_method("updateKeyAssign"), function(args)
     if sdk.to_int64(args[4]) & 0xFFFFFFFF ~= SLOT then return end
     local keys = sdk.to_managed_object(args[3])
-    if C.dev and keys then
+    if C.dev and keys and not C.down then
         try("commands", keys.call, keys, FEED, C.dev, sdk.to_managed_object(args[2]), false)
         C.fed = C.fed + 1
     end
@@ -409,6 +411,8 @@ local function skip(t, m, mine)
 end
 skip("chainsaw.PlayerHeadUpdater", "castNPCCheckRay", mine_head)
 skip("chainsaw.PlayerHeadUpdater", "castActiveScopeRay", mine_head)
+skip("chainsaw.PlayerHeadUpdater", "startHug", mine_head)
+skip("chainsaw.PlayerHeadUpdater", "endHug", mine_head)
 skip("chainsaw.PlayerEquipment", "updateScopeWeapon", function(a) return a == C.gear end)
 skip("chainsaw.PlayerBehaviorTreeAction_BT_ResetCamera", "resetCameraMoveTarget", function(a)
     local o = sdk.to_managed_object(sdk.to_ptr(a))
@@ -462,7 +466,7 @@ local prev = 0
 local CROSS = 32                                 -- via.hid.GamePadButton.RDown
 local function dead(v) return abs(v) < 0.18 and 0 or v end
 local function control()
-    if not C.pad then C.m = 0 return end
+    if not C.pad then C.m, C.aim = 0, nil return end
     local b, l, r = C.pad:call("get_Button") or 0, C.pad:call("get_AxisL"), C.pad:call("get_AxisR")
     local down = b & ~prev
     prev = b
@@ -480,6 +484,7 @@ local function control()
         C.yaw = (C.yaw - dead(r.x) * k * dt) % (2 * pi)
         C.pitch = max(-1.0, min(0.9, C.pitch + dead(r.y) * k * 0.7 * dt))
     end
+    if C.down then C.x, C.y, C.m, C.aim, C.using, C.press, C.pull = 0, 0, 0, false, false, nil, nil return end
     if down & PAD.STICKS ~= 0 and b & PAD.STICKS == PAD.STICKS and C.p2 then
         try("bring", bring) log.info("player 2 brought back")
         if C.armed then C.arms, C.armt = 0, C.n + 30 end        -- and its case is filled again
@@ -1237,11 +1242,130 @@ local function stray()                          -- the game only loads the groun
     C.brought = (C.brought or 0) + 1
     if C.brought <= 20 then log.info("player 2 was left behind and comes back: " .. vec(q)) end
 end
+---------------------------------------------------------------- health of player 2
+-- Player 2 takes damage like player 1 but never reaches the game's own death, which ends the game for both: its
+-- health stops at 1 and it is out of action until player 1 stays close for a moment, or until some time passes.
+local HP, NO_DAMAGE, NO_DEATH = 0x14, 0x19, 0x1A        -- fields of chainsaw.HitPoint
+local LIFT, REACH, ALONE = 2.5, 2.2, 30                 -- seconds next to player 2, metres, seconds until it gets up by itself
+local DEAD_HEAD = 0x20                                  -- PlayerBehaviorTreeAction_MFSM_Base.HeadUpdater
+local hurt = { hits = 0, falls = 0, blocked = 0, t = 0, near = 0, flash = 0 }
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("onHitDamage"), function(args)
+    local who = sdk.to_int64(args[2])
+    if not C.head or (who ~= C.head and who ~= C.head1) then return end
+    local i = sdk.to_managed_object(args[3])
+    local o = i and i:call("get_AttackOwnerObject")
+    local a = addr(o)
+    if a ~= 0 and a == (who == C.head and C.body1 or C.body) then      -- the players do not hurt each other
+        hurt.blocked = hurt.blocked + 1
+        if hurt.blocked <= 5 then log.info("hit between players left out") end
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end
+    if who == C.head then hurt.by, hurt.by_n = o and tostring(o:call("get_Name")) or "nobody", C.n end
+end, nil)
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("requestDead"), function(args)
+    if not C.head or sdk.to_int64(args[2]) ~= C.head then return end
+    C.fatal = sdk.to_int64(args[3]) & 0xFFFFFFFF
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+-- In case the death is reached some other way: it must not end the game while player 1 is alive.
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerBehaviorTreeAction_MFSM_PlayDeadMotion"):get_method("onStart"), function(args)
+    local a = sdk.to_managed_object(args[2])
+    if a and C.head and a:read_qword(DEAD_HEAD) == C.head then hurt.dying = C.n log.info("player 2 started the death of the game") end
+end, nil)
+sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("requestGameOver"), function()
+    if not hurt.dying or C.n - hurt.dying > 1800 or not C.p1 then return end
+    local h = C.p1:call("get_HitPoint")
+    if not h or h:call("get_CurrentHitPoint") <= 0 then return end
+    hurt.dying, C.reborn = nil, true
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+local function crouch(on)
+    if C.p2:call("get_IsCrouch") ~= on then C.p2:call("requestSwitchCrouch") end
+end
+local function get_up(part, why)
+    local full = C.hp:call("get_DefaultHitPoint")
+    C.hp:write_dword(HP, max(1, math.floor(full * part)))
+    C.down, C.last, C.shield = nil, nil, 3
+    try("stand up", crouch, false)
+    log.info(string.format("player 2 is back on its feet (%s), health %d/%d", why, C.hp:call("get_CurrentHitPoint"), full))
+end
+local function fall(why)
+    C.down, C.last, C.shield, hurt.t, hurt.near, hurt.falls = true, 1, nil, 0, 0, hurt.falls + 1
+    C.hp:write_dword(HP, 1)
+    C.hp:write_byte(NO_DAMAGE, 1)
+    log.info("player 2 is down: " .. why)
+end
+local function health()                         -- every frame of play
+    if C.reborn then return remove("the game took it for dead") end
+    local now = os.clock()
+    local dt = min(0.1, now - (hurt.clock or now))
+    hurt.clock = now
+    local h, h1 = C.hp, C.p1:call("get_HitPoint")
+    if not h or not h1 then return end
+    h:write_byte(NO_DEATH, 1)
+    local full, hp, hp1 = h1:call("get_DefaultHitPoint"), h:call("get_CurrentHitPoint"), h1:call("get_CurrentHitPoint")
+    if full > 0 and h:call("get_DefaultHitPoint") ~= full then h:call("set_DefaultHitPoint", full) end
+    if C.last and hp < C.last then
+        hurt.hits, hurt.flash = hurt.hits + 1, 0.4
+        if hurt.hits <= 60 then log.info(string.format("player 2 hit: %d to %d by %s, reaction %s", C.last, hp, hurt.by_n and C.n - hurt.by_n < 5 and hurt.by or "something else", tostring(C.p2:call("get_DamageType")))) end
+    end
+    -- there is no way yet for player 2 to use its own healing items: what player 1 recovers is recovered by both
+    if hurt.last1 and hp1 - hurt.last1 >= full * 0.05 and hp1 <= full and not C.down and hp > 0 and hp < full then
+        local to = min(full, hp + hp1 - hurt.last1)
+        h:write_dword(HP, to)
+        log.info(string.format("player 2 heals with player 1: %d to %d", hp, to))
+        hp = to
+    end
+    C.last, hurt.last1 = hp, hp1
+    hurt.flash = max(0, hurt.flash - dt)
+    hurt.part = full > 0 and hp / full or 1
+    if C.shield then                            -- a moment without damage after getting up
+        C.shield = C.shield - dt
+        if C.shield <= 0 then C.shield = nil end
+        h:write_byte(NO_DAMAGE, C.shield and 1 or 0)
+    end
+    if not C.down then
+        if C.fatal then fall("deadly attack, kind " .. C.fatal) elseif hp <= 1 then fall("no health left") end
+        C.fatal = nil
+        return
+    end
+    C.fatal = nil
+    h:write_byte(NO_DAMAGE, 1)
+    if C.n % 30 == 0 then try("lie down", crouch, true) end
+    hurt.t = hurt.t + dt
+    local p, q = C.p1:call("get_Position"), C.p2:call("get_Position")
+    local dx, dy, dz = q.x - p.x, q.y - p.y, q.z - p.z
+    hurt.close = dx * dx + dz * dz < REACH * REACH and abs(dy) < 1.5
+    if hurt.close then
+        if C.p1:call("get_IsJacked") ~= true then hurt.near = hurt.near + dt end      -- held by an enemy: it waits
+    else hurt.near = max(0, hurt.near - dt) end
+    if hurt.near >= LIFT then get_up(0.5, "lifted by player 1")
+    elseif hurt.t >= ALONE then try("bring", bring) get_up(0.25, "alone") end
+end
+local function bar(x, y, w, h, k, c)
+    draw.filled_rect(x - 2, y - 2, w + 4, h + 4, 0xA0000000)
+    if k > 0 then draw.filled_rect(x, y, max(2, w * min(1, k)), h, c) end
+end
+local function centered(s, x, y) draw.text(s, x - imgui.calc_text_size(s).x / 2, y, 0xFFFFFFFF) end
+local function health_bar()
+    if not C.hp or not hurt.part then return end
+    if not hurt.drawn then hurt.drawn = true log.info("health bar of player 2 on screen") end
+    local k = C.down and 0 or hurt.part
+    bar(1650, 1020, 230, 9, k, hurt.flash > 0 and 0xFFFFFFFF or k > 0.6 and 0xFF70D060 or k > 0.3 and 0xFF30C0F0 or 0xFF3030E0)
+    if not C.down then return end
+    imgui.push_font_size(28)
+    centered("You are down", 1440, 640)
+    centered(hurt.close and "Player 1 is lifting you" or string.format("Player 1 can lift you, or wait %d s", math.ceil(ALONE - hurt.t)), 1440, 680)
+    centered(hurt.close and "Lifting player 2" or "Player 2 is down: get close to lift", 480, 680)
+    imgui.pop_font_size()
+    for x = 480, 1440, 960 do bar(x - 130, 725, 260, 8, hurt.near / LIFT, 0xFFF0F0F0) end
+end
 local function report()
     local cm = manager()
     local list = cm:call("get_PlayerContextList")
     local l = C.dev and C.dev:call("get_AxisL")
     local axis = l and string.format("%.2f %.2f", l.x, l.y) or "none"
+    log.info(string.format("health: hits %d, falls %d, between players %d, down %s", hurt.hits, hurt.falls, hurt.blocked, tostring(C.down == true)))
     log.info(string.format("doors: player 2 reached %d areas, used %d", use.hits or 0, use.done))
     log.info(string.format("camera 2: %.2f of the way back, stopped %d times; interfaces followed %d, corrected %d times", C.free or 1, C.walls or 0, #hud.order, hud.fixed or 0))
     log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s; %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
@@ -1260,6 +1384,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
             ready = 1
         end
         C.p1 = c and hold(c) or C.p1
+        if c then C.head1, C.body1 = addr(c:call("get_HeadUpdater")), addr(c:call("get_BodyGameObject")) end
         C.missing = c and 0 or (C.missing or 0) + 1
         if C.missing == 8 and S.stage == "ready" then try("remove", remove, "player 1 is gone") end
         if C.missing >= 8 then C.p1 = nil end
@@ -1280,7 +1405,8 @@ re.on_pre_application_entry("UpdateBehavior", function()
         if C.p1 and C.p2 then try("weapons", arm) end
         if not C.armed then C.arms = (C.arms or 0) + 1 end
     end
-    if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on and C.n % 30 == 0 then try("stray", stray) try("rearm", rearm) end
+    if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on and C.n % 30 == 0 then try("stray", stray) if not C.down then try("rearm", rearm) end end
+    if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on then try("health", health) else hurt.clock = nil end
     try("control", control)
 end)
 re.on_application_entry("LateUpdateBehavior", function()
@@ -1299,7 +1425,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 9. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 10. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
@@ -1309,7 +1435,8 @@ re.on_frame(function()
     draw.text("P1", 24, 24, 0xFFFFFFFF)
     draw.text("P2" .. (C.pad and "" or "   (second controller missing)") .. (C.p2 and "" or "   (no character)"), 984, 24, 0xFF60FF60)
     imgui.pop_font_size()
-    try("door icon", door_icon)
+    if not C.down then try("door icon", door_icon) end
+    if C.p2 then try("health bar", health_bar) end
     if C.aim and C.armed then                   -- where player 2 shoots: the middle of its half
         draw.filled_circle(1440, 540, 5, 0xA0000000)
         draw.filled_circle(1440, 540, 3, 0xFF60FF60)

@@ -147,8 +147,9 @@ static uint64_t f_addchild(void *c, uint64_t view, uint64_t o) {
 /* ---- co-op: player 2 exists from the moment it is requested, and enters the list ahead of player 1 */
 static uint64_t same[N_TYPES], comps[N_TYPES], act;
 static int asked;
+static uint64_t hpp2;
 static uint64_t shared(uint32_t t) {                         /* always the same object for a type */
-    if (!same[t]) { same[t] = obj(t, 0x1000); if (t == T_P2) memcpy((void *)(uintptr_t)(same[t] + 0x10), (void *)(uintptr_t)(cond + 0x10), 0xff0); }
+    if (!same[t]) { same[t] = obj(t, 0x1000); if (t == T_P2) memcpy((void *)(uintptr_t)(same[t] + 0x10), (void *)(uintptr_t)(cond + 0x10), 0xff0); if (t == T_P2) { hpp2 = obj(T_HPC, 0x200); *(int *)(uintptr_t)(hpp2 + 0x10) = 1000; *(int *)(uintptr_t)(hpp2 + 0x14) = 1000; w64(same[t] + 0x148, hpp2); } }
     return same[t];
 }
 static uint64_t f_ask(void) {
@@ -252,7 +253,7 @@ static void camera(void) {                                   /* one frame of the
 static uint64_t f_icon(float *o) { o[0] = 1.25f + 5 * sinf(calls * .01f); o[1] = -1.5f; o[2] = 33.75f + 5 * cosf(calls * .01f); return A(o); }
 static uint64_t f_area(void *c, uint64_t x, uint64_t who, uint64_t area, uint64_t index) { (void)c; (void)x; (void)area; if (index != (who == the_go ? 1 : 4)) { puts("WRONG PLAYER FOR THE DOOR"); bad++; } return 0; }
 static void door(void) {
-    static uint64_t work, other, key; static int opened, idle; if (!equipped) return;
+    static uint64_t work, other, key; static int opened, idle; if (!equipped || !asked) return;
     if (!work) { work = obj(T_WORK, 0x100); other = obj(T_WORK, 0x100); key = obj(T_TRIGGER, 0x400); w64(work + 0x30, the_go); w64(work + 0x70, key); w64(other + 0x30, key); w64(other + 0x70, key); }
     uint64_t (*area)(void *, uint64_t, uint64_t, uint64_t, uint64_t) = (void *)(g + 0x4ea58e0), (*bit)(void *, uint64_t) = (void *)(g + 0x289ec70), (*check)(void *, uint64_t) = (void *)(g + 0x289d9a0);
     area(ctx, work, the_go, 0, 4); area(ctx, work, key, 0, 4);
@@ -290,6 +291,25 @@ static void shoot(uint64_t head) {                           /* what aiming and 
     ((void (*)(float *, void *, uint64_t))(void *)(g + 0x550a3d0))(out, ctx, bomb);
     if (!*(uint64_t *)(uintptr_t)(bomb + 0xF0)) { static int n; if (n++ > 400) { puts("THROWN WEAPON WITHOUT CAMERA"); bad++; } }
 }
+/* player 2 gets hurt: by its partner, by an enemy until it falls, by a deadly attack, and by the game's own death */
+static uint64_t striker;
+static uint64_t f_striker(void) { return striker; }
+static void enemies(uint64_t head) {
+    static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5;
+    int *h = (int *)(uintptr_t)(hpp2 + 0x10); uint8_t *flags = (uint8_t *)(uintptr_t)(hpp2 + 0x18);
+    if (!info) { info = obj(T_HIT, 0x200); foe = obj(T_GO, 0x100); w64(foe + 0x20, 1); w64(foe + 0x30, *(uint64_t *)(uintptr_t)(the_go + 0x30)); dead = obj(T_DEAD, 0x200); w64(dead + 0x20, head); }
+    if (flags[0] || !flags[2]) { static int n; if (n++ > 400) { puts("WRONG PROTECTION OF PLAYER 2"); bad++; } }
+    if (h[1] < 1) { puts("WRONG: PLAYER 2 WITHOUT HEALTH"); bad++; }
+    void (*hit)(void *, uint64_t, uint64_t) = (void *)(g + 0x3ab5450);
+    if (wait-- > 0) return;
+    wait = 30;
+    if (step == 0) { striker = the_go; hit(ctx, head, info); striker = foe; step = 1; }
+    else if (step < 5) { if (flags[1]) return; hit(ctx, head, info); h[1] = h[1] > 300 ? h[1] - 300 : 1; step++; }      /* the real one stops at 1 */
+    else if (step == 5) { if (flags[1] || h[1] < 400) return; ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x3a8c0c0))(ctx, head, 4, 0); step++; wait = 100; }
+    else if (step == 6) { if (flags[1] || h[1] < 400) return; ((int *)hp)[1] -= 200; step++; }
+    else if (step == 7) { ((int *)hp)[1] += 200; step++; }
+    else if (step == 8) { ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x34f88c0))(ctx, dead, 0); ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x19d5fd0))(ctx, cmgr, 0, 0); step++; }
+}
 static uint64_t look[2];                                    /* a component that has not started yet, and one that has */
 static void coop(void) {                                     /* what the game would call by itself */
     static uint64_t head; if (!asked || !same[T_HEAD]) return;
@@ -297,6 +317,7 @@ static void coop(void) {                                     /* what the game wo
     uint32_t which = 4 + (calls & 1); memcpy((void *)(uintptr_t)(act + 0x70), &which, 4); w64(act + 0x20, 0);
     ((void (*)(void *, uint64_t))(void *)(g + 0x23e3620))(ctx, act);
     if (equipped) shoot(head);
+    if (equipped && calls > 2200 && region_w < 1) enemies(head);
     shapes();
     static uint64_t box, id; if (!box && equipped) {                     /* the inventories of player 2 come and go */
         box = obj(T_CASE, 0x200); id = obj(T_ID, 0x100); w64(box + 0x58, shared(T_P2));
@@ -362,7 +383,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
