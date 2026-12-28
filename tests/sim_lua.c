@@ -170,7 +170,8 @@ static uint64_t f_devs(void *c, uint64_t s, uint64_t u) { (void)c; (void)s; retu
 static uint64_t f_dev(void *c, uint64_t l) { (void)c; return devs[l == dlist[1]]; }
 static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == devs[1]]; }
 static uint64_t f_link(void *c, uint64_t s, uint64_t u, uint64_t p) { (void)c; (void)s; given_to[u & 1] = p; return 1; }
-static uint64_t f_button(void) { return calls % 250 > 200 ? 8 | 32 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
+static uint64_t hpp2;
+static uint64_t f_button(void) { int down = hp[1] == 1 || (hpp2 && ((int *)(uintptr_t)hpp2)[5] == 1), k = down && strcmp(mode, "grab") ? 32 : 0; return k ? k : down ? 0 : calls % 250 > 200 ? 8 | 32 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
 static uint64_t cmd[2], keys;
 static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t last) { (void)c; if (k != keys || d != devs[1] || given_to[1] != pad[1] || to != cmd[1] || (last & 1)) { puts("WRONG CONTROLLER"); bad++; } return 0; }
 /* menus: interface 9 is always open, 53 (pause) from time to time */

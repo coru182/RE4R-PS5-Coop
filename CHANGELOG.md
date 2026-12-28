@@ -18,4 +18,6 @@
 - `re4coop` 10: player 2 takes damage and has a health bar. Its health stops at 1, so the death of the game, which ends the game for both, never runs for it: it falls, and gets up with half its health when player 1 stays close for 2.5 seconds, or by itself with a quarter after 30. What player 1 heals is healed for both until player 2 can use its own items. The players do not hurt each other
 - `re4coop` 11: player 1 falls too, and player 2 lifts it, with the same times. The game only ends when both are down. Traps and falls still kill player 1, because nobody could reach it, and so does everything while player 2 is down or has no controller
 - `re4coop` 12: an enemy lets go of a player that falls while it is held; before, the grab went on without end, because the game waits for a death that no longer comes. When an enemy holds player 2, the button to break free is shown on its own half instead of the one of player 1, and both are kept where the grab began: on console they slid together across the map. A fallen player is reached from 3 metres
+- `re4coop` 13: a fallen player is lifted by holding the button next to it for 2 seconds. Being close was enough before, and players lifted each other without meaning to
+- `re4coop` 13: ammunition of player 2 on its half, in the gun and in its case
 - `re4lua`, a self test that puts everything back and detaches

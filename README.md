@@ -40,7 +40,10 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Player 2 takes damage, falls and is lifted by player 1 | Works on console |
 | Player 1 falls and is lifted by player 2 | Works on console |
 | The game ends with both players down | Not yet tested on console |
-| Grabs: player 2 breaks free with its own button, and an enemy lets go of a fallen player | Version 12, not yet tested on console |
+| An enemy lets go of a player that falls while held | Works on console |
+| Player 2 breaks free of a grab with its own button | Not yet tested on console |
+| Lifting by holding the button | Version 13, not yet tested on console |
+| Ammunition of player 2 on screen | Version 13, not yet tested on console |
 
 ## Requirements
 

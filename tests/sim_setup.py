@@ -54,5 +54,6 @@ X=[c(GO+'create(System.String, via.Folder)','d'),c(GO+'createComponent(System.Ty
  c('chainsaw.InteractTriggerKey::getIconPos(via.GameObject, chainsaw.collision.GimmickSensorUserData)','l',29),o('chainsaw.InteractTrigger::get_Owner()','via.GameObject'),
  c('chainsaw.HitController.DamageInfo::get_AttackOwnerObject()','l',30),
  c(C+'setTransform(via.vec3, via.Quaternion)','l',32),c('chainsaw.EnemyBodyUpdater::get_Context()','l',33),
+ v('chainsaw.WeaponItem::get_CurrentAmmoMax()',9),v('chainsaw.WeaponItem::get_CurrentAmmoCount()',7),v('chainsaw.CsInventoryController::getItemCountSum(chainsaw.ItemID)',21),o('chainsaw.CsInventoryController::getEquippedWeapon(chainsaw.EquipType)','chainsaw.WeaponItem'),
  v('chainsaw.OptionManager::getCurrentOptionValue(chainsaw.option.OptionID)',0)]
 print('COOP='+','.join(L+X))

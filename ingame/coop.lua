@@ -99,6 +99,7 @@ local function pads()
         if p.id == C.id1 then one = p elseif not two or p.id == C.id2 then two = p end
     end
     C.pad = two and hold(two.pad) or nil
+    C.pad1 = one and hold(one.pad) or nil
     if not two then return end
     C.id2 = two.id
     if (C.links or 0) >= 6 then return end
@@ -1256,9 +1257,9 @@ local function stray()                          -- the game only loads the groun
 end
 ---------------------------------------------------------------- health of player 2
 -- Neither player reaches the game's own death while the other one stands: health stops at 1 and that player is out
--- of action until the other stays close for a moment, or until some time passes. With both down the game ends.
+-- of action until the other one, next to it, holds the button for a moment, or until some time passes. With both down the game ends.
 local HP, NO_DAMAGE, NO_DEATH = 0x14, 0x19, 0x1A        -- fields of chainsaw.HitPoint
-local LIFT, REACH, ALONE = 2.5, 3, 30                   -- seconds next to the other, metres, seconds until it gets up by itself
+local LIFT, REACH, ALONE = 2, 3, 30                     -- seconds holding the button, metres, seconds until it gets up by itself
 local DEAD_HEAD = 0x20                                  -- PlayerBehaviorTreeAction_MFSM_Base.HeadUpdater
 local NORMAL = 1                                        -- PlayerDefine.DeadType.Normal
 local hurt = { hits = 0, falls = 0, blocked = 0 }
@@ -1425,13 +1426,18 @@ local function track(me, c, dt)                 -- hits, falls and the moment of
     me.fatal = nil
     return hp
 end
+local function lifting(other)                   -- on purpose: just being near is not enough
+    if other == C.two then return C.using == true end
+    return C.pad1 ~= nil and (C.pad1:call("get_Button") or 0) & (C.use_bit or CROSS) ~= 0
+end
 local function wait_for_help(me, c, other, dt)
     me.down = C.n
     me.hp:write_byte(NO_DAMAGE, 1)
     if C.n % 30 == 0 then try("lie down", crouch, c, true) end
     me.t, me.close = me.t + dt, not apart()
-    if not me.close then me.near = max(0, me.near - dt)
-    elseif not other.held then me.near = me.near + dt end        -- held by an enemy: it waits
+    me.lifted = me.close and not other.held and lifting(other)
+    if me.lifted then me.near = me.near + dt
+    elseif not other.held then me.near = max(0, me.near - dt) end        -- held by an enemy: it waits
     if me.near >= LIFT then return get_up(me, c, 0.5, "lifted by " .. name(other)) end
     if me.t < ALONE then return end
     if me == C.two then try("bring", bring) end
@@ -1490,6 +1496,20 @@ local function bar(x, y, w, h, k, c)
     if k > 0 then draw.filled_rect(x, y, max(2, w * min(1, k)), h, c) end
 end
 local function centered(s, x, y) draw.text(s, x - imgui.calc_text_size(s).x / 2, y, 0xFFFFFFFF) end
+local function ammunition()                     -- of player 2: rounds in the gun and in its case
+    if not C.armed then return end
+    if C.n % 6 == 0 or not C.ammo then
+        local inv = C.p2:call("get_HeadUpdater"):call("get_InventoryController")
+        local w = inv and inv:call("getEquippedWeapon(chainsaw.EquipType)", 0)
+        if not w or (w:call("get_CurrentAmmoMax") or 0) <= 0 then C.ammo = "" return end
+        local now = string.format("%d / %d", w:call("get_CurrentAmmoCount") or 0, inv:call("getItemCountSum(chainsaw.ItemID)", w:call("get_CurrentAmmo")) or 0)
+        if now ~= C.ammo then C.ammo = now log.info("ammunition of player 2: " .. now) end
+    end
+    if not C.ammo or C.ammo == "" then return end
+    imgui.push_font_size(26)
+    draw.text(C.ammo, 1880 - imgui.calc_text_size(C.ammo).x, 984, C.ammo:sub(1, 2) == "0 " and 0xFF3030E0 or 0xFFFFFFFF)
+    imgui.pop_font_size()
+end
 local function health_bar()
     if not C.two.hp or not hurt.part or hurt.ending then return end
     if not hurt.drawn then hurt.drawn = true log.info("health bar of player 2 on screen") end
@@ -1508,8 +1528,13 @@ local function health_bar()
     local mine, yours = fallen * 960 - 480, other * 960 - 480           -- the middle of each half
     imgui.push_font_size(28)
     centered("You are down", mine, 640)
-    centered(me.close and "Player " .. other .. " is lifting you" or string.format("Player %d can lift you, or wait %d s", other, math.ceil(ALONE - me.t)), mine, 680)
-    centered(me.close and "Lifting player " .. fallen or "Player " .. fallen .. " is down: get close to lift", yours, 680)
+    centered(me.lifted and "Player " .. other .. " is lifting you" or string.format("Player %d can lift you, or wait %d s", other, math.ceil(ALONE - me.t)), mine, 680)
+    if me.close then
+        local text = (me.lifted and "Lifting player " or "Hold to lift player ") .. fallen
+        centered(text, yours + 16, 680)
+        local x = yours - imgui.calc_text_size(text).x / 2 - 4
+        plate(x, 696) cross(x, 696)
+    else centered("Player " .. fallen .. " is down: get close to lift", yours, 680) end
     imgui.pop_font_size()
     for x = 480, 1440, 960 do bar(x - 130, 725, 260, 8, me.near / LIFT, 0xFFF0F0F0) end
 end
@@ -1578,7 +1603,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     if cam.on and not cam.whole then try("interfaces", interfaces) end
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 12. Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 13. Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
@@ -1589,7 +1614,7 @@ re.on_frame(function()
     draw.text("P2" .. (C.pad and "" or "   (second controller missing)") .. (C.p2 and "" or "   (no character)"), 984, 24, 0xFF60FF60)
     imgui.pop_font_size()
     if not C.two.down then try("door icon", door_icon) end
-    if C.p2 then try("health bar", health_bar) end
+    if C.p2 then try("health bar", health_bar) try("ammunition", ammunition) end
     if C.aim and C.armed then                   -- where player 2 shoots: the middle of its half
         draw.filled_circle(1440, 540, 5, 0xA0000000)
         draw.filled_circle(1440, 540, 3, 0xFF60FF60)
