@@ -182,7 +182,15 @@ static uint64_t f_drop(void) {
     asked = 0; if (!strcmp(mode, "first")) { if (hp[1] || ((uint8_t *)hp)[9] || ((uint8_t *)hp)[10]) { puts("WRONG END"); bad++; } puts("player 1 is left to die"); }
     uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10); w64(arr + 0x20, cond); *cm_count = 1; return 0; }
 static uint64_t f_ctx(void) { return asked ? shared(T_P2) : 0; }
-static uint64_t f_comp(void *c, uint64_t go, uint64_t t) { (void)c; (void)go; uint64_t i; memcpy(&i, (void *)(uintptr_t)(t + 0xF0), 8); if (i >= N_TYPES) return 0; if (!comps[i]) comps[i] = obj((uint32_t)i, 0x1000); return comps[i]; }
+/* the second set of interface controllers: each one with one panel, and the table of the manager only changed for player 2 */
+static uint64_t f_case(void *c, uint64_t head); static uint64_t guim, first_table, panel_icon; static int lent;
+static uint64_t pooled(void) { uint64_t l = obj(T_POOL, 0x40), a = obj(T_ARR, 0x60), e = obj(T_POOLED, 0x40); *(uint32_t *)(uintptr_t)(a + 0x1C) = 1; w64(a + 0x20, e); w64(l + 0x10, a); *(uint32_t *)(uintptr_t)(l + 0x18) = 1; return l; }
+static uint64_t f_control(void *c, uint64_t d, uint64_t k) { (void)c; (void)d; static uint64_t all[3]; uint32_t i = (uint32_t)k % 3; if (!all[i]) { all[i] = obj(i ? i == 1 ? T_CTL2 : T_CTL3 : T_CTL1, 0x200); w64(all[i] + 0x88, pooled()); } return all[i]; }
+static void f_iconasked(void) { if (first_table && *(uint64_t *)(uintptr_t)(guim + 0x70) != first_table && !lent++) puts("the icon of player 2 is asked for with the second table"); }
+static void f_iconlate(void *c, uint64_t b) { (void)c; uint64_t o = *(uint64_t *)(uintptr_t)(b + 0x1E8); float *p = (float *)(uintptr_t)(o + 0x20); static int n; if (p[0] != 2.15f && !n++) printf("icon seen by camera 1 at %.1f %.1f %.1f\n", p[0], p[1], p[2]); }
+static uint64_t f_cases(void) { uint64_t i = obj(T_CASES, 0x40); w64(i + 0x10, f_case(0, shared(T_HEAD))); return i; }
+static uint64_t f_window(void *c, uint64_t m, uint64_t p) { (void)c; (void)m; printf("case asked for: type %u\n", *(uint32_t *)(uintptr_t)(p + 0x18)); return 1; }
+static uint64_t f_comp(void *c, uint64_t go, uint64_t t) { (void)c; (void)go; uint64_t i; memcpy(&i, (void *)(uintptr_t)(t + 0xF0), 8); if (i >= N_TYPES) return 0; if (!comps[i]) { comps[i] = obj((uint32_t)i, 0x1000); if (i == T_CTL1 || i == T_CTL2 || i == T_CTL3) { w64(comps[i] + 0x88, pooled()); *(uint8_t *)(uintptr_t)(comps[i] + 0x50) = 1; } } return comps[i]; }
 static uint64_t f_vec(float *o, void *c, uint64_t t) { (void)c; (void)t; o[0] = .3f; o[1] = .9f; return A(o); }
 /* two controllers, 28 and 29; the game gives the first one to user 0 and nothing to user 1 */
 static uint64_t pad[2], dlist[2], devs[2], given_to[2];
@@ -193,7 +201,7 @@ static uint64_t f_dev(void *c, uint64_t l) { (void)c; return devs[l == dlist[1]]
 static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == devs[1]]; }
 static uint64_t f_link(void *c, uint64_t s, uint64_t u, uint64_t p) { (void)c; (void)s; given_to[u & 1] = p; return 1; }
 static uint64_t hpp2;
-static uint64_t f_button(void) { int down = hp[1] == 1 || (hpp2 && ((int *)(uintptr_t)hpp2)[5] == 1), k = down && strcmp(mode, "grab") ? 32 : 0; if (casting() && calls > 2600 && calls < 3400) return 4096 | 8192; if (!strcmp(mode, "melee") && hpp2 && ((int *)(uintptr_t)hpp2)[5] == 500) return 16; return k ? k : down ? 0 : calls % 250 > 200 ? 8 | 32 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
+static uint64_t f_button(void) { int down = hp[1] == 1 || (hpp2 && ((int *)(uintptr_t)hpp2)[5] == 1), k = down && strcmp(mode, "grab") ? 32 : 0; if (casting() && calls > 2600 && calls < 3400) return 4096 | 8192; if (!strcmp(mode, "twin")) return calls % 300 > 285 ? 16 : 0; if (!strcmp(mode, "melee") && hpp2 && ((int *)(uintptr_t)hpp2)[5] == 500) return 16; return k ? k : down ? 0 : calls % 250 > 200 ? 8 | 32 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
 static uint64_t cmd[2], keys;
 static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t last) { (void)c; if (k != keys || d != devs[1] || given_to[1] != pad[1] || to != cmd[1] || (last & 1)) { puts("WRONG CONTROLLER"); bad++; } return 0; }
 /* menus: interface 9 is always open, 53 (pause) from time to time */
@@ -439,7 +447,7 @@ static void feel(void) {
     }
     if (n == 40) {                              /* one of nobody, one of player 2, and one of a recording */
         void (*sound)(void *, uint64_t, uint64_t) = (void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x3a837f0);
-        w64(info + 0xB0, obj(T_GO, 0x100)); sound(ctx, shaker, info);
+        uint64_t other = obj(T_GO, 0x100); w64(other + 0x20, 1); w64(other + 0x30, *(uint64_t *)(uintptr_t)(the_go + 0x30)); w64(info + 0xB0, other); sound(ctx, shaker, info);
         w64(info + 0xB0, the_go); sound(ctx, shaker, info);
         ((void (*)(void *, uint64_t))(void *)(g + 0x60aaf80))(ctx, info);
         ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x60bc200))(ctx, vibs, call);
@@ -477,6 +485,14 @@ static void enemies(uint64_t head) {
     static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "mortal")) step = 8; if (!step && !strcmp(mode, "sawn")) step = 12; if (casting()) { static int n; if (n++ == 100) { ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x874910))(ctx, cmgr, obj(T_SAVED, 0x40)); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x2111ba0))(ctx, cmgr, obj(T_LOADED, 0x40)); } return; } if (!step && !strcmp(mode, "first")) step = 20;
     if (arming()) { arms(); return; }
     if (!strcmp(mode, "signs")) { signs(); return; }
+    if (!strcmp(mode, "twin")) {
+        static uint64_t o, icon; if (!o) o = obj(T_OBSERVER, 0x100);
+        ((void (*)(void *, uint64_t, float))(void *)(g + 0x4f57df0))(ctx, o, 0.016f);
+        if (*(uint64_t *)(uintptr_t)(guim + 0x70) != first_table) { puts("WRONG TABLE LEFT IN PLACE"); bad++; }
+        if (!icon && panel_icon) { icon = panel_icon; uint64_t q = obj(T_ICONP, 0x60); float *p = (float *)(uintptr_t)(q + 0x20); p[0] = 2.15f; p[1] = -1.4f; p[2] = 23; w64(icon + 0x1E8, q); *(uint32_t *)(uintptr_t)(icon + 0x8C) = 2; w64(icon + 0xB0, obj(T_PLATE, 0x200)); }
+        if (icon) { ((void (*)(void *, uint64_t))(void *)(g + 0x2a8ffc0))(ctx, icon); float *p = (float *)(uintptr_t)(*(uint64_t *)(uintptr_t)(icon + 0x1E8) + 0x20); if (p[0] != 2.15f || p[1] != -1.4f || p[2] != 23) { puts("WRONG PLACE LEFT IN THE ICON"); bad++; } }
+        return;
+    }
     if (!strcmp(mode, "feel")) { feel(); return; }
     if (!strcmp(mode, "melee")) { kick(head); pick(); return; }
     if (!strcmp(mode, "grab")) { if (calls > 2420) grabbed(head); return; }
@@ -568,7 +584,9 @@ static void redirect(uint8_t *mt) {
         if (sscanf(f, "%u:%c%u", &m, &k, &v) != 3) break;
         uint64_t x = k == 'o' ? v == T_GO ? the_go : obj(v, 0x1000) : v; void *at = made;
         if (k == 'a') { x = obj(T_ARR, 0x40); w64(x + 0x10, A(types_at) + v * 0x48ull); w64(x + 0x18, 1ull << 32); w64(x + 0x20, obj(v, 0x1000)); }   /* one-element list */
+        if (k == 'a' && v == T_FICON) panel_icon = *(uint64_t *)(uintptr_t)(x + 0x20);
         if (k == 'o' && v == T_CAMERA) eye = x;
+        if (k == 'o' && v == T_GUIM) { guim = x; if (!strcmp(mode, "twin")) w64(x + 0x70, first_table = obj(T_TABLE, 0x80)); }
         if (k == 'o' && v == T_COLOR) w64(x + 0x18, obj(v, 0x100));
         if (k == 's') x = shared(v);
         if (k == 'd') x = obj(T_GO, 0x100);                  /* an object of its own */
@@ -578,7 +596,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_cases, f_window}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
@@ -590,7 +608,7 @@ static void redirect(uint8_t *mt) {
         point(mt, m, at);
     }
     if (the_go) {                                            /* the ones the script hooks and that need more of the game than there is here */
-        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x60bc200, f_nothing}, {0x43f2c30, f_nothing}};
+        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x60bc200, f_nothing}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}};
         for (unsigned i = 0; i < sizeof own / sizeof *own; i++) {
             uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
             memcpy(code + 10, &own[i].to, 8); memcpy(g + own[i].at, code, sizeof code);
@@ -609,8 +627,9 @@ static void load_live(const char *p) {
     for (unsigned o = 0x58; o <= 0xE0; o += 8) { uint64_t v; memcpy(&v, t + o, 8); if (v >= h.tdb) { v -= h.tdb; memcpy(t + o, &v, 8); } }
     uint64_t mo, to; memcpy(&mo, t + 0x70, 8); memcpy(&to, t + 0x60, 8);
     for (uint32_t i = 0; i < N_TYPES; i++) memset(t + to + i * 0x48ull + 0x40, 0, 8);
-    for (int i = 0; i < 2; i++) {                            /* where the fields of these two start, as the running game knows it */
-        int32_t *vt = calloc(8, 8); vt[6] = 0x10; uint64_t v = A(vt + 8); memcpy(t + to + (i ? T_SLOT : T_SAVE) * 0x48ull + 0x40, &v, 8);
+    static const uint32_t start[][2] = {{T_SAVE, 0x10}, {T_SLOT, 0x10}, {T_POOLED, 0x10}, {T_WINDOW, 0x10}, {T_CONTROL, 0x50}};
+    for (unsigned i = 0; i < sizeof start / sizeof *start; i++) {                            /* where the fields of these start, as the running game knows it */
+        int32_t *vt = calloc(8, 8); vt[6] = (int32_t)start[i][1]; uint64_t v = A(vt + 8); memcpy(t + to + start[i][0] * 0x48ull + 0x40, &v, 8);
     }
     objects();
     redirect(t + mo);

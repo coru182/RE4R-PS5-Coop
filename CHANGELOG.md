@@ -2,6 +2,14 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 23
+
+- Player 2 uses the interface of the game: health, ammunition, knife, the cross of weapon shortcuts, the button over things with the name of the item, the line that says what was picked up, the reticle and the warnings. The game keeps one controller for each kind of interface; a second set is made for player 2 and drawn on the output of its camera. What was drawn before stays for each piece until its original has been seen working. If the game closes while the set is being made, it is left out the next time
+- Player 2 opens its own case with a short press of Triangle, in the inventory of the game and in full screen. Holding it still heals
+- Player 2 can use ladders, chests, boxes, lockers and the places where one jumps or climbs
+- Both halves have the same light. Camera 2 was missing settings such as automatic exposure and vignetting, and kept the color correction it had when it was made. Everything is now followed
+- The report tells which way the vibration of the game comes: that of player 2 did not reach its controller in version 22
+
 ## 22
 
 - The D-pad of each player changes its own weapons, and the list of shortcuts on the half of player 1 follows player 1 again. The game looks for the player of its interface by the kind of character and keeps the last one that matches, which was player 2

@@ -80,8 +80,13 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | The game ending with both players down | Not yet tested on console |
 | Kicks for player 2 | Works on console; easier from version 21, not yet tested on console |
 | Warning to stop an attack with the knife, for player 2 | Shown on console |
-| Each player changing weapons with its own D-pad | Fixed in version 22, not yet tested on console |
-| Adaptive triggers and vibration for player 2 | From version 22, not yet tested on console; the speaker of the controller is missing |
+| Each player changing weapons with its own D-pad | Works on console |
+| Ladders, chests and boxes for player 2 | From version 23, not yet tested on console |
+| Interface of the game on the half of player 2 | From version 23, not yet tested on console |
+| Player 2 opening its own case | From version 23, not yet tested on console |
+| Same light and color on both halves | From version 23, not yet tested on console |
+| Adaptive triggers for player 2 | Set on console, feel not confirmed |
+| Vibration and speaker of the controller for player 2 | Missing |
 | Reticle of player 2, and arms that follow its camera | Works on console |
 | Panel of player 2 with health, weapon and ammunition | Works on console |
 | Deadly hits on player 2 not ending the game | Works on console; the chainsaw enemy goes on. A crash that could follow is fixed in version 21, not yet tested on console |
@@ -124,6 +129,7 @@ Player 2 uses the game's own controls, plus:
 | Bring player 2 next to player 1 and, until it has picked something up, fill its case again | Player 2 | **L3 + R3** |
 | Change how player 2 looks | Player 2 | Hold **L3 + R3** for 2 seconds |
 | Heal | Player 2 | Hold **Triangle** |
+| Open its case | Player 2 | Press **Triangle** |
 | Lift the other player | Either | Hold **Cross** next to it |
 
 ## Troubleshooting

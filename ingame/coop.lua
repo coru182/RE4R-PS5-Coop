@@ -102,7 +102,7 @@ local function pads()
     C.pad1 = one and hold(one.pad) or nil
     if not two then return end
     C.id2 = two.id
-    if (C.links or 0) >= 6 then return end
+    if (C.links or 0) >= 6 or C.bag.on then return end
     if n2 == 0 then
         if C.made then return end
         C.made = true
@@ -672,6 +672,7 @@ local seen = 0
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerGuiObserver.Observer"):get_method("onLateUpdate"), function(args)
     local st = thread.get_hook_storage()
     st.kind = nil
+    C.twin.main = sdk.to_int64(args[1])         -- the interface of the game is handled on this thread
     if not C.p2 then return end
     local o = sdk.to_managed_object(args[2])
     if not o or o:read_dword(PHASE) ~= SETUP then return end
@@ -782,6 +783,7 @@ end
 sdk.hook(VIB:get_method(VIB_TRIGGER), function(args)
     local st = thread.get_hook_storage()
     st.was = nil
+    feel.all = (feel.all or 0) + 1
     if not feel.on or not C.pad then return end
     st.m, st.was = sdk.to_managed_object(args[2]), {}
     entries(st.m, function(e) st.was[e] = true end)
@@ -806,10 +808,20 @@ local function source(p)                        -- the object that makes a sound
     local go = i and i:read_qword(OBJECT) or 0
     return go ~= 0 and sdk.to_managed_object(sdk.to_ptr(go)) or nil, i
 end
+function feel.tell(what, p)                     -- for the report: which way the vibration of this game comes
+    feel.ways = feel.ways or {}
+    feel.ways[what] = (feel.ways[what] or 0) + 1
+    if feel.ways[what] > 12 then return end
+    pcall(function()
+        local go = source(p)
+        log.info(string.format("vibration %s: %s, of player 2 %s", what, go and tostring(go:call("get_Name")) or "nothing", tostring(go and owned(go))))
+    end)
+end
 sdk.hook(sdk.find_type_definition("soundlib.SoundVibrationBehavior"):get_method("vibrationByTrigger"), function(args)
     local st = thread.get_hook_storage()
     st.mine = nil
     if not C.p2 or not C.pad then return end
+    feel.tell("asked by a sound", args[3])
     local ok, r = pcall(function() local go = source(args[3]) return go and owned(go) end)
     if ok and r then st.mine, feel.on = true, true end
 end, function(ret)
@@ -822,6 +834,7 @@ sdk.hook(sdk.find_type_definition("soundlib.SoundManager"):get_method("postReque
     local st = thread.get_hook_storage()
     st.i = nil
     if not C.p2 or not C.pad then return end
+    feel.posts = (feel.posts or 0) + 1
     local ok, r, i = pcall(function() local go, i = source(args[2]) return go and owned(go), i end)
     if ok and r then st.i = i end
 end, function(ret)
@@ -830,6 +843,7 @@ end, function(ret)
     return ret
 end)
 sdk.hook(VIB:get_method("onWwiseDurationCallback"), function(args)
+    feel.calls = (feel.calls or 0) + 1
     if not next(feel.ids) then return end
     local i = sdk.to_managed_object(args[3])
     if not i or not feel.ids[i:call("get_GameObjId")] then return end
@@ -860,7 +874,7 @@ function feel.step()
         end
     end
 end
-function feel.report() return string.format("vibrations %d, of recordings %d, controller %s", feel.shakes, feel.fine or 0, tostring(feel.pad)) end
+function feel.report() return string.format("vibrations %d, of recordings %d, controller %s; the game: %d vibrations, %d recordings started, %d sounds", feel.shakes, feel.fine or 0, tostring(feel.pad), feel.all or 0, feel.calls or 0, feel.posts or 0) end
 end
 
 ---------------------------------------------------------------- what the script itself reads from the second controller
@@ -899,7 +913,10 @@ local function control()
     if b & PAD.TRIANGLE ~= 0 and C.p2 and C.armed and C.play and not C.menu then       -- half a second, so that it is never by accident
         C.cure = C.cure or os.clock()
         if C.cure > 0 and os.clock() - C.cure > 0.5 then C.cure = -1 try("healing", C.heal) end
-    else C.cure = nil end
+    else
+        if (C.cure or 0) > 0 and os.clock() - C.cure < 0.35 then try("inventory of player 2", C.bag.open) end      -- a short press, as for player 1
+        C.cure = nil
+    end
     if C.p2 and C.aim and down & PAD.R2 ~= 0 then C.pull = C.n + 6 end
     if C.pull and C.n >= C.pull then C.pull = nil if C.p2 then try("trigger", trigger) end end
 end
@@ -914,6 +931,7 @@ local function plain(t)
     local p = t:get_parent_type()
     return p ~= nil and p:get_full_name() == "System.Enum"
 end
+local TEMPORAL = { setTemporalAA = true, setTemporalAAAlgorithm = true, setNeighborhoodClamp = true }      -- each camera keeps its own history
 local LISTS = {}
 local function settings(td)                     -- get_X and set_X pairs of a type and its parents, looked up once
     local key = td:get_full_name()
@@ -923,15 +941,15 @@ local function settings(td)                     -- get_X and set_X pairs of a ty
         local get = {}
         for _, m in ipairs(td:get_methods()) do
             local n = m:get_name()
-            if n:sub(1, 4) == "get_" and m:get_num_params() == 0 then get[n:sub(5)] = m end
+            if n:find("^get_?%u") and m:get_num_params() == 0 then get[n:sub(4)] = m end
         end
         for _, m in ipairs(td:get_methods()) do
-            local n = m:get_name()
-            local g = n:sub(1, 4) == "set_" and m:get_num_params() == 1 and get[n:sub(5)]
+            local n = m:get_name()             -- some, like the automatic exposure, are written without the underscore
+            local g = n:find("^set_?%u") and not TEMPORAL[n] and m:get_num_params() == 1 and get[n:sub(4)]
             local t = g and m:get_param_types()[1]
             if t and plain(t) then
                 local tn = t:get_full_name()
-                out[#out + 1] = { g, m, tn:find("ResourceHolder$") and "resource" or not tn:find("^via%.vec") and tn ~= "via.Color", n:sub(5) }
+                out[#out + 1] = { g, m, tn:find("ResourceHolder$") and "resource" or tn:find("^via%.vec") and "vec" or tn == "via.Color" and "color" or true, (n:gsub("^set_?", "")) }
             end
         end
         td = td:get_parent_type()
@@ -951,12 +969,29 @@ local function copy(from, to)                   -- copies the plain settings bet
     return k, bad
 end
 local function path(r) return r and tostring(r:call("get_ResourcePath")) or "" end
+local function linear(a, b, tell)               -- the steps of the color correction; they change while the game blends two looks
+    local n = a:call("get_LinearParamsCount")
+    if tell then log.info("linear color steps: " .. tostring(n)) end
+    if not n or n <= 0 or n > 8 then return end
+    if b:call("get_LinearParamsCount") ~= n then b:call("set_LinearParamsCount", n) end
+    for i = 0, n - 1 do
+        local v = a:call("getLinearParamsAt(System.UInt32)", i)
+        if v then b:call("setLinearParamsAt(System.UInt32, via.render.ColorCorrectLinearParams)", i, v) end
+    end
+end
+local function apart(v, w)                      -- two vectors that are not the same
+    for _, k in ipairs({ "x", "y", "z", "w" }) do
+        local ok, p, q = pcall(function() return v[k], w[k] end)
+        if ok and p ~= nil and q ~= nil and p ~= q then return true end
+    end
+end
 local function follow(from, to)                 -- the game changes exposure and color from place to place: pass on what changed
+    if from:get_type_definition():get_full_name() == "via.render.LDRColorCorrect" then linear(from, to) end
     for _, a in ipairs(settings(from:get_type_definition())) do
-        if a[3] then
+        if a[3] ~= "color" then
             local v, w = a[1]:call(from), a[1]:call(to)
             local new = v ~= w
-            if a[3] == "resource" then new = v ~= nil and path(v) ~= path(w) end
+            if a[3] == "resource" then new = v ~= nil and path(v) ~= path(w) elseif a[3] == "vec" then new = v ~= nil and w ~= nil and apart(v, w) end
             if v ~= nil and new then
                 a[2]:call(to, v)
                 C.follows = (C.follows or 0) + 1
@@ -971,17 +1006,7 @@ local function color(from, to)                  -- the color grading hangs from 
     log.info(string.format("camera 2: color correction, %d settings, %d failed", copy(a, b)))
     log.info(string.format("color: on %s, tables %s | %s | %s, blend %s, %s", tostring(a:call("get_Enabled")), path(a:call("get_ColorCube0")), path(a:call("get_ColorCube1")), path(a:call("get_ColorCube2")),
         tostring(a:call("get_ColorCubeBlendRate")), tostring(a:call("get_BlendRate"))))
-    try("linear color", function()
-        local n = a:call("get_LinearParamsCount")
-        log.info("linear color steps: " .. tostring(n))
-        if n > 0 and n <= 8 then
-            b:call("set_LinearParamsCount", n)
-            for i = 0, n - 1 do
-                local v = a:call("getLinearParamsAt(System.UInt32)", i)
-                if v then b:call("setLinearParamsAt(System.UInt32, via.render.ColorCorrectLinearParams)", i, v) end
-            end
-        end
-    end)
+    try("linear color", linear, a, b, true)
     return a:add_ref(), b:add_ref()
 end
 -- Ray tracing does not support two cameras: each component updates the same character skins from its own
@@ -1036,7 +1061,8 @@ local function build(mgo, mcam)
             try("camera 2, " .. s, function()
                 local y = go:call("createComponent(System.Type)", sdk.typeof(n))
                 if y then log.info(string.format("camera 2: %s, %d settings, %d failed", s, copy(x, y))) end
-                if y and s == "ToneMapping" then cam.same[#cam.same + 1] = { x:add_ref(), y:add_ref() } end
+                if y and s ~= "DepthOfField" and s ~= "MotionBlur" then cam.same[#cam.same + 1] = { x:add_ref(), y:add_ref() } end
+                if y and s == "ToneMapping" then cam.tone = { x:add_ref(), y:add_ref() } end
                 if y and s == "LDRPostProcess" then
                     local a, b = color(x, y)
                     if a then cam.same[#cam.same + 1] = { a, b } end
@@ -1310,7 +1336,7 @@ local function interfaces()                     -- every frame while the screen 
         hud.order = {}
         for _, g in ipairs(all and all:get_elements() or {}) do
             local id = g:call("get_RenderOutputID")
-            if id == 1 or id == 31 or g:call("get_RenderTarget") ~= nil then
+            if id == 1 or id == 2 and not tostring(g:call("get_GameObject"):call("get_Name")):find("^re4coop_ps5") or id == 31 or g:call("get_RenderTarget") ~= nil then
                 local a = addr(g)
                 list[a] = hud.list[a] or { g = hold(g) }
                 hud.order[#hud.order + 1] = list[a]
@@ -1557,8 +1583,8 @@ end
 
 ---------------------------------------------------------------- doors for player 2
 -- The game keeps one list of things to interact with for each player, but files player 2 with the allies, has no button
--- for it and draws no icon for a character without a camera of its own. Only doors and
--- loose items are allowed for now; the rest was made for player 1 alone.
+-- for it and draws no icon for a character without a camera of its own. Doors,
+-- loose items, ladders, chests and furniture are allowed; puzzles, shops and typewriters were made for player 1 alone.
 local WORK_BODY, WORK_KEY = 0x30, 0x70          -- InteractTriggerKey.WorkKey: who is there, and the trigger
 local WORK_AREA = 0x28                          -- and the area of the trigger that was reached
 local KEY_SET, KEY_KIND, KEY_CHECK = 0x14C, 0x150, 0xA0         -- InteractTriggerKey._InputKey (has value, then the value), KeyCheck
@@ -1570,6 +1596,13 @@ local function of_p2(p)                         -- the entry, if it belongs to p
     return w and w:read_qword(WORK_BODY) == C.body and w or nil
 end
 local function key_kind(k) return k:read_byte(KEY_SET) ~= 0 and k:read_dword(KEY_KIND) or INTERACT end
+use.MORE = { "GmUprightLadder", "GmLadder", "GmLowChest", "GmOpenBox", "GmItemBox", "GmSmoothWoodBox", "GmGrateBox", "GmShelves", "GmDumpster", "GmLocker", "GmTerrainActBase" }
+function use.other(go)                          -- ladders, chests and furniture that opens: the game asks nothing of player 1 there
+    for _, t in ipairs(use.MORE) do
+        local x = sdk.find_type_definition("chainsaw." .. t) and comp(go, "chainsaw." .. t)
+        if x then return x end
+    end
+end
 local function door_of(k)                       -- what the trigger belongs to, looked up when it changes
     local a = addr(k)
     if use.key == a and C.n - use.at < 60 then use.at = C.n return use.door end
@@ -1579,11 +1612,12 @@ local function door_of(k)                       -- what the trigger belongs to, 
     local d = go and comp(go, "chainsaw.GmDoorBase")
     local it = go and not d and comp(go, "chainsaw.DropItem")
     use.item = it and hold(it) or nil
-    use.door = (d ~= nil or it ~= nil) and kind == "chainsaw.InteractTriggerKey"
+    local more = go and not d and not it and use.other(go)
+    use.door = (d ~= nil or it ~= nil or more) and kind == "chainsaw.InteractTriggerKey" or false
     local name = (go and tostring(go:call("get_Name")) or "?") .. ", " .. kind
     if not use.seen[name] and use.logged < 60 then
         use.seen[name], use.logged = true, use.logged + 1
-        log.info(string.format("player 2 is next to %s: %s, check %d, key %d", name, d and d:get_type_definition():get_full_name() or it and "an item" or "not a door", k:read_dword(KEY_CHECK), key_kind(k)))
+        log.info(string.format("player 2 is next to %s: %s, check %d, key %d", name, d and d:get_type_definition():get_full_name() or it and "an item" or more and more:get_type_definition():get_full_name() or "something it cannot use yet", k:read_dword(KEY_CHECK), key_kind(k)))
     end
     return use.door
 end
@@ -1626,6 +1660,7 @@ local function near(w)                          -- remembers where the icon goes
     if p then C.icon = { x = p.x, y = p.y, z = p.z, n = C.n, stick = by_stick(k) } end
     return true, k
 end
+function use.known(w) local k = node(w, WORK_KEY) return k and door_of(k) end
 local function wants(w)                         -- the button of player 2 instead of the one of player 1
     local ok, k = near(w)
     if not ok or not cam.on or C.menu or not C.play then return false end
@@ -1642,7 +1677,7 @@ local function wants(w)                         -- the button of player 2 instea
     if not go then return false end
     C.press, C.press_t, use.last = nil, nil, t
     use.done = use.done + 1
-    if use.done <= 30 then log.info(string.format("player 2 uses the %s %s: %s, running %s", use.item and "item" or "door", tostring(k:call("get_Owner"):call("get_Name")), how, tostring(C.p2:call("get_IsRun")))) end
+    if use.done <= 30 then log.info(string.format("player 2 uses the %s %s: %s, running %s", use.item and "item" or "door or object", tostring(k:call("get_Owner"):call("get_Name")), how, tostring(C.p2:call("get_IsRun")))) end
     return true
 end
 local INTERACTIONS, WORK = sdk.find_type_definition("chainsaw.InteractManager"), sdk.find_type_definition("chainsaw.InteractTriggerKey.WorkKey")
@@ -1684,11 +1719,18 @@ end, function(ret)
 end)
 for _, m in ipairs({ "requestDrawKeyIcon", "requestDrawNoticeIcon" }) do
     sdk.hook(WORK:get_method(m), function(args)
+        local st = thread.get_hook_storage()
+        st.wrapped = nil
         local w = of_p2(args[2])
         if not w then return end
-        if m == "requestDrawKeyIcon" then try("icon", near, w) end
+        local ok = try("icon", m == "requestDrawKeyIcon" and near or use.known, w)
+        if ok and C.twin.usable(44) and cam.on and not C.menu and C.play and C.twin.enter(sdk.to_int64(args[1])) then st.wrapped = true return end
         return sdk.PreHookResult.SKIP_ORIGINAL
-    end, nil)
+    end, function(ret)
+        local st = thread.get_hook_storage()
+        if st.wrapped then st.wrapped = nil C.twin.leave() end
+        return ret
+    end)
 end
 sdk.hook(sdk.find_type_definition("chainsaw.GmDoorBase"):get_method("onStartOpen"), function(args)
     if not C.p1 or not C.p2 or (use.opens or 0) >= 40 then return end                -- for the report
@@ -1719,7 +1761,7 @@ local function project(p)                        -- where camera 2 sees a point,
 end
 local function door_icon()                      -- the button over the door, on the half of player 2
     local i = C.icon
-    if not i or C.n - i.n > 4 then return end
+    if not i or C.n - i.n > 4 or C.twin.on(44) then return end
     local sx, sy, depth = project(i)
     if not sx then return end
     if not use.shown then use.shown = true log.info(string.format("door icon of player 2 at %.0f %.0f, %.1f m away", sx, sy, depth)) end
@@ -1756,7 +1798,7 @@ function loot.take(drop, id)                    -- true if it was settled here
         drop:call("addCount", -n, true)         -- only what fitted; the rest stays there
         loot.taken = loot.taken + 1
         C.found = true
-        loot.note(name .. " +" .. n)
+        if not C.twin.got(id, n) or not C.twin.on(21) then loot.note(name .. " +" .. n) end
     else loot.note("No room in the case") end
     if loot.taken <= 60 then log.info(string.format("player 2 picks up item %d (%s): %d of %d, carries %d", id, name, n, left, had + max(n, 0))) end
     return true
@@ -2109,8 +2151,16 @@ end, function(ret)
 end)
 -- The game would draw the button with the camera of player 1, on the wrong half.
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerTargetSelector"):get_method("openGui"), function(args)
-    if own_selector(args[2]) then return sdk.PreHookResult.SKIP_ORIGINAL end
-end, nil)
+    local st = thread.get_hook_storage()
+    st.wrapped = nil
+    if not own_selector(args[2]) then return end
+    if C.twin.usable(87) and cam.on and not C.menu and C.twin.enter(sdk.to_int64(args[1])) then st.wrapped = true return end
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if st.wrapped then st.wrapped = nil C.twin.leave() end
+    return ret
+end)
 for _, m in ipairs({ "requestFatal", "requestStompFatal", "requestKnifeFatal" }) do        -- for the report
     sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method(m), function(args)
         thread.get_hook_storage().go = C.head ~= nil and sdk.to_int64(args[2]) == C.head
@@ -2136,6 +2186,7 @@ function melee.draw()
     local pressed = C.pad and (C.pad:call("get_Button") or 0) & PAD.R2 ~= 0
     if pressed and not melee.held and melee.offers <= 40 then log.info("melee of player 2: button pressed for " .. m[2]) end
     melee.held = pressed
+    if C.twin.on(87) then return end
     local x, y = project({ x = b.x, y = b.y + m[3], z = b.z })
     if not x then return end
     imgui.push_font_size(20)
@@ -2175,6 +2226,7 @@ local function info(o, i)
     if p and p:read_byte(ON) ~= 0 then return p:read_byte(LARGE) ~= 0 and 2 or 1 end
 end
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign.ActionSignGuiUnit"):get_method("update"), function(args)
+    thread.get_hook_storage().wrapped = nil
     local u = sdk.to_managed_object(args[2])
     local o = u and u:read_qword(OWNER) or 0
     if not own(o) then return end
@@ -2187,8 +2239,13 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign.ActionSignGuiUn
         end
         sign.n, sign.parry, sign.avoid = C.n, parry, avoid
     end
+    if C.twin.usable(101) and C.twin.usable(100) and cam.on and not C.menu and C.twin.enter(sdk.to_int64(args[1])) then thread.get_hook_storage().wrapped = true return end
     return sdk.PreHookResult.SKIP_ORIGINAL
-end, nil)
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if st.wrapped then st.wrapped = nil C.twin.leave() end
+    return ret
+end)
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign"):get_method("onHitParry"), function(args)
     thread.get_hook_storage().mine = own(sdk.to_int64(args[2]))
 end, function(ret)
@@ -2200,6 +2257,7 @@ function sign.draw()
     local key, what = "L1", "Knife"
     if not sign.parry then key, what = "O", "Dodge" end
     local big = (sign.parry or sign.avoid) == 2
+    if C.twin.on(big and 101 or 100) then return end
     local size = big and 34 or 26
     local w, h, x, y = size * 2.1, size * 1.5, 1440, 690
     local beat = (os.clock() - sign.t) * 2.5 % 1
@@ -2709,11 +2767,21 @@ end
 function ring.set(o)
     sdk.find_type_definition("chainsaw.gui.GuiPlayObjectExtension"):get_method("setItemIcon_uvs2030"):call(nil, o, ring.item, ring.parts)
 end
+function ring.heal(X, Y)                        -- hold the triangle to heal
+    if not ring.cure or C.two.down then return end
+    imgui.push_font_size(18)
+    local x = X - 62 - imgui.calc_text_size("Heal").x
+    draw.filled_circle(x - 14, Y, 11, 0xC0202020)
+    for i = 0, 10 do draw.filled_rect(x - 14 - i * 0.6, Y - 7 + i, i * 1.2 + 1, 1, 0xFFA0D860) end
+    draw.text("Heal", x, Y - 9, 0xFFFFFFFF)
+    imgui.pop_font_size()
+end
 function ring.draw(part, flash)
     if C.n % 6 == 0 or ring.item == nil then
         try("panel", ring.update, C.armed and C.p2:call("get_HeadUpdater"):call("get_InventoryController") or nil)
     end
     local X, Y = ring.X, ring.Y
+    if C.twin.on(93, 77) then return ring.heal(X, Y) end
     local a = math.floor(max(0, min(1, part)) * 67.5 + 0.5) * 2
     if part > 0 and a == 0 then a = 2 end
     local vital = C.p2:call("get_HitPointVital") or 0          -- 0 fine, 1 caution, 2 danger
@@ -2734,14 +2802,7 @@ function ring.draw(part, flash)
         draw.filled_rect(X - 29, Y - 20.4, 15.5, 1.4, 0x60808080)
         draw.filled_rect(X - 29, Y - 20.4, 15.5 * max(0, min(1, ring.blade)), 1.4, 0xE0E0E0E0)
     end
-    if ring.cure and not C.two.down then          -- hold the triangle to heal
-        imgui.push_font_size(18)
-        local x = X - 62 - imgui.calc_text_size("Heal").x
-        draw.filled_circle(x - 14, Y, 11, 0xC0202020)
-        for i = 0, 10 do draw.filled_rect(x - 14 - i * 0.6, Y - 7 + i, i * 1.2 + 1, 1, 0xFFA0D860) end
-        draw.text("Heal", x, Y - 9, 0xFFFFFFFF)
-        imgui.pop_font_size()
-    end
+    ring.heal(X, Y)
     if ring.mag then
         local s = tostring(ring.mag)
         imgui.push_font_size(14.5)
@@ -2780,7 +2841,487 @@ local function health_bar()
     imgui.pop_font_size()
     for x = 480, 1440, 960 do bar(x - 130, 725, 260, 8, me.near / LIFT, 0xFFF0F0F0) end
 end
+---------------------------------------------------------------- the game's own interface, a second time, for player 2
+-- The game keeps one controller for each kind of interface in a table, and each controller makes and feeds its panels.
+-- Here is a second table: the same, except for the kinds player 2 needs, which lead to controllers made here. Whatever
+-- the game does for player 2 is done with that table in place, so the panels are the ones of the game, filled by the
+-- game, and they are drawn on the output of camera 2. (A function of its own: Lua allows 200 local names in each.)
+;(function()
+local twin = { list = {}, bodies = {}, controllers = {}, seen = {}, depth = 0, logged = 0, state = "off" }
+C.twin = twin
+twin.TABLE = 0x70                               -- GuiManager._GuiControllerTableList
+twin.KINDS = { 93, 77, 103, 98, 44, 64, 20, 101, 102, 100, 87, 80, 21 }
+twin.NAMES = { [93] = "health", [77] = "ammunition", [103] = "knife", [98] = "weapon shortcuts", [44] = "icon", [64] = "item preview", [20] = "action guide", [101] = "large warning", [102] = "grapple warning",
+    [100] = "small warning", [87] = "melee", [80] = "reticle", [21] = "log" }
+twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x50, 0x8C
+twin.OPEN, twin.PLACE = 0x1E8, 0x20             -- FloatIconGuiBehavior._OpenParam, its WorldPos
+twin.CAMERA_OBJECT = 0x208                      -- StealthKillIconGuiBehavior._CameraGameObject
+twin.NEAR, twin.FAR = 0x20C, 0x208              -- ItemNoticeGuiBehavior._MinDistance, _MaxDistance
+twin.FILE, twin.VERSION = "re4coop_interface.json", 23
+twin.DICT = "System.Collections.Generic.Dictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>"
+do                                              -- if the game closed by itself while this was being set up, leave it out the next time
+    local k = json.load_file(twin.FILE)
+    if k and k.version == twin.VERSION and k.trying then
+        twin.off = true
+        log.info("@The original interface for player 2 is left out this time: the game closed while it was being set up.")
+        json.dump_file(twin.FILE, { version = twin.VERSION })
+    end
+end
+local function say(s) twin.logged = twin.logged + 1 if twin.logged <= 160 then log.info("second interface: " .. s) end end
+local function manager_of() return single("chainsaw.GuiManager") end
+local function alive() return cam.on and not cam.whole and C.p2 and C.play and not C.menu end
+---- the table in place, only for what is done here and now
+function twin.enter(id)                         -- id: the thread it runs on; the game reads the table on its main thread
+    if twin.state ~= "on" or not C.p2 then return false end
+    if id and id ~= twin.main then
+        if not twin.other then twin.other = true say("something runs on another thread and is left out") end
+        return false
+    end
+    twin.depth = twin.depth + 1
+    if twin.depth > 1 then return true end
+    local gm = manager_of()
+    twin.gm = gm
+    twin.first = gm:read_qword(twin.TABLE)
+    gm:write_qword(twin.TABLE, twin.table)
+    twin.asking, twin.thread = loot.asking, loot.thread
+    loot.asking, loot.thread = twin.case, twin.main
+    return true
+end
+function twin.leave()
+    if twin.depth == 0 then return end
+    twin.depth = twin.depth - 1
+    if twin.depth > 0 then return end
+    twin.gm:write_qword(twin.TABLE, twin.first)
+    loot.asking, loot.thread = twin.asking, twin.thread
+end
+function twin.with(what, f, ...)
+    if not twin.enter() then return end
+    local d = twin.depth
+    local r = try(what, f, ...)
+    twin.depth = d
+    twin.leave()
+    return r
+end
+function twin.on(...)                           -- have these been seen working? until then the drawings made here stay
+    if twin.state ~= "on" then return false end
+    for _, k in ipairs({ ... }) do if not twin.seen[k] then return false end end
+    return true
+end
+function twin.usable(k) local t = twin.list[k] return twin.state == "on" and t ~= nil and t.ready == true end
+---- making the controllers
+local BYTES, WORDS = { 0x68, 0x69, 0x6A, 0x6B, 0x6C }, { 0x54, 0x58, 0x5C, 0x60, 0x64, 0x70, 0x74, 0xAC }
+local function fill(o, from)                    -- what a controller has written in the scene
+    for _, i in ipairs(WORDS) do o:write_dword(i, from:read_dword(i)) end
+    for _, i in ipairs(BYTES) do o:write_byte(i, from:read_byte(i)) end
+    local p = from:get_field("_Prefab")
+    if p then o:set_field("_Prefab", p) end
+end
+sdk.hook(sdk.find_type_definition("chainsaw.GuiControllerBehavior"):get_method("setup"), function(args)
+    local a = sdk.to_int64(args[2])
+    local t = twin.making or twin.controllers[a]
+    if not t then return end
+    twin.controllers[a] = t
+    try("controller", fill, sdk.to_managed_object(args[2]), t.from)
+end, nil)
+for _, m in ipairs({ "registerGuiController", "unregisterGuiController" }) do
+    sdk.hook(sdk.find_type_definition("chainsaw.GuiManager"):get_method(m), function(args)
+        if twin.making or twin.controllers[sdk.to_int64(args[3])] then return sdk.PreHookResult.SKIP_ORIGINAL end
+    end, nil)
+end
+local function keep_log()                       -- the panel of the log tells its manager that it is there: the one of player 1 has to stay
+    local m = single("chainsaw.ActivityLogManager")
+    local b = m and m:get_field("GuiBehavior")
+    if b and not twin.bodies[addr(b)] and twin.state == "off" then twin.log_panel = hold(b) end
+    local w = twin.log_panel
+    if w and twin.state ~= "off" and addr(b) ~= addr(w) and w:call("get_Valid") == true then m:set_field("GuiBehavior", w) end
+end
+local CREATE = sdk.find_type_definition("via.GameObject"):get_method("create(System.String, via.Folder)")
+local function behavior_in(from)                -- the panel a controller of the game already has
+    local l = node(from, twin.POOL)
+    local items = l and node(l, 0x10)
+    local e = items and l:read_dword(0x18) > 0 and node(items, 0x20)
+    local ref = e and e:get_field("<PoolObjectRef>k__BackingField")
+    return ref and ref:call("get_Target")
+end
+local function own_fields(from, to)             -- the settings of a panel written in the scene; what it finds by itself is left alone
+    local t, n = from:get_type_definition(), 0
+    while t and t:get_full_name() ~= "chainsaw.AppBehaviorBase" and t:get_full_name() ~= "via.Behavior" do
+        for _, f in ipairs(t:get_fields()) do
+            local ft = not f:is_static() and f:get_type()
+            local tn = ft and ft:get_full_name() or ""
+            local base = ft and ft:get_parent_type()
+            if not f:is_static() and not f:get_name():find("^<") and (PLAIN[tn] or base and base:get_full_name() == "System.Enum" or tn:find("UserData") or tn:find("Userdata")) then
+                pcall(function() local v = from:get_field(f:get_name()) if v ~= nil then to:set_field(f:get_name(), v) n = n + 1 end end)
+            end
+        end
+        t = t:get_parent_type()
+    end
+    return n
+end
+local function child(from, parent)              -- a panel placed in the scene has no mould: another one is put together like it
+    local go = behavior_in(from)
+    if not go then return false end
+    local mine = CREATE:call(nil, tostring(go:call("get_Name")), go:call("get_Folder")):add_ref()
+    mine:call("get_Transform"):call("set_Parent", parent:call("get_Transform"))
+    local names, all = {}, go:call("get_Components")
+    for _, x in ipairs(all and all:get_elements() or {}) do
+        local d = x:get_type_definition()
+        local n = d:get_full_name()
+        if n ~= "via.Transform" then
+            names[#names + 1] = n
+            local y = mine:call("createComponent(System.Type)", sdk.typeof(n))
+            if y and n:find("^via%.") then
+                copy(x, y)
+                if n == "via.gui.GUI" then y:call("set_Asset", x:call("get_Asset")) y:call("set_RenderOutputID", 2) end
+            elseif y then own_fields(x, y) end
+        end
+    end
+    say("panel put together: " .. table.concat(names, ", "))
+    return true
+end
+local function make(k)
+    local from = twin.game:call("get_Item(chainsaw.GuiType)", k)
+    if not from then return say(twin.NAMES[k] .. ": the game has none") end
+    local d = from:get_type_definition():get_full_name()
+    local p = from:get_field("_Prefab")
+    local mould = p and tostring(p:call("get_Path")) or ""
+    local src = from:call("get_GameObject")
+    say(string.format("%s: %s, mould %s, %d panels, single %d", twin.NAMES[k], d, mould ~= "" and mould or "none", from:read_dword(0x74), from:read_byte(0x6C)))
+    local go = CREATE:call(nil, "re4coop_interface_" .. k, src:call("get_Folder")):add_ref()
+    local t = { k = k, from = hold(from), go = go, at = C.n }
+    twin.making = t
+    local ok, e = pcall(function()
+        if mould == "" then child(from, go) end
+        t.c = go:call("createComponent(System.Type)", sdk.typeof(d)):add_ref()
+        t.a = addr(t.c)
+        twin.controllers[t.a] = t
+    end)
+    twin.making = nil
+    if not ok then error(e, 0) end
+    twin.list[k] = t
+end
+local function panels(t, f)                     -- the panels a controller has made
+    local l = node(t.c, twin.POOL)
+    local items = l and node(l, 0x10)
+    for i = 0, items and min(l:read_dword(0x18), 32) - 1 or -1 do
+        local e = node(items, 0x20 + i * 8)
+        local ref = e and e:get_field("<PoolObjectRef>k__BackingField")
+        local go = ref and ref:call("get_Target")
+        if go then f(go) end
+    end
+end
+local function attend(t)                        -- finds the new panels and keeps them all on the output of camera 2
+    panels(t, function(go)
+        local a = addr(go)
+        t.bodies = t.bodies or {}
+        local b = t.bodies[a]
+        if not b then
+            local all, found = go:call("get_Components"), nil
+            for _, x in ipairs(all and all:get_elements() or {}) do if x:get_type_definition():is_a("chainsaw.GuiBehaviorBase") then found = x end end
+            local g = comp(go, "via.gui.GUI")
+            if not found or not g then return end
+            b = { b = hold(found), g = hold(g), k = t.k, name = found:get_type_definition():get_full_name() }
+            t.bodies[a], twin.bodies[addr(found)] = b, b
+            say(string.format("%s: panel %s, ready %s", twin.NAMES[t.k], b.name, tostring(g:call("get_Ready"))))
+        end
+        if b.g:call("get_RenderOutputID") ~= 2 then b.g:call("set_RenderOutputID", 2) end
+        local phase = b.b:read_dword(twin.PHASE)
+        if phase ~= b.phase then
+            b.phase = phase
+            say(string.format("%s: phase %d, drawn %s", twin.NAMES[t.k], phase, tostring(go:call("get_DrawSelf"))))
+        end
+        if phase == 2 and b.g:call("get_Ready") == true and not twin.seen[t.k] then twin.seen[t.k] = true say(twin.NAMES[t.k] .. " of the game in use for player 2") end
+    end)
+end
+---- the parts of the game that watch a player and open its panels
+local function watch(name)
+    local o = sdk.create_instance(name):add_ref()
+    o:call(".ctor()")
+    o:call("onSetup(chainsaw.PlayerBaseContext, chainsaw.CharacterControlIndex, chainsaw.PlayerBaseContext, chainsaw.CharacterControlIndex)", C.p2, twin.index or 0, nil, twin.index2 or 1)
+    o:call("onStart()")
+    say("watching player 2 with " .. name)
+    twin.eyes[#twin.eyes + 1] = o
+end
+local function trying(on) json.dump_file(twin.FILE, { version = twin.VERSION, trying = on or nil }) end
+function twin.drop(why)
+    if twin.state == "off" then return end
+    say("put away: " .. why)
+    if twin.state == "on" then
+        for _, o in ipairs(twin.eyes or {}) do twin.with("closing", function() o:call("onClear()") o:call("onDestroy()") end) end
+    end
+    if twin.risk then trying(false) twin.risk = nil end
+    for _, t in pairs(twin.list) do
+        try("panel", function() if t.go:call("get_Valid") == true then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, t.go) end end)
+    end
+    twin.back = C.n + 10
+    twin.state, twin.list, twin.bodies, twin.seen, twin.eyes, twin.who, twin.at, twin.probe = "off", {}, {}, {}, {}, nil, C.n, nil
+end
+function twin.step()                            -- every frame, before the camera is placed
+    if twin.off then return end
+    if twin.back and C.n > twin.back then       -- and it comes back if ours said goodbye for it
+        twin.back = nil
+        local m, w = single("chainsaw.ActivityLogManager"), twin.log_panel
+        if m and w and w:call("get_Valid") == true and not m:get_field("GuiBehavior") then m:set_field("GuiBehavior", w) end
+    end
+    if twin.state ~= "off" and (not C.p2 or twin.who ~= addr(C.p2)) then return twin.drop("player 2 left") end
+    if twin.state ~= "off" and twin.probe and twin.probe:call("get_Valid") ~= true then return twin.drop("the scene ended") end
+    if twin.state == "off" then
+        if not alive() or not C.armed or C.two.down or not twin.main or C.n - (twin.at or -300) < 120 or cam.show then return end
+        if (twin.tries or 0) >= 8 then return end
+        twin.tries = (twin.tries or 0) + 1
+        local gm = manager_of()
+        twin.game = node(gm, twin.TABLE)
+        twin.case = addr(loot.case())
+        if not twin.game or twin.case == 0 then return end
+        try("log", keep_log)
+        trying(true)
+        twin.risk = C.n
+        twin.kinds = twin.game:call("get_Count")
+        say("starting; kinds in the table: " .. tostring(twin.kinds))
+        local d = sdk.create_instance(twin.DICT):add_ref()
+        d:call(".ctor(System.Collections.Generic.IDictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>)", twin.game)
+        twin.dict, twin.table = d, addr(d)
+        twin.state, twin.i, twin.who, twin.list, twin.eyes = "making", 0, addr(C.p2), {}, {}
+        return
+    end
+    if twin.state == "making" then
+        twin.i = twin.i + 1
+        local k = twin.KINDS[twin.i]
+        if k then
+            if twin.game:call("ContainsKey(chainsaw.GuiType)", k) == true then try("second interface", make, k) else say(twin.NAMES[k] .. ": not in the table") end
+            if twin.list[k] and not twin.probe then twin.probe = twin.list[k].go end
+            return
+        end
+        if twin.i < #twin.KINDS + 5 then return end                 -- some frames for them to wake up
+        for key, t in pairs(twin.list) do
+            local l = node(t.c, twin.POOL)
+            t.ready = t.c:read_byte(twin.READY) ~= 0 and l ~= nil and l:read_dword(0x18) > 0
+            say(string.format("%s: set up %s, panels %s", twin.NAMES[key], tostring(t.c:read_byte(twin.READY) ~= 0), l and tostring(l:read_dword(0x18)) or "none"))
+            if t.ready then twin.dict:call("set_Item(chainsaw.GuiType, chainsaw.GuiControllerBehavior)", key, t.c) end
+        end
+        twin.state = "on"
+        try("log", keep_log)
+        twin.with("watching", watch, "chainsaw.gui.HudGuiObserver")
+        if twin.usable(98) then twin.with("watching", watch, "chainsaw.gui.WeaponShortcutGuiObserver") end
+        return
+    end
+    if twin.risk and C.n - twin.risk > 600 then twin.risk = nil trying(false) say("ten seconds without trouble") end
+    if C.n % 30 == 0 then
+        if twin.game:call("get_Count") ~= twin.kinds then return twin.drop("the game changed its table") end
+        twin.case = addr(loot.case())
+        try("log", keep_log)
+    end
+    for _, t in pairs(twin.list) do if t.ready then try("panels", attend, t) end end
+    for _, t in pairs(twin.list) do             -- the manager only updates the controllers of its own table
+        if t.ready then twin.with("updating", t.c.call, t.c, "updateProcess()") end
+    end
+    if not alive() then return end
+    local now = os.clock()
+    local dt = min(0.05, max(0.005, now - (twin.t or now)))
+    twin.t = now
+    for _, o in ipairs(twin.eyes) do twin.with("watching", o.call, o, "onLateUpdate(System.Single)", dt) end
+end
+---- what the game does for player 2 with its interface
+function twin.wrap(type, method, mine, k)       -- runs the original with the second table, or not at all
+    local d = sdk.find_type_definition(type)
+    local m = d and d:get_method(method)
+    if not m then return log.info("second interface: no " .. type .. "." .. method) end
+    sdk.hook(m, function(args)
+        local st = thread.get_hook_storage()
+        st.wrapped = nil
+        local r = mine(args)
+        if not r then return end
+        if r == true and twin.usable(k) and alive() and not C.two.down and twin.enter(sdk.to_int64(args[1])) then st.wrapped = true return end
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end, function(ret)
+        local st = thread.get_hook_storage()
+        if st.wrapped then st.wrapped = nil twin.leave() end
+        return ret
+    end)
+end
+twin.INPUT_HEAD = 0x18                          -- PlayerActionUpdaterInputUnit.PlayerHeadUpdater
+twin.wrap("chainsaw.PlayerActionUpdaterInputUnit", "procReticleGui", function(args)
+    local o = C.head and sdk.to_managed_object(args[2])
+    return o ~= nil and o:read_qword(twin.INPUT_HEAD) == C.head
+end, 80)
+-- Which half to draw on is worked out from the camera of the character; player 2 has none, so it gets what player 1 gets.
+sdk.hook(sdk.find_type_definition("chainsaw.GuiUtil"):get_method("findRenderTarget(via.GameObject)"), function(args)
+    thread.get_hook_storage().mine = twin.depth > 0 and C.body ~= nil and sdk.to_int64(args[1]) == twin.main and sdk.to_int64(args[2]) == C.body
+end, function(ret)
+    if thread.get_hook_storage().mine then return sdk.to_ptr(twin.half or 0) end
+    return ret
+end)
+-- Panels that look for the case of their player by its kind.
+for _, w in ipairs({ { "chainsaw.LargeActionSignGuiBase3Behavior", "findInventoryController" }, { "chainsaw.KnifeHudGuiBehavior", "initSetup" }, { "chainsaw.KnifeHudGuiBehavior", "setupInventoryController" } }) do
+    local d = sdk.find_type_definition(w[1])
+    local m = d and d:get_method(w[2])
+    if m then
+        sdk.hook(m, function(args)
+            local st = thread.get_hook_storage()
+            st.lent = twin.depth == 0 and twin.bodies[sdk.to_int64(args[2])] ~= nil
+            if st.lent then st.a, st.t = loot.asking, loot.thread loot.asking, loot.thread = twin.case, sdk.to_int64(args[1]) end
+        end, function(ret)
+            local st = thread.get_hook_storage()
+            if st.lent then st.lent = nil loot.asking, loot.thread = st.a, st.t end
+            return ret
+        end)
+    end
+end
+---- panels that hang from something in the world
+local function turn(q, x, y, z, back)           -- a vector turned by a rotation, or turned back
+    local qx, qy, qz, qw = q.x, q.y, q.z, back and -q.w or q.w
+    local tx, ty, tz = 2 * (qy * z - qz * y), 2 * (qz * x - qx * z), 2 * (qx * y - qy * x)
+    return x + qw * tx + qy * tz - qz * ty, y + qw * ty + qz * tx - qx * tz, z + qw * tz + qx * ty - qy * tx
+end
+local function seen_from_one(x, y, z)           -- the point that camera 1 sees where camera 2 sees this one
+    local a = cam.mgo:call("get_Transform")
+    local p, q, p2, q2 = a:call("get_Position"), a:call("get_Rotation"), cam.tr:call("get_Position"), cam.tr:call("get_Rotation")
+    x, y, z = turn(q2, x - p2.x, y - p2.y, z - p2.z, true)
+    local k = math.tan(math.rad(cam.mcam:call("get_FOV")) / 2) / math.tan(math.rad(cam.c:call("get_FOV")) / 2)
+    local a1, b1, c1 = turn(q, x * k, y * k, z)
+    if not (abs(a1) + abs(b1) + abs(c1) < 1e5) then return end
+    return a1 + p.x, b1 + p.y, c1 + p.z
+end
+twin.turn, twin.seen_from_one = turn, seen_from_one
+local function around(type, before, after)
+    sdk.hook(sdk.find_type_definition(type):get_method("lateUpdate"), function(args)
+        local st = thread.get_hook_storage()
+        st.b = cam.on and twin.bodies[sdk.to_int64(args[2])] or nil
+        if st.b then try("panel in the world", before, st.b, st) end
+    end, function(ret)
+        local st = thread.get_hook_storage()
+        if st.b then try("panel in the world", after, st.b, st) st.b = nil end
+        return ret
+    end)
+end
+around("chainsaw.FloatIconGuiBehavior", function(b, st)
+    local o = node(b.b, twin.OPEN)
+    st.o = o
+    if not o then return end
+    st.x, st.y, st.z = o:read_float(twin.PLACE), o:read_float(twin.PLACE + 4), o:read_float(twin.PLACE + 8)
+    b.at = { x = st.x, y = st.y, z = st.z }
+    local x, y, z = seen_from_one(st.x, st.y, st.z)
+    if x then o:write_float(twin.PLACE, x) o:write_float(twin.PLACE + 4, y) o:write_float(twin.PLACE + 8, z) end
+end, function(b, st)
+    if st.o then st.o:write_float(twin.PLACE, st.x) st.o:write_float(twin.PLACE + 4, st.y) st.o:write_float(twin.PLACE + 8, st.z) st.o = nil end
+end)
+around("chainsaw.StealthKillIconGuiBehavior", function(b, st)
+    st.was = b.b:read_qword(twin.CAMERA_OBJECT)
+    if st.was ~= 0 then b.b:write_qword(twin.CAMERA_OBJECT, addr(cam.go)) end
+end, function(b, st)
+    if st.was ~= 0 then b.b:write_qword(twin.CAMERA_OBJECT, st.was) end
+end)
+around("chainsaw.ItemNoticeGuiBehavior", function(b, st)            -- its size and strength go with the distance to the camera
+    local p, a, c = b.b:call("get_GameObject"):call("get_Transform"):call("get_Position"), cam.mgo:call("get_Transform"):call("get_Position"), cam.tr:call("get_Position")
+    local by = sqrt((p.x - a.x) ^ 2 + (p.y - a.y) ^ 2 + (p.z - a.z) ^ 2) - sqrt((p.x - c.x) ^ 2 + (p.y - c.y) ^ 2 + (p.z - c.z) ^ 2)
+    st.f, st.n = b.b:read_float(twin.FAR), b.b:read_float(twin.NEAR)
+    b.b:write_float(twin.FAR, st.f + by) b.b:write_float(twin.NEAR, st.n + by)
+    twin.facing = addr(b.b:call("get_GameObject"))
+end, function(b, st)
+    twin.facing = nil
+    b.b:write_float(twin.FAR, st.f) b.b:write_float(twin.NEAR, st.n)
+end)
+sdk.hook(sdk.find_type_definition("chainsaw.GuiUtil"):get_method("GuiLookAt"), function(args)
+    if twin.facing and sdk.to_int64(args[2]) == twin.facing and cam.go then args[3] = sdk.to_ptr(addr(cam.go)) end
+end, nil)
+function twin.settle()                          -- once camera 2 is in its place for this frame, the icons go exactly over their things
+    if twin.state ~= "on" or not alive() then return end
+    for _, b in pairs(twin.bodies) do
+        if b.name == "chainsaw.FloatIconGuiBehavior" and b.at and b.phase and b.phase < 5 then
+            local x, y = project(b.at)
+            local o = x and node(b.b, 0xB0)     -- GuiBehaviorBase._ControlPanel
+            local v = o and b.g:call("get_View")
+            if v then
+                local w, h = v:read_float(VIEW_SIZE), v:read_float(VIEW_SIZE + 4)
+                local p, q = o:call("get_Position"), o:call("get_GlobalPosition")
+                local nx, ny = p.x + (x - 960) / 960 * w - q.x, p.y + y / 1080 * h - q.y
+                if not b.told then b.told = true say(string.format("icon at %.0f %.0f, moved to %.0f %.0f", p.x, p.y, nx, ny)) end
+                if abs(nx - p.x) < w * 0.3 and abs(ny - p.y) < h * 0.3 then o:call("set_Position", Vector3f.new(nx, ny, p.z)) end
+            end
+        end
+    end
+end
+---- the line on the side that says what was picked up
+function twin.got(id, n)
+    if not twin.usable(21) then return false end
+    return twin.with("log", function()
+        local r = sdk.create_instance("chainsaw.gui.ItemGetLogRequest"):add_ref()
+        r:call(".ctor(System.Int32, chainsaw.ItemID, chainsaw.gui.LogOwnerType, chainsaw.StatusEffectID)", n, id, 0, -1)
+        local q = sdk.create_instance("chainsaw.ActivityLogManager.ActivityLogRequest"):add_ref()
+        q:call(".ctor(chainsaw.gui.LogRequestBase, System.Boolean)", r, false)
+        if not twin.log then
+            twin.log = sdk.create_instance("chainsaw.ActivityLogManager.Worker"):add_ref()
+            twin.log:call(".ctor()")
+        end
+        twin.log:call("requestOpenGui(chainsaw.ActivityLogManager.ActivityLogRequest)", q)
+        if not twin.logged_item then twin.logged_item = true say("item announced with the log of the game") end
+        return true
+    end) == true
+end
+function twin.report()
+    local on, off = {}, {}
+    for _, k in ipairs(twin.KINDS) do local t = twin.seen[k] and on or off t[#t + 1] = twin.NAMES[k] end
+    log.info(string.format("second interface: %s; in use: %s; not seen yet: %s", twin.off and "left out" or twin.state, table.concat(on, ", "), table.concat(off, ", ")))
+end
+end)()
+
+---------------------------------------------------------------- the case of player 2, in the inventory of the game
+-- The inventory is told whose case it opens, so it can show the one of player 2. While it is open the second controller
+-- counts as one more controller of the first user, which is the one the menus listen to.
+;(function()
+local bag = { n = 0 }
+C.bag = bag
+local LINK_TO = "linkDevice(share.hid.User, via.hid.NativeDeviceBase)"
+local function to_user(u)
+    local sys = single("share.hid.DeviceSystem")
+    if sys and C.pad then log.info("controller of player 2 to user " .. (u + 1) .. ": " .. tostring(sys:call(LINK_TO, u, C.pad))) end
+end
+function bag.open()
+    if bag.on or not C.p2 or not C.armed or not C.play or C.menu or C.two.down or C.one.down or C.aim or not cam.on or C.twohands then return end
+    local pm = single("share.PauseManager")
+    if pm and pm:call("isPauseCustom(System.UInt32)", 2) == true then return end
+    local id, a, t = C.p2:call("get_ID"), loot.asking, loot.thread
+    loot.asking, loot.thread = addr(loot.case()), C.twin.main
+    local ok, info = pcall(function() return sdk.find_type_definition("chainsaw.ChainsawGuiUtil"):get_method("getInventoryControllers(chainsaw.ContextID)"):call(nil, id) end)
+    loot.asking, loot.thread = a, t
+    if not ok or not info then return log.info("inventory of player 2: no case, " .. tostring(info)) end
+    local c = info:read_qword(0x10)
+    if c ~= addr(loot.case()) then return log.info("inventory of player 2: the game gave another case, left closed") end
+    local p = sdk.create_instance("chainsaw.ItemWindowGuiOpenParam"):add_ref()
+    p:call(".ctor()")
+    p:set_field("User", id) p:set_field("StartType", 4) p:set_field("Info", info)
+    bag.on, bag.at, bag.seen = true, C.n, false
+    asked("inventory of player 2")
+    to_user(0)
+    local r = single("chainsaw.HighwayGuiManager"):call("openCsItemWindowGui(chainsaw.ItemWindowGuiOpenParam)", p)
+    bag.n = bag.n + 1
+    log.info("inventory of player 2 opened: " .. tostring(r))
+end
+function bag.step()
+    if not bag.on then return end
+    if C.menu and menu.last then bag.seen = true bag.at = C.n end
+    if C.n - bag.at > (bag.seen and 6 or 90) then
+        bag.on = false
+        log.info("inventory of player 2 closed" .. (bag.seen and "" or ", it never appeared"))
+        C.links = 0
+        to_user(1)
+    end
+end
+end)()
+
+local function light()                          -- for the report: do both cameras see the same light?
+    if not cam.tone then return end
+    local out = {}
+    for _, k in ipairs({ "get_SnappedRealEV", "get_EV", "getAutoExposure", "getVignetting", "getTemporalAA", "get_Contrast", "get_MaxWhitePoint" }) do
+        local ok, v = pcall(cam.tone[1].call, cam.tone[1], k)
+        local ok2, w = pcall(cam.tone[2].call, cam.tone[2], k)
+        if ok and ok2 and v ~= nil then out[#out + 1] = string.format("%s %s/%s", k:gsub("^get_?", ""), tostring(v), tostring(w)) end
+    end
+    log.info("light, camera 1/camera 2: " .. table.concat(out, ", "))
+end
 local function report()
+    try("second interface", C.twin.report)
+    try("light", light)
     local cm = manager()
     local list = cm:call("get_PlayerContextList")
     local l = C.dev and C.dev:call("get_AxisL")
@@ -2842,15 +3383,18 @@ re.on_application_entry("LateUpdateBehavior", function()
         if cam.go and (cam.on or cam.whole) then try("full screen", whole, C.menu == true) end
     end
     if C.n % 5 == 0 then try("screen", split, C.play == true and C.p1 ~= nil and (S.stage == "ready" or S.stage == "failed")) end
-    if cam.on and cam.same and C.n % 10 == 0 then
-        local p = cam.same[C.n // 10 % #cam.same + 1]
+    if cam.on and cam.same and C.n % 3 == 0 then
+        local p = cam.same[C.n // 3 % #cam.same + 1]
         if p and cam.go:call("get_Valid") == true and cam.mgo and cam.mgo:call("get_Valid") == true then try("colors", follow, p[1], p[2]) end
     end
+    try("second interface", C.twin.step)
     try("camera 2", aim_camera)
     if cam.on and not cam.whole then try("interfaces", interfaces) end
+    try("icons of player 2", C.twin.settle)
+    try("inventory of player 2", C.bag.step)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 22" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 23" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
@@ -2867,7 +3411,7 @@ re.on_frame(function()
     end
     if not C.two.down then try("door icon", door_icon) try("melee prompt", melee.draw) try("warning", C.sign.draw) end
     if C.p2 then try("health bar", health_bar) try("items", loot.draw) end
-    if C.aim and C.armed then                   -- where player 2 shoots: the middle of its half
+    if C.aim and C.armed and not C.twin.on(80) then                   -- where player 2 shoots: the middle of its half
         local open = 5 + 9 * (C.m or 0) + (C.shots ~= C.shot_seen and 12 or 0)      -- wider when walking or after a shot
         C.shot_seen = C.shots
         C.open = (C.open or open) + (open - (C.open or open)) * (open > (C.open or 0) and 0.6 or 0.12)
