@@ -2,6 +2,14 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 26
+
+- The case of player 2 shows its things. The squares each one takes were read as a list and they are an array, so it always looked empty
+- The case is smaller and laid out like the one of player 1: padded lid, tray lit from below, handle, and the name and description under it
+- The reticle of player 2 still flickered. By the time it was asked for on the main thread, the game had often cleared that the player was aiming, and showed nothing. That is now put back for that moment, and the reticle stays while it is being asked for
+- What player 2 does no longer reaches the controller of player 1: its sounds do not use the speaker, and its shots, wounds and steps do not make it vibrate. Requests for a sound get their numbers after being queued, which is why those of player 2 were never recognized
+- The report tells how often the reticle was asked for and closed, and which objects make the sounds of player 2
+
 ## 25
 
 - The case of player 2 opens in its own half and the game goes on, instead of asking the game for its inventory, which refused most of the time and stopped both players when it did not. It shows the real contents and the names, pictures and descriptions of the game, and lets player 2 equip, use, craft, discard, move, rotate and sort. A wound, a fall, a cutscene or a menu closes it

@@ -189,7 +189,7 @@ static uint64_t f_control(void *c, uint64_t d, uint64_t k) { (void)c; (void)d; s
 static void f_iconasked(void) { if (first_table && *(uint64_t *)(uintptr_t)(guim + 0x70) != first_table && !lent++) puts("the icon of player 2 is asked for with the second table"); }
 static void f_iconlate(void *c, uint64_t b) { (void)c; uint64_t o = *(uint64_t *)(uintptr_t)(b + 0x1E8); float *p = (float *)(uintptr_t)(o + 0x20); static int n; if (p[0] != 2.15f && !n++) printf("icon seen by camera 1 at %.1f %.1f %.1f\n", p[0], p[1], p[2]); }
 static uint64_t sighter; static int sights;      /* the reticle: asked from another thread, done on the main one with the second table */
-static uint64_t f_sighted(void *c, uint64_t o) { if (c != ctx || o != sighter || *(uint64_t *)(uintptr_t)(guim + 0x70) == first_table) { puts("WRONG RETICLE"); bad++; } if (++sights == 5) puts("reticle asked for on the main thread"); return 0; }
+static uint64_t f_sighted(void *c, uint64_t o) { if (c != ctx || o != sighter || *(uint64_t *)(uintptr_t)(guim + 0x70) == first_table || *(uint64_t *)(uintptr_t)(shared(T_P2) + 0x270) != 0x105) { puts("WRONG RETICLE"); bad++; } if (++sights == 5) puts("reticle asked for on the main thread"); return 0; }
 static uint64_t f_iconset(void *c, uint64_t o, uint64_t id) { (void)c; if (!o || (uint32_t)id != 800) { puts("WRONG PICTURE"); bad++; } return 0; }
 static uint64_t f_comp(void *c, uint64_t go, uint64_t t) { (void)c; (void)go; uint64_t i; memcpy(&i, (void *)(uintptr_t)(t + 0xF0), 8); if (i >= N_TYPES) return 0; if (!comps[i]) { comps[i] = obj((uint32_t)i, 0x1000); if (i == T_CTL1 || i == T_CTL2 || i == T_CTL3) { w64(comps[i] + 0x88, pooled()); *(uint8_t *)(uintptr_t)(comps[i] + 0x50) = 1; } } return comps[i]; }
 static uint64_t f_vec(float *o, void *c, uint64_t t) { (void)c; (void)t; o[0] = .3f; o[1] = .9f; return A(o); }
@@ -391,8 +391,8 @@ static uint64_t f_bagsize(void) { return arming() ? (uint64_t)bagged : 1; }
 static uint64_t f_bagitem(void *c, uint64_t x, uint64_t i) { (void)c; (void)x; if (!arming()) return shared(T_ITEM); static uint64_t copy[4]; if (!copy[i & 3]) copy[i & 3] = obj(T_WEAPON, 0x80); memcpy((void *)(uintptr_t)(copy[i & 3] + 0x18), (void *)(uintptr_t)(bag[i & 3] + 0x18), 0x18); return copy[i & 3]; }     /* the game gives copies */
 static uint64_t f_bagslot(void *c, uint64_t x, uint64_t i) { (void)c; (void)x; static uint64_t slot[4]; if (!slot[i & 3]) slot[i & 3] = obj(T_KEPT, 0x40); *(uint64_t *)(uintptr_t)(slot[i & 3] + 0x10) = arming() ? bag[i & 3] : 0;
     if (!strcmp(mode, "twin")) {                /* one thing, two squares wide */
-        static uint64_t it, l, a; if (!it) { it = obj(T_ITEM, 0x80); l = obj(T_ROWS, 0x40); a = obj(T_ARR, 0x60); w64(l + 0x10, a); w64(l + 0x18, 2); w64(a + 0x20, 3 | 4ull << 32); w64(a + 0x28, 3 | 5ull << 32); w64(it + 0x18, 71); }
-        w64(slot[i & 3] + 0x10, it); w64(slot[i & 3] + 0x20, l);
+        static uint64_t it, a; if (!it) { it = obj(T_ITEM, 0x80); a = obj(T_ARR, 0x60); w64(a + 0x18, 2ull << 32); w64(a + 0x20, 3 | 4ull << 32); w64(a + 0x28, 3 | 5ull << 32); w64(it + 0x18, 71); }
+        w64(slot[i & 3] + 0x10, it); w64(slot[i & 3] + 0x20, a);
     }
     return slot[i & 3]; }
 static uint64_t f_itemid(void *c, uint64_t x) { (void)c; return arming() ? *(uint32_t *)(uintptr_t)(x + 0x28) : 800; }
@@ -424,29 +424,25 @@ static void signs(void) {
 /* the interface looks for its player, and the triggers and the vibration of player 2 go to its controller */
 static int hidden, pulled; static uint64_t vibs, shaker;
 static uint64_t f_observer(void *c, uint64_t o) { (void)c; hidden = *(uint32_t *)(uintptr_t)(shared(T_P2) + 0x38) == 0xFFFFFFFF; w64(o + 0x28, cond); return 0; }
-static uint64_t f_shake(void *c, uint64_t m, uint64_t id) {
-    (void)c; (void)m; uint64_t e = obj(T_SHAKE, 0x80), l = *(uint64_t *)(uintptr_t)(vibs + 0xA8), a = *(uint64_t *)(uintptr_t)(l + 0x10); uint32_t *n = (uint32_t *)(uintptr_t)(l + 0x18);
-    *(uint32_t *)(uintptr_t)(e + 0x18) = (uint32_t)id; w64(a + 0x20 + 8ull * (*n)++, e); return 0;
-}
+static int shaken;
+static uint64_t f_shake(void) { shaken++; return 0; }
 static uint64_t f_sound(void *c, uint64_t b, uint64_t i) { (void)b; (void)i; ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, float, float))(void *)(g + 0x60b8b80))(c, vibs, 5, 1, 0, -1, -1); return 0; }
 static uint64_t f_nothing(void) { return 0; }
+static int waves; static uint64_t f_wave(void) { waves++; return 0; }
 static uint64_t f_option(void *c, uint64_t x, uint64_t id) { (void)c; (void)x; return (uint32_t)id == 0x45; }
 static uint64_t f_pull(void *c, uint64_t d, uint64_t motor, uint64_t e, uint64_t f, uint64_t h, float power, float rate, float from, float to) {
     (void)c; (void)e; (void)f; (void)h; if (d != devs[1] || motor > 1 || power != 0.5f || rate != 0 || from != 0.25f || to != 0.75f) { printf("WRONG TRIGGER %d %f %f %f %f\n", d == devs[1], power, rate, from, to); bad++; }
     pulled++; return 1;
 }
 static uint64_t row(uint32_t n) { uint64_t a = obj(T_ARR, 0x20 + 8 * 16); *(uint32_t *)(uintptr_t)(a + 0x1C) = n; return a; }
-static uint32_t pad_of(int i) { uint64_t a = *(uint64_t *)(uintptr_t)(*(uint64_t *)(uintptr_t)(vibs + 0xA8) + 0x10); return *(uint32_t *)(uintptr_t)(*(uint64_t *)(uintptr_t)(a + 0x20 + 8ull * (uint32_t)i) + 0x14); }
 static void feel(void) {
     static int n; static uint64_t info, call; n++;
     if (n == 20) {
         uint64_t o = obj(T_OBSERVER, 0x100), kind = *(uint32_t *)(uintptr_t)(shared(T_P2) + 0x38);
         *(uint32_t *)(uintptr_t)(o + 0x14) = 1; ((void (*)(void *, uint64_t, float))(void *)(g + 0x4f57df0))(ctx, o, 0.016f);
         if (!hidden || *(uint32_t *)(uintptr_t)(shared(T_P2) + 0x38) != kind) { puts("WRONG: PLAYER 2 SEEN BY THE INTERFACE"); bad++; }
-        vibs = obj(T_VIBS, 0x100); w64(vibs + 0xA8, obj(T_ROWS, 0x40)); w64(*(uint64_t *)(uintptr_t)(vibs + 0xA8) + 0x10, row(16));
-        uint64_t w = obj(T_WAVES, 0x40), v = obj(T_WAVE, 0x40), a = row(16); w64(vibs + 0x98, w); w64(w + 0x10, a); *(uint32_t *)(uintptr_t)(w + 0x18) = 1; w64(a + 0x20, v); *(uint32_t *)(uintptr_t)(v + 0x1C) = 9; *(uint32_t *)(uintptr_t)(v + 0x28) = 333;
-        shaker = obj(T_SHAKER, 0x100); info = obj(T_ASKED, 0x200); w64(info + 0xB8, 77);
-        call = obj(T_CALL, 0x60); w64(call + 0x18, 77); *(uint32_t *)(uintptr_t)(call + 0x34) = 333;
+        vibs = obj(T_VIBS, 0x100); shaker = obj(T_SHAKER, 0x100); info = obj(T_ASKED, 0x200);
+        call = obj(T_CALL, 0x60); w64(call + 0x18, 77);
         uint64_t pm = shared(T_PM), t = row(2); w64(pm + 0x30, t);
         for (int i = 0; i < 2; i++) { uint64_t q = obj(T_FORCE, 0x40); w64(t + 0x20 + 8ull * (uint32_t)i, q); float *f = (float *)(uintptr_t)(q + 0x10); f[0] = 0.5f; f[1] = 0.1f; f[2] = 0.25f; f[3] = 0.75f; }
         ((void (*)(void *, uint64_t))(void *)(g + 0x43f2c30))(ctx, pm);
@@ -455,10 +451,11 @@ static void feel(void) {
         void (*sound)(void *, uint64_t, uint64_t) = (void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x3a837f0);
         uint64_t other = obj(T_GO, 0x100); w64(other + 0x20, 1); w64(other + 0x30, *(uint64_t *)(uintptr_t)(the_go + 0x30)); w64(info + 0xB0, other); sound(ctx, shaker, info);
         w64(info + 0xB0, the_go); sound(ctx, shaker, info);
-        ((void (*)(void *, uint64_t))(void *)(g + 0x60aaf80))(ctx, info);
+        *(uint8_t *)(uintptr_t)(info + 0x8F) = 7; ((void (*)(void *, uint64_t))(void *)(g + 0x60aaf80))(ctx, info); w64(info + 0xB8, 77);   /* its number comes later */
+        if (*(uint8_t *)(uintptr_t)(info + 0x8F) != 3) { puts("WRONG LISTENERS"); bad++; }
         ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x60bc200))(ctx, vibs, call);
     }
-    if (n == 60) { printf("vibrations: controllers %u %u %u, triggers %d\n", pad_of(0), pad_of(1), *(uint32_t *)(uintptr_t)(*(uint64_t *)(uintptr_t)(vibs + 0xA8) + 0x18) > 2 ? pad_of(2) : 99, pulled); fflush(stdout); }
+    if (n == 60) { printf("vibrations: of the game %d, recordings %d, triggers %d\n", shaken, waves, pulled); fflush(stdout); }
 }
 static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (arming()) { if (!nospace++) return 0; if (bagged < 4) bag[bagged++] = i; return 1; } if (casting()) stored += 20; else if (i != bullet || !x) { puts("WRONG ITEM TAKEN"); bad++; } if (dropped_kind == 800) stored += 20; return 1; }
 static uint64_t f_sum(void) { return 21 + (uint64_t)stored; }
@@ -493,7 +490,7 @@ static void enemies(uint64_t head) {
     if (!strcmp(mode, "signs")) { signs(); return; }
     if (!strcmp(mode, "twin")) {
         static uint64_t o, icon; if (!o) { o = obj(T_OBSERVER, 0x100); sighter = obj(T_AIMUNIT, 0x100); }
-        w64(sighter + 0x18, head); ((void (*)(void *, uint64_t))(void *)(g + 0x1d972c0))((void *)(uintptr_t)o, sighter);
+        w64(sighter + 0x18, head); w64(shared(T_P2) + 0x270, 0x105); ((void (*)(void *, uint64_t))(void *)(g + 0x1d972c0))((void *)(uintptr_t)o, sighter); w64(shared(T_P2) + 0x270, 1);
         ((void (*)(void *, uint64_t, float))(void *)(g + 0x4f57df0))(ctx, o, 0.016f);
         if (*(uint64_t *)(uintptr_t)(guim + 0x70) != first_table) { puts("WRONG TABLE LEFT IN PLACE"); bad++; }
         if (!icon && panel_icon) { icon = panel_icon; uint64_t q = obj(T_ICONP, 0x60); float *p = (float *)(uintptr_t)(q + 0x20); p[0] = 2.15f; p[1] = -1.4f; p[2] = 23; w64(icon + 0x1E8, q); *(uint32_t *)(uintptr_t)(icon + 0x8C) = 2; w64(icon + 0xB0, obj(T_PLATE, 0x200)); }
@@ -616,7 +613,7 @@ static void redirect(uint8_t *mt) {
     }
     w64(A(g) + 0xc70f938, A(memcpy));                        /* the game's import, used by the wrappers that return a structure */
     if (the_go) {                                            /* the ones the script hooks and that need more of the game than there is here */
-        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x60bc200, f_nothing}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}};
+        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}};
         for (unsigned i = 0; i < sizeof own / sizeof *own; i++) {
             uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
             memcpy(code + 10, &own[i].to, 8); memcpy(g + own[i].at, code, sizeof code);

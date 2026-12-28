@@ -32,9 +32,8 @@ local function place(s, r, c)
     if s.m[0x28] == 1 then w, h = h, w end
     local cells, n = obj(), 0
     for i = 0, h - 1 do for k = 0, w - 1 do cells.m[0x20 + n * 8], cells.m[0x24 + n * 8] = r + i, c + k n = n + 1 end end
-    local l = obj()
-    l.m[0x10], l.m[0x18] = cells.a, n
-    s.m[0x20] = l.a
+    cells.m[0x1C] = n                           -- an array, not a list
+    s.m[0x20] = cells.a
     s.r, s.c = r, c
 end
 local serial = 100
@@ -89,6 +88,7 @@ env.imgui = { push_font_size = function(n) sizes[#sizes + 1] = size size = n end
 local function shape(...) shapes[#shapes + 1] = table.concat({ ... }, "\t") end
 env.draw = { filled_rect = function(x, y, w, h, c) shape("r", x, y, w, h, c) end, outline_rect = function(x, y, w, h, c) shape("o", x, y, w, h, c) end, filled_circle = function(x, y, r, c) shape("c", x, y, r, c) end,
     outline_circle = function(x, y, r, c) shape("O", x, y, r, c) end, text = function(s, x, y, c) shape("t", x, y, size, c, s) end, picture = function(k, x, y, w, h, c, id) shape("p", x, y, w, h, c, id) end }
+env.draw.filled_quad = function(x1, y1, x2, y2, x3, y3, x4, y4, c) shape("q", x1, y1, x2, y2, x3, y3, x4, y4, c) end
 env.plate = function(x, y) shape("O", x, y, 11.8, 0xFFD8D8D8) end
 env.cross = function(x, y) shape("t", x - 5, y - 9, 18, 0xFFFFFFFF, "x") end
 env.centered = function(s, x, y) shape("t", x - #s * size * WIDE / 2, y, size, 0xFFFFFFFF, s) end

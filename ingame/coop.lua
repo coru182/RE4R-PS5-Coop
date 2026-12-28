@@ -603,8 +603,10 @@ end
 -- Where a shot starts and where it goes. The game takes both from the camera while the reticle is on screen.
 local SHOT_HEAD, BY_VIEW = 0x28, 0              -- BehaviorTreeAction_MFSM_GenerateShell.HeadUpdater, GenerateFollowTarget.Camera
 sdk.hook(sdk.find_type_definition("chainsaw.BehaviorTreeAction_MFSM_GenerateShell"):get_method("trySetupTransform(chainsaw.BehaviorTreeAction_MFSM_GenerateShell.GenerateFollowTarget, via.vec3, via.Quaternion)"), function(args)
-    if not C.head or not C.aim or not C.eye or sdk.to_int64(args[3]) & 0xFFFFFFFF ~= BY_VIEW then return end
+    if not C.head then return end
     local a = sdk.to_managed_object(args[2])
+    if a and a:read_qword(SHOT_HEAD) == C.head1 then C.fired1 = C.n end
+    if not C.aim or not C.eye or sdk.to_int64(args[3]) & 0xFFFFFFFF ~= BY_VIEW then return end
     if not a or a:read_qword(SHOT_HEAD) ~= C.head then return end
     local base, at, rot = a:get_address(), sdk.to_int64(args[4]), sdk.to_int64(args[5])
     if at == 0 or rot == 0 then return end
@@ -711,13 +713,13 @@ end
 
 ---------------------------------------------------------------- triggers and vibration of the controller of player 2
 do
-local feel = { mine = {}, ids = {}, waves = {}, shakes = 0 }
+local feel = { mine = {}, asked = {}, shakes = 0 }
 C.feel = feel
 local GEAR = 0x68                               -- Arms.OwnerEquipment
 local function owned(go)                        -- does this object belong to player 2: itself, what hangs from it, or its weapon
     local a = addr(go)
     if a == 0 or not C.body then return false end
-    if feel.body ~= C.body or C.n - (feel.at or 0) > 600 then feel.body, feel.at, feel.mine, feel.ids = C.body, C.n, {}, {} end
+    if feel.body ~= C.body or C.n - (feel.at or 0) > 600 then feel.body, feel.at, feel.mine = C.body, C.n, {} end
     local r = feel.mine[a]
     if r == nil then
         r = a == C.body or a == feel.head
@@ -761,48 +763,21 @@ end, function(ret)
     end)
     return ret
 end)
--- Vibration: every request makes an entry in a list, one for each controller it is meant for, and they start later in
--- the frame. All of them are meant for the first controller; those that come from player 2 are handed to its own.
-local LIST, PAD_OF, PLAYING = 0xA8, 0x14, 0x44  -- SoundVibrationManager._VibrationInfoList; VibrationInfo.PadIdx, Playing
+-- Vibration and speaker: the game has one controller in mind, the one of player 1. What player 2 causes is kept away from
+-- it: the vibration a sound asks for, the one of the recordings it plays and the part of the sound meant for the speaker.
 local VIB = sdk.find_type_definition("soundlib.SoundVibrationManager")
-local VIB_TRIGGER = "triggerVibration(System.UInt32, System.UInt32, soundlib.SoundVibrationManager.SideType, System.Single, System.Single)"
-local function place()                          -- position of a controller in the list of the engine
-    if feel.pad and feel.pad_id == C.id2 then return feel.pad end
-    for i, p in ipairs(connected()) do if p.id == C.id2 then feel.pad, feel.pad_id = i - 1, C.id2 log.info("vibration of player 2 goes to controller " .. (i - 1)) return feel.pad end end
-end
-local function entries(m, f)
-    local l = m:read_qword(LIST)
-    l = l ~= 0 and sdk.to_managed_object(sdk.to_ptr(l))
-    local items = l and l:read_qword(0x10) or 0
-    items = items ~= 0 and sdk.to_managed_object(sdk.to_ptr(items))
-    for i = 0, items and min(l:read_dword(0x18), 64) - 1 or -1 do
-        local e = items:read_qword(0x20 + i * 8)
-        if e ~= 0 then f(e) end
-    end
-end
-sdk.hook(VIB:get_method(VIB_TRIGGER), function(args)
-    local st = thread.get_hook_storage()
-    st.was = nil
+local RECENT = 10                               -- frames
+sdk.hook(VIB:get_method("triggerVibration(System.UInt32, System.UInt32, soundlib.SoundVibrationManager.SideType, System.Single, System.Single)"), function(args)
     feel.all = (feel.all or 0) + 1
-    if not feel.on or not C.pad then return end
-    st.m, st.was = sdk.to_managed_object(args[2]), {}
-    entries(st.m, function(e) st.was[e] = true end)
-end, function(ret)
-    local st = thread.get_hook_storage()
-    if not st.was then return ret end
-    local to = place()
-    if to then entries(st.m, function(e)
-        if st.was[e] then return end
-        local o = sdk.to_managed_object(sdk.to_ptr(e))
-        if o:read_byte(PLAYING) == 0 then
-            o:write_dword(PAD_OF, to)
-            feel.shakes = feel.shakes + 1
-        end
-    end) end
-    st.was = nil
-    return ret
-end)
+    if not C.p2 or not C.pad then return end
+    local n = C.n - RECENT                      -- the last resort: only player 2 has just fired or been hurt
+    if feel.on or feel.on == nil and (feel.two or -99) >= n and (C.fired1 or -99) < n and (feel.hurt1 or -99) < n then
+        feel.shakes = feel.shakes + 1
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end
+end, nil)
 local OBJECT, SOUND_ID = 0xB0, 0xB8             -- SoundManager.RequestInfo: SrcGameObj, GameObjId
+local EARS, SPEAKER = 0x8F, 4                   -- its _ListenerBitMask; the bit the game clears in objects that must not use the speaker
 local function source(p)                        -- the object that makes a sound
     local i = sdk.to_managed_object(p)
     local go = i and i:read_qword(OBJECT) or 0
@@ -818,63 +793,53 @@ function feel.tell(what, p)                     -- for the report: which way the
     end)
 end
 sdk.hook(sdk.find_type_definition("soundlib.SoundVibrationBehavior"):get_method("vibrationByTrigger"), function(args)
-    local st = thread.get_hook_storage()
-    st.mine = nil
+    feel.on = nil
     if not C.p2 or not C.pad then return end
     feel.tell("asked by a sound", args[3])
-    local ok, r = pcall(function() local go = source(args[3]) return go and owned(go) end)
-    if ok and r then st.mine, feel.on = true, true end
+    local ok, r = pcall(function() local go = source(args[3]) if go then return owned(go) end end)
+    if ok then feel.on = r end                  -- true: of player 2, false: of something else, nil: who knows
 end, function(ret)
-    if thread.get_hook_storage().mine then feel.on = nil end
+    feel.on = nil
     return ret
 end)
 -- The finer ones are not asked for by a sound but by the recording it plays: the engine tells which one started and
--- for which object. Those of player 2 are matched here, because after that the game forgets the object.
+-- for which object. A request only gets its numbers later, when it leaves the queue, so those of player 2 are kept a while.
 sdk.hook(sdk.find_type_definition("soundlib.SoundManager"):get_method("postRequestInfo"), function(args)
-    local st = thread.get_hook_storage()
-    st.i = nil
     if not C.p2 or not C.pad then return end
     feel.posts = (feel.posts or 0) + 1
-    local ok, r, i = pcall(function() local go, i = source(args[2]) return go and owned(go), i end)
-    if ok and r then st.i = i end
-end, function(ret)
-    local i = thread.get_hook_storage().i
-    if i then local id = i:read_qword(SOUND_ID) if id ~= 0 then feel.ids[id] = true end end
-    return ret
-end)
+    local ok, r, i, go = pcall(function() local go, i = source(args[2]) return go and owned(go), i, go end)
+    if not ok or not r then return end
+    local m = i:read_byte(EARS)
+    if m & SPEAKER ~= 0 then i:write_byte(EARS, m & ~SPEAKER) feel.quiet = (feel.quiet or 0) + 1 end
+    feel.asked[#feel.asked + 1] = { i = i:add_ref(), n = C.n }
+    if #feel.asked > 96 then table.remove(feel.asked, 1) end
+    feel.names = feel.names or {}
+    local name = tostring(go:call("get_Name"))
+    if not feel.names[name] and (feel.named or 0) < 16 then feel.names[name], feel.named = true, (feel.named or 0) + 1 log.info(string.format("sound of player 2: %s, listeners %d", name, m)) end
+end, nil)
 sdk.hook(VIB:get_method("onWwiseDurationCallback"), function(args)
     feel.calls = (feel.calls or 0) + 1
-    if not next(feel.ids) then return end
+    if #feel.asked == 0 then return end
     local i = sdk.to_managed_object(args[3])
-    if not i or not feel.ids[i:call("get_GameObjId")] then return end
-    if #feel.waves < 32 then feel.waves[#feel.waves + 1] = i:call("get_MediaId") end
-    feel.m = sdk.to_int64(args[2])
-    return sdk.PreHookResult.SKIP_ORIGINAL
-end, nil)
-local WAVES, WAVE, TRIGGER = 0x98, 0x28, 0x1C   -- _SoundVibInfoByWavList; SoundVibInfoByWav._WaveId, _VibrationTrigger
-function feel.step()
-    if #feel.waves == 0 then return end
-    local now = feel.waves
-    feel.waves = {}
-    local m = sdk.to_managed_object(sdk.to_ptr(feel.m))
-    local l = m and m:read_qword(WAVES) or 0
-    l = l ~= 0 and sdk.to_managed_object(sdk.to_ptr(l))
-    local items = l and l:read_qword(0x10) or 0
-    items = items ~= 0 and sdk.to_managed_object(sdk.to_ptr(items))
-    for i = 0, items and min(l:read_dword(0x18), 4096) - 1 or -1 do
-        local w = items:read_qword(0x20 + i * 8)
-        w = w ~= 0 and sdk.to_managed_object(sdk.to_ptr(w))
-        for _, id in ipairs(now) do
-            if w and w:read_dword(WAVE) == id then
-                feel.on = true
-                try("vibration", m.call, m, VIB_TRIGGER, w:read_dword(TRIGGER), 0xFFFFFFFF, 0, -1.0, -1.0)
-                feel.on = nil
-                feel.fine = (feel.fine or 0) + 1
-            end
-        end
+    local id = i and i:call("get_GameObjId")
+    if not id or id == 0 then return end
+    for _, q in ipairs(feel.asked) do
+        if q.i:read_qword(SOUND_ID) == id then feel.fine = (feel.fine or 0) + 1 return sdk.PreHookResult.SKIP_ORIGINAL end
     end
+end, nil)
+local STEPS_OF = 0x68                           -- PlayerHapticsController._CurrentPlayerBaseContext: the steps
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerHapticsController"):get_method("onJointContactTrigger"), function(args)
+    local o = C.p2 and sdk.to_managed_object(args[2])
+    if o and o:read_qword(STEPS_OF) == addr(C.p2) then return sdk.PreHookResult.SKIP_ORIGINAL end
+end, nil)
+function feel.step()
+    while feel.asked[1] and C.n - feel.asked[1].n > 600 do table.remove(feel.asked, 1) end
+    local c = C.p1
+    local hp = c and C.n % 2 == 0 and c:call("get_HitPoint")
+    local v = hp and hp:read_dword(0x14)
+    if v then if feel.life1 and v < feel.life1 then feel.hurt1 = C.n end feel.life1 = v end
 end
--- Until those are seen to arrive, what player 2 has to feel is given to its controller directly: its shots and its wounds.
+-- What player 2 has to feel is given to its controller directly: its shots and its wounds.
 local VIBRATION = 3                             -- the option of the game
 local function push(k)                          -- both motors, 0 to 1
     feel.power = k
@@ -890,7 +855,7 @@ function feel.buzz()                            -- every frame
         feel.wanted = om ~= nil and om:call("getCurrentOptionValue(chainsaw.option.OptionID)", VIBRATION) ~= 0
     end
     local function ask(k, frames, why)
-        if feel.shakes > 0 then return end      -- the ones of the game arrive
+        feel.two = C.n
         if not feel.want or k >= feel.want then feel.want, feel.till = k, C.n + frames end
         feel.own = (feel.own or 0) + 1
         feel.whys = feel.whys or {}
@@ -904,7 +869,7 @@ function feel.buzz()                            -- every frame
     local k = feel.want or 0
     if k ~= (feel.power or 0) then push(k) end
 end
-function feel.report() return string.format("own vibrations %d; vibrations %d, of recordings %d, controller %s; the game: %d vibrations, %d recordings started, %d sounds", feel.own or 0, feel.shakes, feel.fine or 0, tostring(feel.pad), feel.all or 0, feel.calls or 0, feel.posts or 0) end
+function feel.report() return string.format("vibrations given %d; kept from controller 1: %d and %d recordings, speaker %d times; the game: %d vibrations, %d recordings, %d sounds", feel.own or 0, feel.shakes, feel.fine or 0, feel.quiet or 0, feel.all or 0, feel.calls or 0, feel.posts or 0) end
 end
 
 ---------------------------------------------------------------- what the script itself reads from the second controller
@@ -2927,7 +2892,7 @@ twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x
 twin.OPEN, twin.PLACE = 0x1E8, 0x20             -- FloatIconGuiBehavior._OpenParam, its WorldPos
 twin.CAMERA_OBJECT = 0x208                      -- StealthKillIconGuiBehavior._CameraGameObject
 twin.NEAR, twin.FAR = 0x20C, 0x208              -- ItemNoticeGuiBehavior._MinDistance, _MaxDistance
-twin.FILE, twin.VERSION = "re4coop_interface.json", 25
+twin.FILE, twin.VERSION = "re4coop_interface.json", 26
 twin.DICT = "System.Collections.Generic.Dictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>"
 do                                              -- if the game closed by itself while this was being set up, leave it out the next time
     local k = json.load_file(twin.FILE)
@@ -3098,6 +3063,7 @@ local function attend(t)                        -- finds the new panels and keep
         local phase = b.b:read_dword(twin.PHASE)
         if phase ~= b.phase then
             b.phase = phase
+            if t.k == 80 and phase == 5 then twin.gone = (twin.gone or 0) + 1 end
             say(string.format("%s: phase %d, drawn %s", twin.NAMES[t.k], phase, tostring(go:call("get_DrawSelf"))))
         end
         if phase == 2 and b.g:call("get_Ready") == true and not twin.seen[t.k] then twin.seen[t.k] = true say(twin.NAMES[t.k] .. " of the game in use for player 2") end
@@ -3210,23 +3176,44 @@ function twin.wrap(type, method, mine, k)       -- runs the original with the se
         return ret
     end)
 end
-twin.INPUT_HEAD = 0x18                          -- PlayerActionUpdaterInputUnit.PlayerHeadUpdater
--- The game asks for the reticle every frame, from whichever thread is free, and takes it away as soon as one frame goes
--- by without asking. The second table can only be used on the main thread, so what is asked is noted and done there.
+twin.INPUT_HEAD, twin.STATE = 0x18, 0x270       -- PlayerActionUpdaterInputUnit.PlayerHeadUpdater; PlayerBaseContext.State
+twin.HOLD = 0x100                               -- PlayerDefine.State: aiming
+twin.LEFT, twin.STAGE = 0x204, 0x1F0            -- ReticleGuiBehavior: RemainingDisplayTimeSec, CurrStep
+-- The game asks for the reticle every frame, from whichever thread is free, and takes it away two frames after the last
+-- time. The second table can only be used on the main thread, so what is asked is noted and done there. By then the game
+-- may have cleared what the player is doing, which it looks at before showing anything: it is put back for that moment.
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerActionUpdaterInputUnit"):get_method("procReticleGui"), function(args)
     local a = sdk.to_int64(args[2])
     if twin.sighting and twin.sighting == a and sdk.to_int64(args[1]) == twin.main then return end
-    local o = C.head and sdk.to_managed_object(args[2])
+    local o = C.head and C.p2 and sdk.to_managed_object(args[2])
     if not o or o:read_qword(twin.INPUT_HEAD) ~= C.head then return end
     if a ~= twin.sight_a then twin.sight_a, twin.sight = a, o:add_ref() end
-    twin.sight_n = C.n
+    local s = C.p2:read_qword(twin.STATE)
+    twin.asks = (twin.asks or 0) + 1
+    if s & twin.HOLD ~= 0 then twin.sight_n, twin.sight_s = C.n, s end
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
 function twin.reticle()
-    if not twin.sight_n or C.n - twin.sight_n > 1 or not twin.usable(80) or C.two.down or C.bag.mute then return end
+    local t = twin.list[80]
+    if not twin.sight_n or C.n - twin.sight_n > 2 or not twin.usable(80) or C.two.down or C.bag.mute then return end
+    local now = C.p2:read_qword(twin.STATE)
+    if now & twin.HOLD == 0 then twin.lost = (twin.lost or 0) + 1 end
+    C.p2:write_qword(twin.STATE, twin.sight_s)
     twin.sighting = twin.sight_a
     twin.with("reticle", twin.sight.call, twin.sight, "procReticleGui")
+    twin.with("reticle", t.c.call, t.c, "updateProcess()")
     twin.sighting = nil
+    local wanted = try("reticle", function()
+        return C.p2:call("get_HeadUpdater"):call("get_Equipment"):call("get_IsReticle") == true and manager_of():call("get_IsHudOff") ~= true
+    end)
+    if C.p2:read_qword(twin.STATE) == twin.sight_s then C.p2:write_qword(twin.STATE, now) end
+    for _, b in pairs(wanted and t.bodies or {}) do        -- and it stays while it is being asked for
+        if b.b:read_dword(twin.PHASE) <= 2 and b.g:call("get_Valid") == true then
+            if b.b:read_dword(twin.STAGE) ~= 0 then twin.held = (twin.held or 0) + 1 end
+            b.b:write_dword(twin.STAGE, 0)
+            b.b:write_float(twin.LEFT, 0.05)
+        end
+    end
 end
 -- Which half to draw on is worked out from the camera of the character; player 2 has none, so it gets what player 1 gets.
 sdk.hook(sdk.find_type_definition("chainsaw.GuiUtil"):get_method("findRenderTarget(via.GameObject)"), function(args)
@@ -3346,6 +3333,7 @@ function twin.report()
     local on, off = {}, {}
     for _, k in ipairs(twin.KINDS) do local t = twin.seen[k] and on or off t[#t + 1] = twin.NAMES[k] end
     log.info(string.format("second interface: %s; in use: %s; not seen yet: %s", twin.off and "left out" or twin.state, table.concat(on, ", "), table.concat(off, ", ")))
+    log.info(string.format("reticle of player 2: asked for %d times, state already cleared %d, kept on %d, closed %d", twin.asks or 0, twin.lost or 0, twin.held or 0, twin.gone or 0))
 end
 end)()
 
@@ -3403,12 +3391,11 @@ function bag.read()
     for i = 0, (list and list:call("get_Count") or 0) - 1 do
         local slot = list:call("get_Item", i)
         local item, cells = slot and node(slot, 0x10), slot and node(slot, CELLS)
-        local a = cells and node(cells, 0x10)
-        local n = a and min(cells:read_dword(0x18), 64) or 0
+        local n = cells and min(cells:read_dword(0x1C), 64) or 0       -- an array: how many, and from 0x20 the pairs
         if item and n > 0 and slot:read_dword(PLACE) == 0 then
             local r0, c0, r1, c1 = 99, 99, -1, -1
             for k = 0, n - 1 do
-                local r, c = a:read_dword(0x20 + k * 8), a:read_dword(0x24 + k * 8)
+                local r, c = cells:read_dword(0x20 + k * 8), cells:read_dword(0x24 + k * 8)
                 r0, c0, r1, c1 = min(r0, r), min(c0, c), max(r1, r), max(c1, c)
             end
             local id = item:call("get_ItemId")
@@ -3703,26 +3690,55 @@ local function box(x, y, w, h, title)
     draw.filled_rect(x, y, w, h, 0xF0141614) draw.outline_rect(x, y, w, h, 0xFF707870)
     if title then imgui.push_font_size(22) draw.text(title, x + 14, y + 10, WHITE) imgui.pop_font_size() end
 end
+local function open_case(gx, gy, gw, gh)        -- as big as the one of player 1 looks on the screen: lid, tray and handle
+    local STEEL, EDGE, DEEP = 0xFF3A3C3E, 0xFF9A9EA0, 0xFF101112
+    local top, low = max(20, gy - 250), gy - 20
+    draw.filled_quad(gx - 40, top, gx + gw + 40, top, gx + gw + 18, low, gx - 18, low, STEEL)
+    draw.filled_quad(gx - 33, top, gx + gw + 33, top, gx + gw + 11, low - 7, gx - 11, low - 7, DEEP)
+    for r = 0, 12 do                            -- the padding of the lid
+        local y = top + 6 + r * 17
+        local k = 28 - 20 * (y - top) / (low - top)
+        local n = 18
+        local step = (gw + 2 * k) / n
+        for c = 0, n - 1 do
+            local x = gx - k + (c + r % 2 / 2) * step
+            if x + step * 0.6 < gx + gw + k and y + 9 < low - 8 then draw.filled_rect(x, y, step * 0.6, 8, 0xFF1C1E1F) end
+        end
+    end
+    draw.filled_rect(gx - 18, low, gw + 36, 7, 0xFF6A6E70)
+    draw.filled_rect(gx - 18, low, gw + 36, 1, EDGE)
+    draw.filled_rect(gx - 18, gy - 13, gw + 36, gh + 28, STEEL)
+    draw.outline_rect(gx - 18, gy - 13, gw + 36, gh + 28, EDGE)
+    draw.outline_rect(gx - 8, gy - 5, gw + 16, gh + 10, 0xFF75797B)
+    draw.filled_rect(gx - 7, gy - 4, gw + 14, gh + 8, 0xFF1E2022)
+    for k = 1, 7 do                             -- lit from below
+        local a = k * 0.065
+        draw.filled_rect(gx + gw * a, gy + gh * a * 1.5, gw * (1 - 2 * a), gh * (1 - a * 1.6), 0x0CB4C4D0)
+    end
+    local y = gy + gh + 15
+    for _, x in ipairs({ gx + gw * 0.12, gx + gw * 0.88 }) do draw.filled_rect(x - 9, y, 18, 6, 0xFF6A6E70) end
+    draw.filled_rect(1440 - 62, y, 12, 14, 0xFF6A6E70) draw.filled_rect(1440 + 50, y, 12, 14, 0xFF6A6E70)
+    draw.filled_quad(1440 - 62, y + 12, 1440 + 62, y + 12, 1440 + 54, y + 28, 1440 - 54, y + 28, 0xFF26282A)
+    draw.filled_rect(1440 - 60, y + 12, 120, 1, 0xFF6A6E70)
+end
 function bag.draw()
     if not bag.at then return end
     local rows, cols = bag.rows, bag.cols
-    local s = math.floor(min(82, 860 / cols, 560 / rows))
-    local gx, gy = math.floor(1440 - s * cols / 2), 190
+    local s = math.floor(min(48, 560 / cols, 380 / rows))
+    local gx, gy = math.floor(1440 - s * cols / 2), 330
     local gw, gh = s * cols, s * rows
-    draw.filled_rect(960, 0, 960, 1080, 0xB0060806)
-    imgui.push_font_size(20) centered("ITEMS", 1440, 128) imgui.pop_font_size()
-    draw.filled_rect(1405, 154, 70, 2, 0xFFD0D0D0)
-    draw.filled_rect(gx - 16, gy - 16, gw + 32, gh + 32, 0xFF23272A)            -- the frame of the case
-    draw.outline_rect(gx - 16, gy - 16, gw + 32, gh + 32, 0xFF8A9296)
-    draw.filled_rect(gx - 7, gy - 7, gw + 14, gh + 14, 0xFF6E767A)
-    draw.filled_rect(gx - 4, gy - 4, gw + 8, gh + 8, 0xFF1C2322)
-    for c = 1, cols - 1 do draw.filled_rect(gx + c * s, gy, 1, gh, 0x50A0B0A8) end
-    for r = 1, rows - 1 do draw.filled_rect(gx, gy + r * s, gw, 1, 0x50A0B0A8) end
+    draw.filled_rect(960, 0, 960, 1080, 0xA0101010)
+    open_case(gx, gy, gw, gh)
+    draw.outline_rect(1424, 150, 32, 20, 0xFFD0D0D0) draw.outline_rect(1434, 145, 12, 6, 0xFFD0D0D0) draw.filled_rect(1424, 158, 32, 1, 0xFFD0D0D0)
+    draw.filled_rect(1405, 180, 70, 2, 0xFFD0D0D0)
+    imgui.push_font_size(20) centered("ITEMS", 1440, 188) imgui.pop_font_size()
+    for c = 1, cols - 1 do draw.filled_rect(gx + c * s, gy, 1, gh, 0x38B0B4B8) end
+    for r = 1, rows - 1 do draw.filled_rect(gx, gy + r * s, gw, 1, 0x38B0B4B8) end
     local m, sel = bag.move, not bag.move and under() or nil
     local function tile(e, x, y, w, h, on, dim)
-        draw.filled_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and 0xE06A706C or 0xD0343A38)
-        draw.outline_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and WHITE or 0xFF6C7470)
-        icon(e.id, e.kind, x + 4, y + 4, w * s - 8, h * s - 8, dim and 0x60FFFFFF or nil)
+        draw.filled_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and 0xE0646668 or 0xD8141516)
+        draw.outline_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and WHITE or 0xFF4A4C4E)
+        icon(e.id, e.kind, x + 2, y + 2, w * s - 4, h * s - 4, dim and 0x60FFFFFF or nil)
         imgui.push_font_size(s >= 60 and 18 or 14)
         if bag.bad[e.id] then draw.text(name(e.id):sub(1, math.max(3, w * 6)), x + 6, y + 6, GREY) end
         local k = e.kind == GUN and e.ammo or e.most > 1 and e.n or nil
@@ -3741,7 +3757,7 @@ function bag.draw()
         local good = ok and (not other or other.id == m.e.id)
         draw.filled_rect(gx + bag.c * s, gy + bag.r * s, m.w * s, m.h * s, good and 0x4060C060 or 0x603030D0)
     elseif not sel then draw.outline_rect(gx + bag.c * s + 1, gy + bag.r * s + 1, s - 1, s - 1, WHITE) end
-    local e, y = m and m.e or sel, gy + gh + 36
+    local e, y = m and m.e or sel, gy + gh + 72
     if e then
         imgui.push_font_size(26) centered(name(e.id), 1440, y) imgui.pop_font_size()
         imgui.push_font_size(19)
@@ -3752,7 +3768,7 @@ function bag.draw()
         imgui.push_font_size(22) centered(bag.hint, 1440, 976) imgui.pop_font_size()
     end
     if bag.menu then
-        local a, w, h = bag.menu, 190, 12 + #bag.menu * 38
+        local a, w, h = bag.menu, 170, 12 + #bag.menu * 38
         local x = gx + (a.e.c + a.e.w) * s + 8
         if x + w > 1910 then x = max(968, gx + a.e.c * s - w - 8) end
         local top = min(gy + a.e.r * s, 1000 - h)
@@ -3884,7 +3900,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("fog", C.fog.step)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 25" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 26" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
