@@ -83,14 +83,14 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Each player changing weapons with its own D-pad | Works on console |
 | Ladders, chests and boxes for player 2 | From version 23, not yet tested on console |
 | Interface of the game on the half of player 2 | Works on console |
-| Case of player 2 in its own half, without stopping the game | Opens on console; it was empty, fixed in version 26, not yet tested on console |
+| Case of player 2 in its own half, without stopping the game | Works on console: moving and equipping. Choosing some things closed the game, fixed in version 27, not yet tested on console |
 | Fog on the half of player 2 | Works on console |
 | Same light and color on both halves | From version 23, not yet tested on console |
 | Adaptive triggers for player 2 | Set on console, feel not confirmed |
 | Vibration for player 2: shots and wounds | Shots work on console |
-| Sounds and vibration of player 2 kept away from controller 1 | From version 26, not yet tested on console |
+| Sounds and vibration of player 2 kept away from controller 1 | Mostly works on console; the rest from version 27, not yet tested on console |
 | Speaker of the controller for player 2 | Missing |
-| Reticle of player 2, and arms that follow its camera | Works on console; the reticle flickered, fixed again in version 26, not yet tested on console |
+| Reticle of player 2, and arms that follow its camera | Works on console; the reticle flickered, Works on console |
 | Panel of player 2 with health, weapon and ammunition | Works on console |
 | Deadly hits on player 2 not ending the game | Works on console; the chainsaw enemy goes on. A crash that could follow is fixed in version 21, not yet tested on console |
 | Player 2 looks like Ada, Ashley or Luis | From version 20, not yet tested on console |

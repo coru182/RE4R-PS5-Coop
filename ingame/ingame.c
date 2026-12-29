@@ -58,6 +58,8 @@ static void frame_end(void) {                            /* at the end of each f
     uint64_t d = A->frame_cyc; int k = playing;
     A->frame_cyc = 0;
     A->cyc_sum[k] += d; A->cyc_n[k]++; if (d > A->cyc_max[k]) A->cyc_max[k] = d;
+    static uint32_t told, times;
+    if (A->rescued != told && times < 12) { char m[80]; told = A->rescued; times++; snprintf(m, sizeof m, "dead objects noticed in time: %u", told); put(m); }
     A->errors = (uint32_t)recore_errors(core); A->calls = game_calls; A->exceptions = game_exceptions;
     if (!A->out_state) {                                 /* one changed file per frame, for the payload to save */
         lua_State *L = recore_lua(core); int top = lua_gettop(L); size_t n = 0, m = 0;
@@ -78,8 +80,18 @@ _Static_assert(sizeof(Act) == 32, "Act");
 static int (*sys_action)(int, const Act *, Act *);
 static void (*sys_sleep)(unsigned);
 static Act before[32];
+extern char game_peek_at[], game_peek_end[];
+static int rescue(uint64_t *uc) {                        /* a read that was allowed to fail: go on after it */
+    for (int k = 11; k + 4 < 48; k++) if (uc[k + 1] == 0x43 && uc[k + 4] == 0x3b) {
+        if (uc[k] != (uint64_t)(uintptr_t)game_peek_at) return 0;
+        uc[k] = (uint64_t)(uintptr_t)game_peek_end; A->rescued++;
+        return 1;
+    }
+    return 0;
+}
 static void on_fault(int sig, void *info, void *uc) {
     static int once;
+    if (rescue(uc)) return;
     if (!__atomic_exchange_n(&once, 1, __ATOMIC_SEQ_CST)) {
         memcpy(A->fault_ctx, uc, sizeof A->fault_ctx);
         memcpy(&A->fault_addr, (uint8_t *)info + 24, 8);

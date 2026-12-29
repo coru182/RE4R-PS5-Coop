@@ -2,6 +2,14 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 27
+
+- The game no longer closes when a thing in the case of player 2 is chosen. The lists of the case that the game gives out are made of copies that are gone at the end of the frame; the script kept using them. It now goes to the things themselves, and reads them again at every press
+- Reading an object that no longer exists can not close the game anymore: the fault is caught and the object counts as missing. The report says how many times it happened
+- Making a pile out of two no longer loses what was moved (it was added to a copy), and recipes show up: what a recipe needs is an array and was read as a list
+- Vibration of controller 1: shells, hits and sparks of the shots of player 2 also count as its own
+- When player 1 opens the case, the report describes how the game builds it: models, joints, lights and camera. It is what is needed to build another one for player 2
+
 ## 26
 
 - The case of player 2 shows its things. The squares each one takes were read as a list and they are an array, so it always looked empty

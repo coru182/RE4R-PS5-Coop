@@ -27,6 +27,14 @@ void *game_thread_context(void) {
     return vm ? ((void *(*)(uint64_t, int))at(F_CONTEXT))(vm, -1) : NULL;
 }
 static uint64_t q(uint64_t a) { uint64_t v; memcpy(&v, (void *)(uintptr_t)a, 8); return v; }
+/* Reads a number that may not be there: the console's fault handler sees that it was this instruction and goes on after it. */
+__attribute__((noinline)) static bool peek(uint64_t a, uint64_t *v) {
+    uint64_t x; uint32_t ok;
+    __asm__ volatile("xorl %k1, %k1\n\t.globl game_peek_at, game_peek_end\n\t.hidden game_peek_at, game_peek_end\ngame_peek_at:\n\tmovq (%2), %0\n\tmovl $1, %k1\ngame_peek_end:"
+                     : "=&r"(x), "=&r"(ok) : "r"(a) : "memory", "cc");
+    if (ok) *v = x;
+    return ok;
+}
 static bool sane(uint64_t a) { return a >= 0x10000 && a < 0x800000000000ull && !(a & 7); }
 /* Where the game records that a function ended with an exception. */
 static uint64_t *pending(void) {
@@ -37,9 +45,9 @@ static uint64_t *pending(void) {
 /* Actual type of an object: object -> vtable -> TDB entry. 0 if it does not look like an object. */
 static uint32_t type_of(uint64_t o) {
     if (!sane(o)) return 0;
-    uint64_t vt = q(o);
-    if (!sane(vt)) return 0;
-    uint64_t d = q(vt) - (uint64_t)(uintptr_t)T->types;
+    uint64_t vt, d;                                          /* an object that died may have anything in it, or be gone */
+    if (!peek(o, &vt) || !sane(vt) || !peek(vt, &d)) return 0;
+    d -= (uint64_t)(uintptr_t)T->types;
     return d % SZ_T == 0 && d / SZ_T < T->ntypes ? (uint32_t)(d / SZ_T) : 0;
 }
 static bool is_type(uint32_t ty, const char *n) { return !strcmp(T->full[ty], n); }
@@ -354,7 +362,10 @@ static bool set_field(void *c, lua_State *L, uint32_t f, uint64_t obj, int i) {
 static bool get_raw(void *c, lua_State *L, uint32_t ty, const void *p) { (void)c; return push_value(L, ty, kind_of(ty), p); }
 static bool set_raw(void *c, lua_State *L, uint32_t ty, void *p, int i) { (void)c; return store(L, ty, p, 0, i); }
 static uint32_t object_type(void *c, uint64_t a) { (void)c; return type_of(a); }
-static bool readable(void *c, uint64_t a, size_t n) { (void)c; (void)n; return a >= 0x10000 && a < 0x800000000000ull; }
+static bool readable(void *c, uint64_t a, size_t n) {
+    (void)c; uint64_t v;
+    return a >= 0x10000 && a < 0x800000000000ull && peek(a & ~7ull, &v) && peek((a + (n ? n - 1 : 0)) & ~7ull, &v);
+}
 /* The engine wraps every script step this way: without it, whatever is created is never cleaned up. */
 void game_frame_enter(void *c) {
     int32_t *refs = (int32_t *)(void *)((uint8_t *)c + 0x78);

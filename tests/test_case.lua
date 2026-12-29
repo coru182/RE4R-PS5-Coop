@@ -15,6 +15,7 @@ function O:read_qword(i) return self.m[i] or 0 end
 O.read_dword, O.read_byte = O.read_qword, O.read_qword
 function O:write_qword(i, v) self.m[i] = v end
 O.write_dword = O.write_qword
+function O:get_elements() return self.calls.get_elements(self) end
 function O:add_ref() return self end
 function O:call(n, ...)
     local f = self.calls[n:match("^[%w_]+")]
@@ -23,6 +24,7 @@ function O:call(n, ...)
     return f
 end
 local function list(t) return obj { get_Count = #t, get_Item = function(_, i) return t[i + 1] end, get_elements = function() return t end } end
+local function array(t) return obj { get_elements = function() return t end } end      -- the game has no get_Count for it
 local KINDS = { [1] = 5, [2] = 8, [3] = 1, [4] = 2, [5] = 4, [6] = 4, [7] = 7 }
 local NAMES = { "SG-09 R", "Combat Knife", "Handgun Ammo", "Green Herb", "Gunpowder", "Resources (S)", "Hand Grenade" }
 local ROWS, COLS = 7, 10
@@ -54,21 +56,21 @@ local function by(g) for _, s in ipairs(slots) do if s.it.m[0x18] == g.m[0] and 
 local function sum(id) local n = 0 for _, s in ipairs(slots) do if s.it.calls.get_ItemId == id then n = n + s.it.n end end return n end
 local function less(id, n) for i = #slots, 1, -1 do local s = slots[i] if s.it.calls.get_ItemId == id and n > 0 then local k = math.min(n, s.it.n) s.it.n, n = s.it.n - k, n - k if s.it.n == 0 then drop(s) end end end end
 local moved
-body = obj { get_CurrRowSize = ROWS, get_CurrColumnSize = COLS, getItemList = function() return list(slots) end,
+body = obj { get_CurrRowSize = ROWS, get_CurrColumnSize = COLS, getItemList = function() error('copies') end,
     move = function(_, g, kind, i, dir) local s = by(g) s.m[0x28] = dir place(s, i.m[0], i.m[4]) moved = true return true end,
     remove = function(_, g) drop(by(g)) return true end, reduce = function(_, g, n) local s = by(g) s.it.n = s.it.n - n if s.it.n <= 0 then drop(s) end return true end,
     applyEquipInfo = function() body.hand.m[0x10], body.hand.m[0x18] = body.next.m[0x10], body.next.m[0x18] end }
 body.hand, body.next = obj(), obj()
 case = obj { getItemCountSum = function(_, id) return sum(id) end, reduce = function(_, id, n) less(id, n) end, sort = function() case.sorted = true end,
     getCraftResultCount = function(_, r) return r.out end }
-local recipe = obj { get_RequiredItems = function() return list { obj { get_ItemID = 5, get_RequiredNum = 10 }, obj { get_ItemID = 6, get_RequiredNum = 1 } } end }
+local recipe = obj { get_RequiredItems = function() return array { obj { get_ItemID = 5, get_RequiredNum = 10 }, obj { get_ItemID = 6, get_RequiredNum = 1 } } end }
 recipe.out = obj() recipe.out.m[0x10], recipe.out.m[0x14] = 3, 10
 local hp = obj { get_CurrentHitPoint = function(o) return o.v end, get_DefaultHitPoint = 1200 }
 hp.v = 700
 local guns = 0
 ---- what the block takes from the rest of the script
 local env = setmetatable({ min = math.min, max = math.max, abs = math.abs, floor = math.floor, IN_HAND = "hand", NEXT_EQUIP = "next", APPLY = 0x28, EQUIP = 0,
-    C = { n = 0, armed = true, play = true, two = { hp = hp }, twin = { got = function() return true end }, pad = obj { get_Button = 0 },
+    C = { slots = function() return { table.unpack(slots) } end, n = 0, armed = true, play = true, two = { hp = hp }, twin = { got = function() return true end }, pad = obj { get_Button = 0 },
         p2 = obj { get_HeadUpdater = function() return obj { get_Equipment = function() return obj { requestEquipGun = function() guns = guns + 1 end } end } end } },
     cam = { on = true }, contents = function() return body end, entry = function(b, l, i) return i == 0 and b[l] or nil end,
     node = function(o, i) return mem[o:read_qword(i)] end, single = function() return obj { getCraftableRecipeList = function() return list { recipe } end } end,

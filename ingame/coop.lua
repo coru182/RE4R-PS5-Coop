@@ -463,10 +463,27 @@ end
 -- The case of player 2 is filled the way the game loads a saved one, from what player 1 carries at that moment;
 -- every item is a copy, so ammunition is not shared.
 local CASE_BODY, NEXT_EQUIP = 0xA0, 0x50        -- CsInventoryController.CsInventory, CsInventory._TempEquipInfos
+C.BODY = CASE_BODY
 local function contents(ctl)
     local body = ctl:read_qword(CASE_BODY)
     body = body ~= 0 and sdk.to_managed_object(sdk.to_ptr(body))
     if body and body:get_type_definition():get_full_name() == "chainsaw.gui.inventory.CsInventory" then return body end
+end
+-- getItemList() and getItems() give copies, things included: they are gone at the end of the frame, and what is changed in
+-- them is lost. These are the ones of the case.
+local ITEMS = 0x38                              -- CsInventory._InventoryItems: a list
+function C.slots(body)
+    local out = {}
+    local list = body:read_qword(ITEMS)
+    list = list ~= 0 and sdk.to_managed_object(sdk.to_ptr(list))
+    local all = list and list:read_qword(0x10) or 0
+    all = all ~= 0 and sdk.to_managed_object(sdk.to_ptr(all))
+    for i = 0, all and min(list:read_dword(0x18), all:read_dword(0x1C), 256) - 1 or -1 do
+        local q = all:read_qword(0x20 + i * 8)
+        local slot = q ~= 0 and sdk.to_managed_object(sdk.to_ptr(q))
+        if slot then out[#out + 1] = slot end
+    end
+    return out
 end
 local function unhand(ctl)
     -- Loading a case empties what is equipped but not what was about to be, and the game refuses to equip an item it
@@ -615,7 +632,7 @@ sdk.hook(sdk.find_type_definition("chainsaw.BehaviorTreeAction_MFSM_GenerateShel
     local p, q = C.yaw / 2, -C.pitch / 2        -- shots leave along +Z
     local o = rot - base
     a:write_float(o, cos(p) * sin(q)) a:write_float(o + 4, sin(p) * cos(q)) a:write_float(o + 8, -sin(p) * sin(q)) a:write_float(o + 12, cos(p) * cos(q))
-    C.shots = C.shots + 1
+    C.shots, C.fired2 = C.shots + 1, C.n
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
 -- The laser sight ends where the game last asked the gun to aim, if it did.
@@ -716,6 +733,24 @@ do
 local feel = { mine = {}, asked = {}, shakes = 0 }
 C.feel = feel
 local GEAR = 0x68                               -- Arms.OwnerEquipment
+local function first(go)                        -- the same for player 1
+    local a = addr(go)
+    if a == 0 or not C.body1 then return false end
+    if feel.base ~= C.body1 or C.n - (feel.since or 0) > 600 then feel.base, feel.since, feel.his = C.body1, C.n, {} end
+    local r = feel.his[a]
+    if r == nil then
+        r = a == C.body1
+        local t, left = not r and go:call("get_Transform"), 8
+        while t and left > 0 and not r do
+            t, left = t:call("get_Parent"), left - 1
+            r = t ~= nil and addr(t:call("get_GameObject")) == C.body1
+        end
+        local w = not r and comp(go, "chainsaw.Arms")
+        if w and C.gear then r = w:read_qword(GEAR) ~= C.gear and w:read_qword(GEAR) ~= 0 end
+        feel.his[a] = r
+    end
+    return r
+end
 local function owned(go)                        -- does this object belong to player 2: itself, what hangs from it, or its weapon
     local a = addr(go)
     if a == 0 or not C.body then return false end
@@ -766,16 +801,20 @@ end)
 -- Vibration and speaker: the game has one controller in mind, the one of player 1. What player 2 causes is kept away from
 -- it: the vibration a sound asks for, the one of the recordings it plays and the part of the sound meant for the speaker.
 local VIB = sdk.find_type_definition("soundlib.SoundVibrationManager")
-local RECENT = 10                               -- frames
+local RECENT = 20                               -- frames
 sdk.hook(VIB:get_method("triggerVibration(System.UInt32, System.UInt32, soundlib.SoundVibrationManager.SideType, System.Single, System.Single)"), function(args)
     feel.all = (feel.all or 0) + 1
     if not C.p2 or not C.pad then return end
-    local n = C.n - RECENT                      -- the last resort: only player 2 has just fired or been hurt
-    if feel.on or feel.on == nil and (feel.two or -99) >= n and (C.fired1 or -99) < n and (feel.hurt1 or -99) < n then
+    if feel.on or feel.on == nil and feel.alone() then
         feel.shakes = feel.shakes + 1
         return sdk.PreHookResult.SKIP_ORIGINAL
     end
+    if (feel.two or -99) >= C.n - RECENT then feel.let = (feel.let or 0) + 1 if feel.let <= 12 then log.info(string.format("vibration left to controller 1 while player 2 fires: of player 1 %s, player 1 fired %s frames ago", tostring(feel.on), tostring(C.fired1 and C.n - C.fired1))) end end
 end, nil)
+function feel.alone()                           -- only player 2 has just fired or been hurt: the shells, the hits and the sparks are its own
+    local n = C.n - RECENT
+    return max(feel.two or -99, C.fired2 or -99) >= n and (C.fired1 or -99) < n and (feel.hurt1 or -99) < n
+end
 local OBJECT, SOUND_ID = 0xB0, 0xB8             -- SoundManager.RequestInfo: SrcGameObj, GameObjId
 local EARS, SPEAKER = 0x8F, 4                   -- its _ListenerBitMask; the bit the game clears in objects that must not use the speaker
 local function source(p)                        -- the object that makes a sound
@@ -796,36 +835,49 @@ sdk.hook(sdk.find_type_definition("soundlib.SoundVibrationBehavior"):get_method(
     feel.on = nil
     if not C.p2 or not C.pad then return end
     feel.tell("asked by a sound", args[3])
-    local ok, r = pcall(function() local go = source(args[3]) if go then return owned(go) end end)
-    if ok then feel.on = r end                  -- true: of player 2, false: of something else, nil: who knows
+    local ok, r = pcall(function()
+        local go = source(args[3])
+        if not go then return end
+        if owned(go) then return true elseif first(go) then return false end
+    end)
+    if ok then feel.on = r end                  -- true: of player 2, false: of player 1, nil: of something else
 end, function(ret)
     feel.on = nil
     return ret
 end)
 -- The finer ones are not asked for by a sound but by the recording it plays: the engine tells which one started and
 -- for which object. A request only gets its numbers later, when it leaves the queue, so those of player 2 are kept a while.
+function feel.keep(i, one)
+    feel.asked[#feel.asked + 1] = { i = i:add_ref(), n = C.n, one = one }
+    if #feel.asked > 256 then table.remove(feel.asked, 1) end
+end
 sdk.hook(sdk.find_type_definition("soundlib.SoundManager"):get_method("postRequestInfo"), function(args)
     if not C.p2 or not C.pad then return end
     feel.posts = (feel.posts or 0) + 1
-    local ok, r, i, go = pcall(function() local go, i = source(args[2]) return go and owned(go), i, go end)
+    local ok, r, i, go = pcall(function() local go, i = source(args[2]) return go and (owned(go) and 2 or first(go) and 1), i, go end)
     if not ok or not r then return end
+    if r == 1 then feel.keep(i, true) return end
     local m = i:read_byte(EARS)
     if m & SPEAKER ~= 0 then i:write_byte(EARS, m & ~SPEAKER) feel.quiet = (feel.quiet or 0) + 1 end
-    feel.asked[#feel.asked + 1] = { i = i:add_ref(), n = C.n }
-    if #feel.asked > 96 then table.remove(feel.asked, 1) end
+    feel.keep(i)
     feel.names = feel.names or {}
     local name = tostring(go:call("get_Name"))
     if not feel.names[name] and (feel.named or 0) < 16 then feel.names[name], feel.named = true, (feel.named or 0) + 1 log.info(string.format("sound of player 2: %s, listeners %d", name, m)) end
 end, nil)
 sdk.hook(VIB:get_method("onWwiseDurationCallback"), function(args)
     feel.calls = (feel.calls or 0) + 1
-    if #feel.asked == 0 then return end
+    if not C.p2 or not C.pad then return end
     local i = sdk.to_managed_object(args[3])
     local id = i and i:call("get_GameObjId")
     if not id or id == 0 then return end
     for _, q in ipairs(feel.asked) do
-        if q.i:read_qword(SOUND_ID) == id then feel.fine = (feel.fine or 0) + 1 return sdk.PreHookResult.SKIP_ORIGINAL end
+        if q.i:read_qword(SOUND_ID) == id then
+            if q.one then return end
+            feel.fine = (feel.fine or 0) + 1
+            return sdk.PreHookResult.SKIP_ORIGINAL
+        end
     end
+    if feel.alone() then feel.rest = (feel.rest or 0) + 1 return sdk.PreHookResult.SKIP_ORIGINAL end
 end, nil)
 local STEPS_OF = 0x68                           -- PlayerHapticsController._CurrentPlayerBaseContext: the steps
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerHapticsController"):get_method("onJointContactTrigger"), function(args)
@@ -869,7 +921,7 @@ function feel.buzz()                            -- every frame
     local k = feel.want or 0
     if k ~= (feel.power or 0) then push(k) end
 end
-function feel.report() return string.format("vibrations given %d; kept from controller 1: %d and %d recordings, speaker %d times; the game: %d vibrations, %d recordings, %d sounds", feel.own or 0, feel.shakes, feel.fine or 0, feel.quiet or 0, feel.all or 0, feel.calls or 0, feel.posts or 0) end
+function feel.report() return string.format("vibrations given %d; kept from controller 1: %d and %d + %d recordings, speaker %d times; the game: %d vibrations, %d recordings, %d sounds", feel.own or 0, feel.shakes, feel.fine or 0, feel.rest or 0, feel.quiet or 0, feel.all or 0, feel.calls or 0, feel.posts or 0) end
 end
 
 ---------------------------------------------------------------- what the script itself reads from the second controller
@@ -958,6 +1010,7 @@ local function settings(td)                     -- get_X and set_X pairs of a ty
     LISTS[key] = out
     return out
 end
+C.settings = settings
 local function copy(from, to)                   -- copies the plain settings between two objects of the same type
     local k, bad = 0, 0
     for _, a in ipairs(settings(from:get_type_definition())) do
@@ -1998,10 +2051,8 @@ local function find(case, id)
 end
 local function know(case)                       -- the weapons that never run out; the list of the controller only has copies
     local out, body = {}, case and contents(case)
-    local list = body and body:call("getItemList()")
-    for i = 0, (list and list:call("get_Count") or 0) - 1 do
-        local slot = list:call("get_Item", i)
-        local p = slot and slot:read_qword(0x10) or 0          -- CsInventoryItem.Item
+    for _, slot in ipairs(body and C.slots(body) or {}) do
+        local p = slot:read_qword(0x10)         -- CsInventoryItem.Item
         local item = p ~= 0 and sdk.to_managed_object(sdk.to_ptr(p))
         local id = item and item:call("get_ItemId")
         if id and loot.KIND:call(nil, id) == WEAPON then
@@ -2892,7 +2943,7 @@ twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x
 twin.OPEN, twin.PLACE = 0x1E8, 0x20             -- FloatIconGuiBehavior._OpenParam, its WorldPos
 twin.CAMERA_OBJECT = 0x208                      -- StealthKillIconGuiBehavior._CameraGameObject
 twin.NEAR, twin.FAR = 0x20C, 0x208              -- ItemNoticeGuiBehavior._MinDistance, _MaxDistance
-twin.FILE, twin.VERSION = "re4coop_interface.json", 26
+twin.FILE, twin.VERSION = "re4coop_interface.json", 27
 twin.DICT = "System.Collections.Generic.Dictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>"
 do                                              -- if the game closed by itself while this was being set up, leave it out the next time
     local k = json.load_file(twin.FILE)
@@ -3338,6 +3389,155 @@ end
 end)()
 
 ---------------------------------------------------------------- the case of player 2, on its half
+-- How the game builds its own case: a real model with the things inside, in front of the camera. While player 1 has it
+-- open everything is written down once: what there is, where, how it is lit. Nothing is changed. The one of player 2 will
+-- be put together with it.
+;(function()
+local study = { n = 0, lines = 0, FILE = "re4coop_study.json", VERSION = 27 }
+C.study = study
+local OPEN = 7                                  -- AttacheCaseSetupController.Phase: SetupCompleted
+local function out(s) if study.lines < 420 then study.lines = study.lines + 1 log.info("case of the game: " .. s) end end
+local function v3(v) return v and string.format("%.4f %.4f %.4f", v.x, v.y, v.z) or "-" end
+local function v4(v) return v and string.format("%.4f %.4f %.4f %.4f", v.x, v.y, v.z, v.w) or "-" end
+local function place(t) return string.format("at %s, turned %s, scale %s; inside its parent at %s, turned %s", v3(t:call("get_Position")), v4(t:call("get_Rotation")), v3(t:call("get_LocalScale")), v3(t:call("get_LocalPosition")), v4(t:call("get_LocalRotation"))) end
+local function values(o)                        -- the plain settings of a component
+    local all = {}
+    for _, a in ipairs(C.settings(o:get_type_definition())) do
+        local ok, v = pcall(function() return a[1]:call(o) end)
+        if ok and v ~= nil then
+            if a[3] == "resource" then v = v:call("get_ResourcePath") elseif a[3] == "vec" then v = pcall(function() return v.z end) and v3(v) or string.format("%.3f %.3f", v.x, v.y) elseif type(v) == "number" and v % 1 ~= 0 then v = string.format("%.4f", v) elseif type(v) == "userdata" then v = nil end
+            if v ~= nil then all[#all + 1] = a[4] .. "=" .. tostring(v) end
+        end
+    end
+    local s = table.concat(all, " ")
+    for i = 1, min(#s, 1800), 300 do out("    " .. s:sub(i, i + 299)) end
+end
+local function parts(go)
+    local names = {}
+    local all = go:call("get_Components")
+    for _, c in ipairs(all and all:get_elements() or {}) do names[#names + 1] = { c:get_type_definition():get_full_name(), c } end
+    return names
+end
+local function mesh(m)
+    local h, w = m:call("getMesh"), m:call("get_Material")
+    out(string.format("    mesh %s, material %s, ready %s %s, shown %s, parts %s, joints %s", h and h:call("get_ResourcePath") or "none", w and w:call("get_ResourcePath") or "none", tostring(m:call("get_MeshReady")), tostring(m:call("get_MaterialReady")),
+        tostring(m:call("get_DrawDefault")), tostring(m:call("getPartsEnableCount")), tostring(m:call("get_MaterialNum"))))
+end
+local function tree(t, deep, left)              -- an object and what hangs from it
+    if not t or left.n <= 0 or deep > 6 then return end
+    left.n = left.n - 1
+    local go = t:call("get_GameObject")
+    local list, short = parts(go), {}
+    for _, c in ipairs(list) do short[#short + 1] = c[1]:gsub("^chainsaw%.", ""):gsub("^via%.", "") end
+    out(string.format("%s%s [%s] drawn %s, %s", string.rep(". ", deep), tostring(go:call("get_Name")), table.concat(short, ", "), tostring(go:call("get_Draw")), place(t)))
+    for _, c in ipairs(list) do
+        if c[1] == "via.render.Mesh" then mesh(c[2]) elseif c[1]:find("Light$") and c[1]:find("^via%.render") then values(c[2]) end
+        if c[1] == "via.gui.GUI" then local a = c[2]:call("get_Asset") out("    interface " .. tostring(a and a:call("get_ResourcePath")) .. ", view " .. tostring(c[2]:call("get_View") and c[2]:call("get_View"):call("get_ViewType"))) end
+    end
+    local c = t:call("get_Child")
+    while c and left.n > 0 do tree(c, deep + 1, left) c = c:call("get_Next") end
+end
+local function joints(t)
+    local all = t:call("get_Joints")
+    local list = all and all:get_elements() or {}
+    out("joints " .. #list)
+    for i, j in ipairs(list) do
+        if i <= 24 or i > #list - 6 or i % 12 == 0 then
+            local p = j:call("get_Parent")
+            out(string.format("  %d %s under %s: at %s, turned %s, scale %s; at rest %s, %s", i, tostring(j:call("get_Name")), p and tostring(p:call("get_Name")) or "-", v3(j:call("get_LocalPosition")), v4(j:call("get_LocalRotation")), v3(j:call("get_LocalScale")), v3(j:call("get_BaseLocalPosition")), v4(j:call("get_BaseLocalRotation"))))
+        end
+    end
+end
+local function step(k)
+    local m = study.m
+    if k == 1 then
+        local c = sdk.get_primary_camera()
+        local t = c:call("get_GameObject"):call("get_Transform")
+        out(string.format("camera %s, field %.3f, near %.4f, far %.1f, aspect %.4f; before it was %.3f", place(t), c:call("get_FOV"), c:call("get_NearClipPlane"), c:call("get_FarClipPlane"), c:call("get_AspectRatio") or 0, study.setup:call("get_LastPlayerCameraFOV") or 0))
+        out(string.format("camera sees: width %s, vertical %s", tostring(c:call("get_HorizontalEnable")), tostring(c:call("get_VerticalEnable"))))
+        tree(study.setup:call("get_GameObject"):call("get_Transform"), 0, { n = 60 })
+    elseif k <= 14 then                         -- one of its pieces per frame
+        local b = m:call("findBehavior(chainsaw.AcBehaviorType)", k - 2)
+        if not b then return end
+        out(string.format("piece %d: %s, phase %s", k - 2, b:get_type_definition():get_full_name(), tostring(b:call("get_CurrPhase"))))
+        local t = b:call("get_GameObject"):call("get_Transform")
+        local up = t:call("get_Parent")
+        while up do out("  under " .. tostring(up:call("get_GameObject"):call("get_Name")) .. " " .. place(up)) up = up:call("get_Parent") end
+        tree(t, 0, { n = 24 })
+        if k - 2 == 1 then
+            out(string.format("size %s, skin %s, step %s, playing %s, open %s", tostring(b:call("get_CurrTargetCaseKind")), tostring(b:call("get_CurrTargetSkinItemId")), tostring(b:call("get_CurrStep")), tostring(b:call("get_CurrPlayState")), tostring(b:call("isOpened"))))
+            joints(t)
+            study.case = t
+        end
+    elseif k == 15 then                         -- the lights are kept apart
+        local q = m:read_qword(0x38)            -- _LightControllerList
+        local list = q ~= 0 and sdk.to_managed_object(sdk.to_ptr(q))
+        for i = 0, list and min(list:call("get_Count") or 0, 8) - 1 or -1 do
+            local b = list:call("get_Item", i)
+            out("light " .. i .. ": " .. b:get_type_definition():get_full_name())
+            tree(b:call("get_GameObject"):call("get_Transform"), 0, { n = 6 })
+        end
+    elseif k == 16 then study.things(C.p1, "player 1")
+    elseif k == 17 then                         -- those of player 2: does the game make them when it is asked to?
+        study.things(C.p2, "player 2")
+        local case = study.case2
+        for i = 1, case and min(2, #study.none) or 0 do m:call("instantiateItemModel(System.Guid, chainsaw.CsInventoryController)", study.none[i][1], case) end
+        out("models asked for: " .. (case and min(2, #study.none) or 0))
+        study.wait = C.n + 90
+    elseif k == 18 then
+        local had = study.none
+        study.things(C.p2, "player 2, later")
+        for i = 1, min(2, #had) do m:call("destroyItemModel(System.Guid, chainsaw.ItemID)", had[i][1], had[i][2]) end
+    end
+end
+function study.things(who, name)                -- the models of what somebody carries
+    local h = who and who:call("get_HeadUpdater")
+    local case = h and h:call("get_InventoryController")
+    local q = case and case:read_qword(C.BODY) or 0
+    local body = q ~= 0 and sdk.to_managed_object(sdk.to_ptr(q))
+    local seen = 0
+    study.none, study.case2 = {}, case
+    for _, slot in ipairs(body and C.slots(body) or {}) do
+        local p = slot:read_qword(0x10)
+        local item = p ~= 0 and sdk.to_managed_object(sdk.to_ptr(p))
+        if item and seen < 7 then
+            local g = ValueType.new(sdk.find_type_definition("System.Guid"))
+            g:write_qword(0, item:read_qword(0x18)) g:write_qword(8, item:read_qword(0x20))
+            local id = item:call("get_ItemId")
+            local c = study.m:call("getItemModelController(System.Guid)", g)
+            out(string.format("thing of %s: item %s, turned %s, model %s%s", name, tostring(id), tostring(slot:read_dword(0x28)), c and "there" or "none", c and string.format(", phase %s, mode %s, active %s, complete %s", tostring(c:call("get_CurrPhase")), tostring(c:call("get_CurrMode")), tostring(c:call("get_IsActive")), tostring(c:call("get_IsSetupCompleted"))) or ""))
+            if not c then study.none[#study.none + 1] = { g, id } end
+            if c then seen = seen + 1 tree(c:call("get_GameObject"):call("get_Transform"), 0, { n = 5 }) end
+        end
+    end
+end
+function study.step()                           -- every frame
+    if study.done or study.off or C.n % 2 == 1 then return end
+    local m = single("chainsaw.AttacheCaseManager")
+    study.setup = m and m:call("get_AcSetupController")
+    if not study.setup or not C.p1 then return end
+    study.m = m
+    local ph = study.setup:call("get_CurrPhase")
+    if ph ~= study.ph then
+        study.ph, study.since = ph, C.n
+        study.k = (ph or 0) >= OPEN and (study.k or 0) or nil
+        if (study.phs or 0) < 24 then study.phs = (study.phs or 0) + 1 out("phase " .. tostring(ph)) end
+    end
+    if ph ~= OPEN or C.n - study.since < 60 then return end
+    if not study.k or study.k == 0 then         -- if it ends the game, it is not tried again
+        local t = json.load_file(study.FILE)
+        if t and t.version == study.VERSION and t.trying then study.off = true return log.info("case of the game: the last look at it did not end well, left alone") end
+        json.dump_file(study.FILE, { version = study.VERSION, trying = true })
+        study.k, study.wait = 0, C.n + 90
+    end
+    if C.n < study.wait then return end         -- the file has to be out first
+    study.k = study.k + 1
+    local ok, e = pcall(step, study.k)
+    if not ok then out("step " .. study.k .. ": " .. tostring(e)) end
+    if study.k >= 18 then study.done = true json.dump_file(study.FILE, { version = study.VERSION }) out("written down, " .. study.lines .. " lines") end
+end
+end)()
+
 -- The case of the game takes the whole screen, stops everybody and shows whichever case it finds first. This one is
 -- drawn on the half of player 2 while the game goes on. What is in it, where each thing is, the pictures, the names and
 -- the recipes are those of the game, and the game moves, equips, stacks and takes out.
@@ -3387,10 +3587,8 @@ function bag.read()
     if bag.rows < 1 or bag.cols < 1 or bag.rows > 30 or bag.cols > 30 then return false end
     local out, at, held = {}, {}, {}
     for i = 0, 1 do local e = entry(body, IN_HAND, i) if e and (e:read_qword(0x10) ~= 0 or e:read_qword(0x18) ~= 0) then held[e:read_qword(0x10) .. " " .. e:read_qword(0x18)] = true end end
-    local list = body:call("getItemList()")
-    for i = 0, (list and list:call("get_Count") or 0) - 1 do
-        local slot = list:call("get_Item", i)
-        local item, cells = slot and node(slot, 0x10), slot and node(slot, CELLS)
+    for _, slot in ipairs(C.slots(body)) do
+        local item, cells = node(slot, 0x10), node(slot, CELLS)
         local n = cells and min(cells:read_dword(0x1C), 64) or 0       -- an array: how many, and from 0x20 the pairs
         if item and n > 0 and slot:read_dword(PLACE) == 0 then
             local r0, c0, r1, c1 = 99, 99, -1, -1
@@ -3479,8 +3677,7 @@ local function recipes(e)                       -- what the game can make with i
         if res and need then
             local x = { r = r:add_ref(), id = res:read_dword(0x10), n = max(1, res:read_dword(0x14)), need = {}, ok = true }
             local all = {}
-            for k = 0, (need:call("get_Count") or 0) - 1 do
-                local m = need:call("get_Item", k)
+            for _, m in ipairs(need:get_elements()) do       -- an array
                 all[m:call("get_ItemID")] = (all[m:call("get_ItemID")] or 0) + max(1, m:call("get_RequiredNum") or 1)
             end
             for id, n in pairs(all) do x.need[#x.need + 1] = { id, n } if carried(id) < n then x.ok = false end end
@@ -3576,6 +3773,17 @@ function bag.input(b, down, x, y)
     end
     bag.dir = d
     local yes, no = down & X ~= 0, down & O ~= 0
+    if down ~= 0 then                           -- what is in the case may have changed since: never act on what was there before
+        if not bag.read() then return bag.close("it cannot be read") end
+        for _, k in ipairs({ "menu", "ask" }) do
+            local old = bag[k] and (k == "menu" and bag.menu.e or bag.ask)
+            if old then
+                local now
+                for _, e in ipairs(bag.list) do if e.key == old.key then now = e end end
+                if not now then bag[k] = nil elseif k == "menu" then bag.menu.e = now else bag.ask = now end
+            end
+        end
+    end
     if bag.ask then
         if yes then
             local e = bag.ask
@@ -3896,11 +4104,12 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("camera 2", aim_camera)
     if cam.on and not cam.whole then try("interfaces", interfaces) end
     try("icons of player 2", C.twin.settle)
+    try("case of the game", C.study.step)
     try("inventory of player 2", C.bag.step)
     try("fog", C.fog.step)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 26" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 27" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

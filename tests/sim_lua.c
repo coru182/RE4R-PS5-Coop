@@ -212,15 +212,19 @@ static uint64_t cases[2], items[2], twins[2], equipped;
 static int copies;
 static uint64_t pending[2];                                   /* what each case of player 2 was about to equip */
 static uint64_t head_one;                                    /* each player has its own */
+static uint64_t shelf[2][2];                                  /* the things of each case: the list and its array */
+static void fill(uint64_t list, uint64_t all);
 static uint64_t f_case(void *c, uint64_t head) {
     (void)c;
     for (int i = 0; i < 2; i++) if (!cases[i]) {
         cases[i] = obj(T_CASE, 0x200);
         uint64_t in = obj(T_CONTENT, 0x200), a = obj(T_ARR, 0x40); w64(cases[i] + 0xA0, in); w64(in + 0x50, a); w64(a + 0x18, 2ull << 32);
         for (int k = 0; k < 2; k++) { uint64_t e = obj(T_NEXT, 0x40); w64(e + 0x10, 7 + k); w64(e + 0x18, 9); w64(a + 0x20 + k * 8, e); if (i) pending[k] = e; }
+        shelf[i][0] = obj(T_ARR, 0x40); shelf[i][1] = obj(T_ARR, 0x60); w64(in + 0x38, shelf[i][0]); w64(shelf[i][0] + 0x10, shelf[i][1]);
         uint64_t h = obj(T_ARR, 0x40); w64(in + 0x48, h); w64(h + 0x18, 2ull << 32);
         for (int k = 0; k < 2; k++) { uint64_t e = obj(T_HELD, 0x40); w64(e + 0x10, i ? 0 : 70 + k); w64(h + 0x20 + k * 8, e); }
     }
+    for (int i = 0; i < 2; i++) fill(shelf[i][0], shelf[i][1]);
     return cases[head != head_one];
 }
 static uint64_t f_save(void) {
@@ -395,6 +399,7 @@ static uint64_t f_bagslot(void *c, uint64_t x, uint64_t i) { (void)c; (void)x; s
         w64(slot[i & 3] + 0x10, it); w64(slot[i & 3] + 0x20, a);
     }
     return slot[i & 3]; }
+static void fill(uint64_t list, uint64_t all) { uint64_t n = f_bagsize(); w64(list + 0x18, n); w64(all + 0x18, n << 32); for (uint64_t i = 0; i < n; i++) w64(all + 0x20 + i * 8, f_bagslot(0, 0, i)); }
 static uint64_t f_itemid(void *c, uint64_t x) { (void)c; return arming() ? *(uint32_t *)(uintptr_t)(x + 0x28) : 800; }
 static uint64_t f_weapon(void *c, uint64_t x, uint64_t id, uint64_t n, uint64_t ammo) {
     (void)c; if (n != 1 || (uint32_t)ammo != 0xFFFFFFFF) { puts("WRONG WEAPON MADE"); bad++; }
@@ -447,7 +452,7 @@ static void feel(void) {
         for (int i = 0; i < 2; i++) { uint64_t q = obj(T_FORCE, 0x40); w64(t + 0x20 + 8ull * (uint32_t)i, q); float *f = (float *)(uintptr_t)(q + 0x10); f[0] = 0.5f; f[1] = 0.1f; f[2] = 0.25f; f[3] = 0.75f; }
         ((void (*)(void *, uint64_t))(void *)(g + 0x43f2c30))(ctx, pm);
     }
-    if (n == 40) {                              /* one of nobody, one of player 2, and one of a recording */
+    if (n == 40) {                              /* one of a shell on the ground, one of player 2 and one of a recording: only player 2 is firing */
         void (*sound)(void *, uint64_t, uint64_t) = (void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x3a837f0);
         uint64_t other = obj(T_GO, 0x100); w64(other + 0x20, 1); w64(other + 0x30, *(uint64_t *)(uintptr_t)(the_go + 0x30)); w64(info + 0xB0, other); sound(ctx, shaker, info);
         w64(info + 0xB0, the_go); sound(ctx, shaker, info);
