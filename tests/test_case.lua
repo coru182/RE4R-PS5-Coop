@@ -61,17 +61,19 @@ body = obj { get_CurrRowSize = ROWS, get_CurrColumnSize = COLS, getItemList = fu
     remove = function(_, g) drop(by(g)) return true end, reduce = function(_, g, n) local s = by(g) s.it.n = s.it.n - n if s.it.n <= 0 then drop(s) end return true end,
     applyEquipInfo = function() body.hand.m[0x10], body.hand.m[0x18] = body.next.m[0x10], body.next.m[0x18] end }
 body.hand, body.next = obj(), obj()
-case = obj { getItemCountSum = function(_, id) return sum(id) end, reduce = function(_, id, n) less(id, n) end, sort = function() case.sorted = true end,
+case = obj { equip = function(_, g) body.hand.m[0x10], body.hand.m[0x18] = g.m[0], g.m[8] end, getItemCountSum = function(_, id) return sum(id) end, reduce = function(_, id, n) less(id, n) end, sort = function() case.sorted = true end,
     getCraftResultCount = function(_, r) return r.out end }
 local recipe = obj { get_RequiredItems = function() return array { obj { get_ItemID = 5, get_RequiredNum = 10 }, obj { get_ItemID = 6, get_RequiredNum = 1 } } end }
 recipe.out = obj() recipe.out.m[0x10], recipe.out.m[0x14] = 3, 10
 local hp = obj { get_CurrentHitPoint = function(o) return o.v end, get_DefaultHitPoint = 1200 }
 hp.v = 700
-local guns = 0
+local guns, asked, hand, wanted = 0, 0, 4000, 0
 ---- what the block takes from the rest of the script
 local env = setmetatable({ min = math.min, max = math.max, abs = math.abs, floor = math.floor, IN_HAND = "hand", NEXT_EQUIP = "next", APPLY = 0x28, EQUIP = 0,
     C = { slots = function() return { table.unpack(slots) } end, n = 0, armed = true, play = true, two = { hp = hp }, twin = { got = function() return true end }, pad = obj { get_Button = 0 },
-        p2 = obj { get_HeadUpdater = function() return obj { get_Equipment = function() return obj { requestEquipGun = function() guns = guns + 1 end } end } end } },
+        model = { ready = function() return false end },
+        p2 = obj { get_HeadUpdater = function() return obj { requestEquipInventory = function() asked = asked + 1 end, requestWeaponEquip = function() guns, hand = guns + 1, wanted end,
+            get_Equipment = function() return obj { get_EquipWeaponID = function() return hand end } end } end } },
     cam = { on = true }, contents = function() return body end, entry = function(b, l, i) return i == 0 and b[l] or nil end,
     node = function(o, i) return mem[o:read_qword(i)] end, single = function() return obj { getCraftableRecipeList = function() return list { recipe } end } end,
     loot = { case = function() return case end, name = function() return "Item" end, note = function() end, KIND = { call = function(_, _, id) return KINDS[id] end },
@@ -80,6 +82,7 @@ local env = setmetatable({ min = math.min, max = math.max, abs = math.abs, floor
     log = { info = function(s) logs[#logs + 1] = s if s:find("ERROR") then print(s) os.exit(1) end end }, try = function(w, f, ...) return f(...) end,
     os = { clock = function() return clock end }, ValueType = { new = function() return obj() end },
     sdk = { find_type_definition = function(t) return { get_method = function(_, m) return { call = function(_, _, a, b)
+        if m:find("getWeaponID") then wanted = 4000 + a return wanted end
         if m:find("NameMsg") then return a elseif m:find("CaptionMsg") then return -a end
         if t == "via.gui.message" then return a > 0 and NAMES[a] or "A custom handgun made for Leon. While keeping the basic design of the MUP, its <COLOR>parts</COLOR> were carefully chosen and machined to improve performance." end
     end } end } end },
@@ -123,7 +126,8 @@ press(RIGHT, X) check(moved and not bag.move and slots[4].r == 1 and slots[4].c 
 bag.r, bag.c = 0, 4 press(SQ) bag.r, bag.c = 6, 0 press(X) check(#slots == 8 and sum(3) == 36, "the same things make one pile")
 bag.r, bag.c = 0, 7 press(X) check(bag.menu[1][1] == "Use", "the herb can be used") press(X) check(hp.v == 1100 and sum(4) == 0, "and it heals")
 bag.r, bag.c = 5, 7 press(X) check(bag.menu[1][1] == "Equip", "the other gun can be equipped") press(X)
-bag.read() check(guns == 1 and bag.at[507].held and not bag.at[0].held, "and it is in hand")
+bag.read() check(bag.at[507].held and not bag.at[0].held, "it takes the place of the other one")
+for i = 1, 200 do env.C.n = env.C.n + 1 bag.step() end check(asked == 1 and guns == 1 and hand == wanted and not bag.hand, "and it is taken in hand, asking again if it has to")
 bag.r, bag.c = 0, 0 press(X, DOWN, X) check(bag.ask, "it asks before throwing something away") show("5_ask")
 local n = #slots press(O_) check(#slots == n and not bag.ask, "no is no") press(X, DOWN, X, X) check(#slots == n - 1, "yes is yes")
 press(L3) check(case.sorted, "sorted by the game")

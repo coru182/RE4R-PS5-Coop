@@ -83,12 +83,14 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Each player changing weapons with its own D-pad | Works on console |
 | Ladders, chests and boxes for player 2 | From version 23, not yet tested on console |
 | Interface of the game on the half of player 2 | Works on console |
-| Case of player 2 in its own half, without stopping the game | Works on console: moving and equipping. Choosing some things closed the game, fixed in version 27, not yet tested on console |
+| Case of player 2 in its own half, without stopping the game | Works on console: moving, options. Equipping also changes the weapon in hand from version 28, not yet tested on console |
+| Case of player 2 with the original models | From version 28, after player 1 opens the case once. Not yet tested on console |
+| Panel of the D-pad for player 2 | From version 28, not yet tested on console |
 | Fog on the half of player 2 | Works on console |
 | Same light and color on both halves | From version 23, not yet tested on console |
 | Adaptive triggers for player 2 | Set on console, feel not confirmed |
 | Vibration for player 2: shots and wounds | Shots work on console |
-| Sounds and vibration of player 2 kept away from controller 1 | Mostly works on console; the rest from version 27, not yet tested on console |
+| Sounds and vibration of player 2 kept away from controller 1 | Works on console |
 | Speaker of the controller for player 2 | Missing |
 | Reticle of player 2, and arms that follow its camera | Works on console |
 | Panel of player 2 with health, weapon and ammunition | Works on console |

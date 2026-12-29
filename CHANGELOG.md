@@ -2,6 +2,14 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 28
+
+- The case of player 2 is made of the original models. The first time player 1 opens the case, its pieces, joints, lights and camera are written down (and kept in `re4coop_models.json`); a small copy is then placed close to camera 2, on the output of camera 2 only, with the models the game makes for each thing. Names, amounts and the cursor go on top. The drawn case stays as the way out: before that first look, if a model does not load, or if the game closed while it was being tried
+- Equipping from the case of player 2 also puts the weapon in its hands: the inventory is told as the game does it, and then the player is asked to take what its slot has
+- The panel of the D-pad shows for player 2. What happens in its case was told to the watcher outside of the moments in which its own interface is in place, so the panel was asked to the one of player 1
+- The report describes the case of the game again: in 27 the look at it took its own note for a crash and stopped
+- A script error when the game closed with no case in place
+
 ## 27
 
 - The game no longer closes when a thing in the case of player 2 is chosen. The lists of the case that the game gives out are made of copies that are gone at the end of the frame; the script kept using them. It now goes to the things themselves, and reads them again at every press

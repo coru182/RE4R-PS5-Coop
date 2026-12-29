@@ -1925,6 +1925,7 @@ cast.name = loot.kept.look
 C.kept_look = cast.name
 function C.keep() loot.kept.look, C.kept_look = cast.name, cast.name json.dump_file(loot.FILE, loot.kept) end
 function loot.each(case, f)                     -- the items of a case that player 2 has of its own
+    if not case then return end
     local list = case:call("getItems()")
     for i = 0, (list and list:call("get_Count") or 0) - 1 do
         local item = list:call("get_Item", i)
@@ -2943,7 +2944,7 @@ twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x
 twin.OPEN, twin.PLACE = 0x1E8, 0x20             -- FloatIconGuiBehavior._OpenParam, its WorldPos
 twin.CAMERA_OBJECT = 0x208                      -- StealthKillIconGuiBehavior._CameraGameObject
 twin.NEAR, twin.FAR = 0x20C, 0x208              -- ItemNoticeGuiBehavior._MinDistance, _MaxDistance
-twin.FILE, twin.VERSION = "re4coop_interface.json", 27
+twin.FILE, twin.VERSION = "re4coop_interface.json", 28
 twin.DICT = "System.Collections.Generic.Dictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>"
 do                                              -- if the game closed by itself while this was being set up, leave it out the next time
     local k = json.load_file(twin.FILE)
@@ -3128,6 +3129,7 @@ local function watch(name)
     o:call("onStart()")
     say("watching player 2 with " .. name)
     twin.eyes[#twin.eyes + 1] = o
+    if name:find("Shortcut") then twin.watchers = { [addr(o)] = o } end
 end
 local function trying(on) json.dump_file(twin.FILE, { version = twin.VERSION, trying = on or nil }) end
 function twin.drop(why)
@@ -3142,6 +3144,7 @@ function twin.drop(why)
     end
     twin.back = C.n + 10
     twin.state, twin.list, twin.bodies, twin.seen, twin.eyes, twin.who, twin.at, twin.probe = "off", {}, {}, {}, {}, nil, C.n, nil
+    twin.watchers, twin.told = nil, {}
 end
 function twin.step()                            -- every frame, before the camera is placed
     if twin.off then return end
@@ -3199,7 +3202,7 @@ function twin.step()                            -- every frame, before the camer
         try("log", keep_log)
     end
     for _, t in pairs(twin.list) do if t.ready then try("panels", attend, t) end end
-    if alive() then twin.reticle() end
+    if alive() then twin.reticle() twin.tell() else twin.told = {} end
     for _, t in pairs(twin.list) do             -- the manager only updates the controllers of its own table
         if t.ready then twin.with("updating", t.c.call, t.c, "updateProcess()") end
     end
@@ -3244,6 +3247,51 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerActionUpdaterInputUnit"):get_m
     if s & twin.HOLD ~= 0 then twin.sight_n, twin.sight_s = C.n, s end
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
+-- What happens in the case of player 2 is told to its watcher from whichever thread is free, and outside of the moments in
+-- which the second table is in place: the panel of the D-pad was asked to the interface of player 1, or to nobody. Those
+-- of player 2 are noted, and told to it on the main thread with its own table.
+twin.told, twin.NOTE = {}, "chainsaw.ActiveShortcutChangedArgs"
+for _, m in ipairs({ "onActiveSlotChanged", "onChangeWeaponShortCut", "onRegisteredShortcut", "onWeaponUsed" }) do
+    local d = sdk.find_type_definition("chainsaw.gui.WeaponShortcutGuiObserver"):get_method(m)
+    if d then
+        sdk.hook(d, function(args)
+            local a = sdk.to_int64(args[2])
+            if not twin.watchers or not twin.watchers[a] or twin.telling then return end
+            twin.heard = (twin.heard or 0) + 1
+            if #twin.told < 8 then
+                local x = { m = m, o = twin.watchers[a] }
+                if m == "onActiveSlotChanged" then
+                    local o = sdk.to_managed_object(args[3])
+                    for i = 0, 5 do x[i + 1] = o:read_dword(0x10 + i * 4) end
+                else for i = 1, m == "onRegisteredShortcut" and 4 or 2 do x[i] = sdk.to_int64(args[2 + i]) & 0xFFFFFFFF end end
+                twin.told[#twin.told + 1] = x
+            end
+            return sdk.PreHookResult.SKIP_ORIGINAL
+        end, nil)
+    end
+end
+function twin.tell()
+    local list = twin.told
+    if #list == 0 then return end
+    twin.told = {}
+    if not twin.usable(98) then return end
+    for _, x in ipairs(list) do
+        twin.telling = true
+        twin.with("weapon shortcuts", function()
+            if x.m == "onActiveSlotChanged" then
+                local o = twin.note or sdk.create_instance(twin.NOTE):add_ref()
+                twin.note = o
+                for i = 0, 5 do o:write_dword(0x10 + i * 4, x[i + 1]) end
+                x.o:call(x.m, o)
+            elseif x.m == "onRegisteredShortcut" then x.o:call(x.m, x[1], x[2], x[3], x[4])
+            elseif x.m == "onChangeWeaponShortCut" then x.o:call(x.m, x[1], x[2])
+            else x.o:call(x.m, nil, 0) end      -- it only wants to know that one was used
+        end)
+        twin.telling = nil
+        twin.tells = (twin.tells or 0) + 1
+        if twin.tells <= 12 then say(string.format("told %s %s %s %s %s %s", x.m, tostring(x[1]), tostring(x[2]), tostring(x[3]), tostring(x[4]), tostring(x[5]))) end
+    end
+end
 function twin.reticle()
     local t = twin.list[80]
     if not twin.sight_n or C.n - twin.sight_n > 2 or not twin.usable(80) or C.two.down or C.bag.mute then return end
@@ -3393,7 +3441,7 @@ end)()
 -- open everything is written down once: what there is, where, how it is lit. Nothing is changed. The one of player 2 will
 -- be put together with it.
 ;(function()
-local study = { n = 0, lines = 0, FILE = "re4coop_study.json", VERSION = 27 }
+local study = { n = 0, lines = 0, FILE = "re4coop_study.json", VERSION = 28 }
 C.study = study
 local OPEN = 7                                  -- AttacheCaseSetupController.Phase: SetupCompleted
 local function out(s) if study.lines < 420 then study.lines = study.lines + 1 log.info("case of the game: " .. s) end end
@@ -3478,16 +3526,6 @@ local function step(k)
             tree(b:call("get_GameObject"):call("get_Transform"), 0, { n = 6 })
         end
     elseif k == 16 then study.things(C.p1, "player 1")
-    elseif k == 17 then                         -- those of player 2: does the game make them when it is asked to?
-        study.things(C.p2, "player 2")
-        local case = study.case2
-        for i = 1, case and min(2, #study.none) or 0 do m:call("instantiateItemModel(System.Guid, chainsaw.CsInventoryController)", study.none[i][1], case) end
-        out("models asked for: " .. (case and min(2, #study.none) or 0))
-        study.wait = C.n + 90
-    elseif k == 18 then
-        local had = study.none
-        study.things(C.p2, "player 2, later")
-        for i = 1, min(2, #had) do m:call("destroyItemModel(System.Guid, chainsaw.ItemID)", had[i][1], had[i][2]) end
     end
 end
 function study.things(who, name)                -- the models of what somebody carries
@@ -3520,21 +3558,661 @@ function study.step()                           -- every frame
     local ph = study.setup:call("get_CurrPhase")
     if ph ~= study.ph then
         study.ph, study.since = ph, C.n
-        study.k = (ph or 0) >= OPEN and (study.k or 0) or nil
+        study.k = study.k or 0
         if (study.phs or 0) < 24 then study.phs = (study.phs or 0) + 1 out("phase " .. tostring(ph)) end
     end
-    if ph ~= OPEN or C.n - study.since < 60 then return end
-    if not study.k or study.k == 0 then         -- if it ends the game, it is not tried again
+    if ph ~= OPEN or C.n - study.since < 60 or C.model.busy() then return end
+    if not study.started then         -- if it ends the game, it is not tried again
         local t = json.load_file(study.FILE)
         if t and t.version == study.VERSION and t.trying then study.off = true return log.info("case of the game: the last look at it did not end well, left alone") end
         json.dump_file(study.FILE, { version = study.VERSION, trying = true })
-        study.k, study.wait = 0, C.n + 90
+        study.started, study.k, study.wait = true, 0, C.n + 60
     end
     if C.n < study.wait then return end         -- the file has to be out first
     study.k = study.k + 1
     local ok, e = pcall(step, study.k)
     if not ok then out("step " .. study.k .. ": " .. tostring(e)) end
-    if study.k >= 18 then study.done = true json.dump_file(study.FILE, { version = study.VERSION }) out("written down, " .. study.lines .. " lines") end
+    if study.k >= 16 then study.done = true json.dump_file(study.FILE, { version = study.VERSION }) out("written down, " .. study.lines .. " lines") end
+end
+end)()
+
+-- The case of the game is a model placed in front of the camera of player 1, with lights of its own. The one of player 2
+-- is made of the same models: when player 1 opens the case, the pieces, the lights, the places for the things and the
+-- camera are written down. With that another one is built for the half of player 2 alone, small and close to its camera
+-- so that it does not go through walls. The things in it are the models the game makes for the case.
+;(function()
+local model = { FILE = "re4coop_models.json", TRY = "re4coop_models_try.json", VERSION = 1, BUILD = 28, told = 0, state = "off" }
+C.model = model
+local OPEN, REST = 7, 40                        -- AttacheCaseSetupController.Phase: SetupCompleted; frames for it to settle
+local LIGHTS, ITEM = 0x38, 0x18                 -- AttacheCaseManager._LightControllerList; Item.ID
+local OWN, SETTINGS, POSTURES = 0xB8, 0xE0, 0x50        -- AcItemModelController._ModelControlObject; the settings of its two helpers
+local WIDE, HIGH, AWAY = 620, 400, 0.35         -- how big the tray is on the screen, and how far from the camera
+local function say(s) model.told = model.told + 1 if model.told <= 200 then log.info("models of the case: " .. s) end end
+local CREATE = sdk.find_type_definition("via.GameObject"):get_method("create(System.String, via.Folder)")
+---- vectors and turns, as plain tables
+local function v3(v) return { v.x, v.y, v.z } end
+local function v4(q) return { q.x, q.y, q.z, q.w } end
+local function mul(a, b) return { a[4] * b[1] + a[1] * b[4] + a[2] * b[3] - a[3] * b[2], a[4] * b[2] - a[1] * b[3] + a[2] * b[4] + a[3] * b[1],
+    a[4] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[4], a[4] * b[4] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3] } end
+local function back(q) return { -q[1], -q[2], -q[3], q[4] } end
+local function turn(q, v)
+    local x, y, z, w = q[1], q[2], q[3], q[4]
+    local tx, ty, tz = 2 * (y * v[3] - z * v[2]), 2 * (z * v[1] - x * v[3]), 2 * (x * v[2] - y * v[1])
+    return { v[1] + w * tx + y * tz - z * ty, v[2] + w * ty + z * tx - x * tz, v[3] + w * tz + x * ty - y * tx }
+end
+local function add(a, b, k) k = k or 1 return { a[1] + b[1] * k, a[2] + b[2] * k, a[3] + b[3] * k } end
+local function size(a) return sqrt(a[1] * a[1] + a[2] * a[2] + a[3] * a[3]) end
+local function between(a, b)                    -- the turn that takes one direction to another
+    local la, lb = size(a), size(b)
+    local x, y, z = (a[2] * b[3] - a[3] * b[2]) / (la * lb), (a[3] * b[1] - a[1] * b[3]) / (la * lb), (a[1] * b[2] - a[2] * b[1]) / (la * lb)
+    local w = 1 + (a[1] * b[1] + a[2] * b[2] + a[3] * b[3]) / (la * lb)
+    local l = sqrt(x * x + y * y + z * z + w * w)
+    return { x / l, y / l, z / l, w / l }
+end
+local function vec3(v) return Vector3f.new(v[1], v[2], v[3]) end
+local function quat(q) return Quaternion.new(q[4], q[1], q[2], q[3]) end
+local function show(v) local s = {} for i, x in ipairs(v) do s[i] = string.format("%.3f", x) end return table.concat(s, " ") end
+local function fine(n) return n == n and abs(n) < 1e30 end
+local TURNS = { [0] = { 0, 0, 0, 1 }, [1] = { 0, -0.70710678, 0, 0.70710678 } }         -- ItemDirection
+---- kept in a file, so that it does not have to be looked at again in each session
+local data = json.load_file(model.FILE)
+if not data or data.version ~= model.VERSION then data = { version = model.VERSION, items = {} } end
+data.items = data.items or {}
+model.data = data
+do
+    local t = json.load_file(model.TRY)
+    if t and t.build == model.BUILD then
+        model.strikes = (t.strikes or 0) + (t.trying and 1 or 0)        -- one is forgiven after a session without it
+        if t.trying then json.dump_file(model.TRY, { build = model.BUILD, strikes = model.strikes }) end
+        if t.trying or model.strikes >= 2 then
+            model.off = true
+            log.info("@The original case for player 2 is left out" .. (model.strikes < 2 and " this time" or "") .. ": the game closed while it was being used. The drawn one is used.")
+            say("closed while: " .. tostring(t.trying))
+        end
+    end
+    if data.case then say("known from before: " .. #data.case.pieces .. " pieces") end
+end
+local function risky(what)                      -- true once it is safe to go on: the note is out of the console's memory
+    if model.risk then return C.n >= model.risk end
+    json.dump_file(model.TRY, { build = model.BUILD, trying = what, strikes = model.strikes })
+    model.risk = C.n + 45
+    return false
+end
+local function safe() if model.risk then model.risk = nil json.dump_file(model.TRY, { build = model.BUILD, strikes = model.strikes }) end end
+local function save() json.dump_file(model.FILE, data) end
+---- writing down a piece
+local NEVER = { RenderOutputID = true, DrawDefault = true, Enabled = true, Mesh = true, Material = true, SharedSkeleton = true, StaticMesh = true }
+local function path(r) return r and tostring(r:call("get_ResourcePath")) or nil end
+local function values(o)
+    local out = {}
+    for _, a in ipairs(C.settings(o:get_type_definition())) do
+        local name = a[4]
+        if not NEVER[name] then
+            local ok, v = pcall(function() return a[1]:call(o) end)
+            if ok and v ~= nil then
+                if a[3] == "resource" then v = { r = path(v), h = v:get_type_definition():get_full_name() }
+                elseif a[3] == "vec" then
+                    local t = {}
+                    for _, k in ipairs({ "x", "y", "z", "w" }) do local good, n = pcall(function() return v[k] end) if good and type(n) == "number" and fine(n) then t[#t + 1] = n end end
+                    v = #t >= 2 and t or nil
+                elseif a[3] == "color" or type(v) == "number" and not fine(v) or type(v) ~= "number" and type(v) ~= "boolean" then v = nil end
+                out[name] = v
+            end
+        end
+    end
+    return out
+end
+local function joints(t)
+    local all = t:call("get_Joints")
+    local out = {}
+    for i, j in ipairs(all and all:get_elements() or {}) do
+        if i > 120 then break end
+        out[i] = { v3(j:call("get_LocalPosition")), v4(j:call("get_LocalRotation")), v3(j:call("get_LocalScale")) }
+    end
+    return out
+end
+local function scale(t)                         -- with those of its parents
+    local s = { 1, 1, 1 }
+    while t do local k = t:call("get_LocalScale") s = { s[1] * k.x, s[2] * k.y, s[3] * k.z } t = t:call("get_Parent") end
+    return s
+end
+local held = {}
+local function mesh_of(m, go)
+    local h, w = m:call("getMesh"), m:call("get_Material")
+    if not h then return end
+    held["via.render.MeshResource" .. path(h)] = h:add_ref()       -- already loaded
+    if w then held["via.render.MeshMaterialResource" .. path(w)] = w:add_ref() end
+    local p = { kind = "mesh", name = tostring(go:call("get_Name")), mesh = path(h), mat = path(w), set = values(m), parts = {}, joints = joints(go:call("get_Transform")) }
+    for i = 0, min(tonumber(m:call("getPartsEnableCount")) or 0, 64) - 1 do p.parts[i + 1] = m:call("getPartsEnable(System.UInt64)", i) == true end
+    return p
+end
+local function each(t, f, left, deep)           -- an object and everything that hangs from it
+    left, deep = left or { n = 400 }, deep or 0
+    if not t or left.n <= 0 or deep > 12 then return end
+    left.n = left.n - 1
+    f(t:call("get_GameObject"), t)
+    local c = t:call("get_Child")
+    while c and left.n > 0 do each(c, f, left, deep + 1) c = c:call("get_Next") end
+end
+local function shown(go) return go:call("get_Draw") ~= false and go:call("get_DrawSelf") ~= false end
+---- the model of a thing: its pieces as they are around the middle of the cells it takes
+local function setting(o, at)                   -- the one for the case, from the list a helper has
+    local l = o and node(o, at)
+    for i = 0, l and min(l:read_dword(0x1C), 12) - 1 or -1 do
+        local s = node(l, 0x20 + i * 8)
+        if s and s:read_dword(0x10) == 0 then return s end
+    end
+end
+local function float(o, at) return { o:read_float(at), o:read_float(at + 4), o:read_float(at + 8) } end
+local function thing(id, c, live)
+    local own = c:call("get_GameObject"):call("get_Transform")
+    local ctl = node(c, OWN)
+    local base = ctl and ctl:call("get_Transform") or own
+    local out, from = {}, addr(base)
+    each(own, function(go, t)
+        local m = comp(go, "via.render.Mesh")
+        if not m or #out >= 12 then return end
+        local p = mesh_of(m, go)
+        if not p then return end
+        local pos, rot, s = { 0, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 }
+        local a, first = t, true
+        while a and addr(a) ~= from do
+            local lp, lq, ls = v3(a:call("get_LocalPosition")), v4(a:call("get_LocalRotation")), v3(a:call("get_LocalScale"))
+            if first then                       -- the game puts these in place when the case is opened
+                local mc, pc = setting(c:call("get_MeshController"), SETTINGS), setting(c:call("get_PostureController"), POSTURES)
+                local was = show(lp) .. " | " .. show(lq) .. " | " .. show(ls)
+                if mc then ls, lp = float(mc, 0x20), float(mc, 0x30) end
+                if pc then lq = { pc:read_float(0x20), pc:read_float(0x24), pc:read_float(0x28), pc:read_float(0x2C) } end
+                model.compared = (model.compared or 0) + 1
+                if model.compared <= 14 then say(string.format("item %d, %s%s: it is at %s; for the case %s | %s | %s", id, p.name, live and " in the case" or "", was, show(lp), show(lq), show(ls))) end
+                first = false
+            end
+            pos = add(lp, turn(lq, { pos[1] * ls[1], pos[2] * ls[2], pos[3] * ls[3] }))
+            rot = mul(lq, rot)
+            s = { s[1] * ls[1], s[2] * ls[2], s[3] * ls[3] }
+            a = a:call("get_Parent")
+        end
+        p.p, p.q, p.s = pos, rot, s
+        out[#out + 1] = p
+    end, { n = 40 })
+    if #out == 0 then return end
+    data.items[tostring(id)] = out
+    model.learned = (model.learned or 0) + 1
+    if model.learned <= 30 then say(string.format("item %d: %d pieces, %s, %d parts, %d joints", id, #out, tostring(out[1].mesh), #out[1].parts, #out[1].joints)) end
+    return out
+end
+local function guid(item)
+    local g = ValueType.new(sdk.find_type_definition("System.Guid"))
+    g:write_qword(0, item:read_qword(ITEM)) g:write_qword(8, item:read_qword(ITEM + 8))
+    return g
+end
+local function held_by(who)                     -- what somebody carries, and in which case
+    local h = who and who:call("get_HeadUpdater")
+    local case = h and h:call("get_InventoryController")
+    local body = case and node(case, C.BODY)
+    local out = {}
+    for _, slot in ipairs(body and C.slots(body) or {}) do local i = node(slot, 0x10) if i and slot:read_dword(0x30) == 0 then out[#out + 1] = i end end
+    return out, case, body
+end
+local function exposure(i)
+    local ok, v = pcall(function() return cam.tone[i]:call("get_SnappedRealEV") end)
+    return ok and type(v) == "number" and fine(v) and v or nil
+end
+---- looking at the case of player 1
+local look = {}
+local function cell(b, r, c)
+    local i = ValueType.new(sdk.find_type_definition("chainsaw.CsSlotIndex"))
+    i:write_dword(0, r) i:write_dword(4, c)
+    return v3(b:call("getJointCenterPos(chainsaw.InventorySlotType, chainsaw.CsSlotIndex)", 0, i))
+end
+local function relative(t)                      -- a place as the camera has it
+    return turn(back(look.q), add(v3(t:call("get_Position")), look.p, -1)), mul(back(look.q), v4(t:call("get_Rotation")))
+end
+local function light_of(o, go, t, name)
+    if o:call("get_Enabled") == false or not shown(go) then return end
+    local p, q = relative(t)
+    look.case.lights[#look.case.lights + 1] = { kind = "light", type = name, name = tostring(go:call("get_Name")), p = p, q = q, set = values(o) }
+end
+local function collect(t, meshes)               -- the pieces from here down, once each
+    each(t, function(go, x)
+        local a = addr(go)
+        if look.seen[a] then return end
+        look.seen[a] = true
+        local all = go:call("get_Components")
+        for _, o in ipairs(all and all:get_elements() or {}) do
+            local n = o:get_type_definition():get_full_name()
+            if n == "chainsaw.AcItemModelController" then return end
+            if n == "via.render.Mesh" and meshes and o:call("get_DrawDefault") ~= false and shown(go) then look.found[#look.found + 1] = { o, go, x }
+            elseif n:find("^via%.render%.%a*Light$") then light_of(o, go, x, n) end
+        end
+    end)
+end
+local PIECES = { 1, 2, 10, 4 }                  -- AcBehaviorType: the case, its grid, the charm, the lights; not the background, the cursor or the effects
+local function watch(k)                         -- one step for each frame; true when it is over
+    local m = look.m
+    if k == 1 then
+        local c = sdk.get_primary_camera()
+        local t = c:call("get_GameObject"):call("get_Transform")
+        look.p, look.q = v3(t:call("get_Position")), v4(t:call("get_Rotation"))
+        look.case = { fov = c:call("get_FOV"), aspect = c:call("get_AspectRatio"), ev = exposure(1), pieces = {}, lights = {} }
+        look.seen, look.found = {}, {}
+        say(string.format("camera at %s, turned %s, field %.2f, shape %.3f, exposure %s", show(look.p), show(look.q), look.case.fov, look.case.aspect, tostring(look.case.ev)))
+    elseif k == 2 then
+        local b = m:call("findBehavior(chainsaw.AcBehaviorType)", 1)
+        local _, _, body = held_by(C.p1)
+        local rows, cols = body:call("get_CurrRowSize"), body:call("get_CurrColumnSize")
+        local a, r, d = cell(b, 0, 0), cell(b, 0, cols - 1), cell(b, rows - 1, 0)
+        local iq = back(look.q)
+        local n = look.case
+        n.rows, n.cols = rows, cols
+        n.o = turn(iq, add(a, look.p, -1))
+        local x, y = turn(iq, add(r, a, -1)), turn(iq, add(d, a, -1))
+        n.x, n.y = { x[1] / (cols - 1), x[2] / (cols - 1), x[3] / (cols - 1) }, { y[1] / (rows - 1), y[2] / (rows - 1), y[3] / (rows - 1) }
+        local mid = cell(b, rows // 2, cols // 2)
+        local guess = add(add(n.o, n.x, cols // 2), n.y, rows // 2)
+        n.skin = b:call("get_CurrTargetSkinItemId")
+        say(string.format("%d x %d cells, the first at %s, to the right %s, down %s; the middle one is off by %.5f", cols, rows, show(n.o), show(n.x), show(n.y), size(add(turn(iq, add(mid, look.p, -1)), guess, -1))))
+        if not (size(n.x) > 0.0001 and size(n.y) > 0.0001) then error("the cells are all in the same place", 0) end
+    elseif k == 3 then                          -- how the case is turned: the things in it have its orientation
+        local turned = mul(back(look.q), v4(m:call("findBehavior(chainsaw.AcBehaviorType)", 1):call("getRotation")))
+        say("the case is turned " .. show(turned))
+        for _, item in ipairs(held_by(C.p1)) do
+            local c = m:call("getItemModelController(System.Guid)", guid(item))
+            if c then
+                local t = c:call("get_GameObject"):call("get_Transform")
+                local p, q = relative(t)
+                local up = t:call("get_Parent")
+                local n = look.case
+                local mid = add(add(n.o, n.x, n.cols / 2), n.y, n.rows / 2)
+                if not n.q and size(add(p, mid, -1)) < size(n.x) * n.cols then           -- one that is really in it
+                    look.case.q, look.case.k = q, scale(t)[1]
+                    local ctl = node(c, OWN)
+                    ctl = ctl and ctl:call("get_Transform")
+                    if ctl then say(string.format("what holds the model: at %s, turned %s, scale %s", show(v3(ctl:call("get_LocalPosition"))), show(v4(ctl:call("get_LocalRotation"))), show(v3(ctl:call("get_LocalScale"))))) end
+                end
+                say(string.format("a thing of player 1, item %s, is at %s, turned %s, scale %s, under %s", tostring(item:call("get_ItemId")), show(p), show(q), show(scale(t)), up and tostring(up:call("get_GameObject"):call("get_Name")) or "nothing"))
+                look.shown = (look.shown or 0) + 1
+                if look.shown >= 3 then break end
+            end
+        end
+        if not look.case.q then look.case.q, look.case.k = turned, 1 say("nothing of player 1 is in place, the turn of the case is used") end
+    elseif k <= 3 + #PIECES then
+        local n = PIECES[k - 3]
+        local b = m:call("findBehavior(chainsaw.AcBehaviorType)", n)
+        local before, lit = #look.found, #look.case.lights
+        if b then collect(b:call("get_GameObject"):call("get_Transform"), n ~= 4) end
+        say(string.format("%s: %d models, %d lights", b and b:get_type_definition():get_full_name() or "piece " .. n .. " is missing", #look.found - before, #look.case.lights - lit))
+    elseif k == 4 + #PIECES then
+        local l = node(m, LIGHTS)
+        for i = 0, l and min(l:call("get_Count") or 0, 12) - 1 or -1 do
+            local b = l:call("get_Item", i)
+            if b then collect(b:call("get_GameObject"):call("get_Transform"), false) end
+        end
+        for i, x in ipairs(look.case.lights) do
+            if i <= 12 then say(string.format("light %s, %s, at %s: intensity %s, range %s, color %s", x.name, x.type, show(x.p), tostring(x.set.Intensity), tostring(x.set.ReferenceEffectiveRange), x.set.Color and show(x.set.Color) or "-")) end
+        end
+    elseif k <= 4 + #PIECES + #look.found then
+        local f = look.found[k - 4 - #PIECES]
+        if #look.case.pieces >= 60 then return end
+        local p = mesh_of(f[1], f[2])
+        if not p then return end
+        p.p, p.q = relative(f[3])
+        p.s = scale(f[3])
+        look.case.pieces[#look.case.pieces + 1] = p
+        if #look.case.pieces <= 40 then say(string.format("%s: %s, material %s, at %s, scale %s, %d parts, %d joints", p.name, tostring(p.mesh), tostring(p.mat), show(p.p), show(p.s), #p.parts, #p.joints)) end
+    else
+        local i = k - 4 - #PIECES - #look.found
+        local items = held_by(C.p1)
+        local item = items[i]
+        if item then
+            local id = item:call("get_ItemId")
+            if look.ids[id] then return end
+            look.ids[id] = true
+            local c = m:call("getItemModelController(System.Guid)", guid(item))
+            if c then thing(id, c, true) end
+            return
+        end
+        if #look.case.pieces == 0 then error("it has no models", 0) end
+        data.case = look.case
+        save()
+        model.drop("a new look at it")
+        say(string.format("done: %d pieces, %d lights, %d things", #data.case.pieces, #data.case.lights, model.learned or 0))
+        log.info("@The case of player 1 was copied: the one of player 2 now has the original models.")
+        return true
+    end
+end
+function model.watch()
+    local m = single("chainsaw.AttacheCaseManager")
+    local setup = m and m:call("get_AcSetupController")
+    local ph = setup and C.p1 and setup:call("get_CurrPhase")
+    if ph ~= OPEN then
+        if look.k and not look.done then safe() end
+        look = {}
+        return
+    end
+    if look.done then return end
+    look.since = look.since or C.n
+    if C.n - look.since < REST or not risky("look") then return end
+    look.m, look.k, look.ids = m, (look.k or 0) + 1, look.ids or {}
+    local ok, e = pcall(watch, look.k)
+    if not ok then say("step " .. look.k .. ": " .. tostring(e)) end
+    if not ok or e == true or look.k > 300 then look.done = true safe() end
+end
+function model.busy() return not model.off and not look.done end
+---- the models of what player 2 carries: the game makes them when it is asked to
+function model.learn()
+    if C.n % 8 ~= 0 or not data.case then return end
+    local m = single("chainsaw.AttacheCaseManager")
+    if not m then return end
+    local w = model.wait
+    if w then
+        local c = m:call("getItemModelController(System.Guid)", w.g)
+        if c and c:call("get_IsSetupCompleted") == true then
+            if not thing(w.id, c) then model.none[w.id] = true say("item " .. w.id .. " has an empty model") end
+            model.wait, model.dirty = nil, true
+            safe()
+        elseif C.n - w.at > 600 then
+            say("item " .. w.id .. " got no model")
+            model.none[w.id], model.wait = true, nil
+            safe()
+        end
+        return
+    end
+    model.none = model.none or {}
+    local items, case = held_by(C.p2)
+    for _, item in ipairs(items) do
+        local id = item:call("get_ItemId")
+        if not data.items[tostring(id)] and not model.none[id] then
+            local g = guid(item)
+            local c = m:call("getItemModelController(System.Guid)", g)
+            if not c then
+                if not risky("item " .. id) then return end
+                m:call("instantiateItemModel(System.Guid, chainsaw.CsInventoryController)", g, case)
+                model.asked = (model.asked or 0) + 1
+            end
+            model.wait = { g = g, id = id, at = C.n }
+            return
+        end
+    end
+    if model.dirty then model.dirty = nil save() end            -- nothing else is missing
+end
+---- building
+local function resource(p, type, holder)
+    if not p or p == "" then return end
+    local key = type .. p
+    if held[key] == nil then
+        local r = sdk.create_resource(type, p)
+        local h = r and r:create_holder(holder)
+        held[key] = h and h:add_ref() or false
+        if not h then say("could not be loaded: " .. p) end
+    end
+    return held[key] or nil
+end
+local function put(o, set, skip)                -- the plain settings that were written down
+    local bad
+    for _, a in ipairs(C.settings(o:get_type_definition())) do
+        local v = set[a[4]]
+        if v ~= nil and not (skip and skip[a[4]]) then
+            local ok, e = pcall(function()
+                if a[3] == "resource" then v = type(v) == "table" and resource(v.r, (v.h:gsub("Holder$", "")), v.h) if not v then return end
+                elseif a[3] == "vec" then v = #v == 2 and Vector2f.new(v[1], v[2]) or #v == 3 and vec3(v) or Vector4f.new(v[1], v[2], v[3], v[4])
+                elseif type(v) == "number" and v % 1 == 0 then v = math.tointeger(v) end
+                a[2]:call(o, v)
+            end)
+            if not ok then bad = bad or a[4] .. ": " .. tostring(e) end
+        end
+    end
+    if bad and not model.bad then model.bad = true say("a setting was not taken: " .. bad) end
+end
+local function place(t, p, q, s)
+    t:call("set_LocalPosition", vec3(p)) t:call("set_LocalRotation", quat(q))
+    if s then t:call("set_LocalScale", vec3(s)) end
+end
+local function object(name, parent)
+    local go = CREATE:call(nil, name, cam.go:call("get_Folder")):add_ref()
+    if parent then go:call("get_Transform"):call("set_Parent", parent) end
+    return go
+end
+local MESH = "via.render.Mesh"
+local function piece(p, parent)                 -- a model
+    local go = object("re4coop_" .. p.name, parent)
+    local t = go:call("get_Transform")
+    local m = go:call("createComponent(System.Type)", sdk.typeof(MESH)):add_ref()
+    m:call("set_RenderOutputID", 2)
+    local h, w = resource(p.mesh, "via.render.MeshResource", "via.render.MeshResourceHolder"), resource(p.mat, "via.render.MeshMaterialResource", "via.render.MeshMaterialResourceHolder")
+    if h then m:call("setMesh", h) end
+    if w then m:call("set_Material", w) end
+    put(m, p.set)
+    m:call("set_RenderOutputID", 2)
+    m:call("set_DrawShadowCast", false)
+    place(t, p.p, p.q, p.s)
+    return { go = go, t = t, m = m, p = p, at = C.n }
+end
+local SHRINK = { Radius = true, ReferenceEffectiveRange = true, AttenuationStartDistance = true, Length = true, Width = true, Height = true }
+local function lamp(p, parent, s)               -- a light, for a case that is this many times smaller
+    local go = object("re4coop_" .. p.name, parent)
+    local o = go:call("createComponent(System.Type)", sdk.typeof(p.type)):add_ref()
+    o:call("set_RenderOutputID", 2)
+    local set = {}
+    for k, v in pairs(p.set) do set[k] = type(v) == "number" and SHRINK[k] and v * s or v end
+    local ev = exposure(2)
+    local bright = data.case.ev and ev and abs(ev - data.case.ev) < 12 and 2 ^ (ev - data.case.ev) or 1
+    if type(set.Intensity) == "number" then set.Intensity = set.Intensity * bright * (p.type:find("Directional") and 1 or s * s) end
+    if set.ShadowEnable then set.ShadowEnable = false end
+    set.RayTracingShadowEnable, set.VolumetricScatteringIntensity = nil, 0.0
+    put(o, set)
+    o:call("set_RenderOutputID", 2)
+    place(go:call("get_Transform"), p.p, p.q)
+    return { go = go }
+end
+local function settle(x)                        -- once its model is loaded: which parts it shows and how its joints are
+    if x.set or x.gone then return true end
+    if x.m:call("get_MeshReady") ~= true then return false end
+    local p = x.p
+    local n = tonumber(x.m:call("getPartsEnableCount")) or 0
+    for i, on in ipairs(p.parts) do if i <= n then x.m:call("setPartsEnable(System.UInt64, System.Boolean)", i - 1, on) end end
+    x.set = true
+    if #p.joints > 0 then
+        local all = x.t:call("get_Joints")
+        x.joints = all and all:get_elements() or {}
+        if #x.joints ~= #p.joints then
+            model.odd = (model.odd or 0) + 1
+            if model.odd <= 5 then say(string.format("%s has %d joints, it had %d", p.name, #x.joints, #p.joints)) end
+            x.joints = nil
+        end
+    end
+    return true
+end
+local function pose(x)                          -- the joints; every frame if something puts them back
+    if not x.joints then return end
+    if x.posed and not x.always then
+        if x.posed == 1 and C.n - x.pose_at == 2 then
+            for i, j in ipairs(x.joints) do
+                local a, b = v4(j:call("get_LocalRotation")), x.p.joints[i][2]
+                if i > 1 and abs(a[1] * b[1] + a[2] * b[2] + a[3] * b[3] + a[4] * b[4]) < 0.9999 then x.always = true end
+            end
+            if x.always and not model.puts_back then model.puts_back = true say(x.p.name .. ": its joints go back by themselves") end
+        end
+        if C.n % 20 ~= 0 and not x.always then return end
+    end
+    x.pose_at = C.n
+    for i, j in ipairs(x.joints) do
+        local w = x.p.joints[i]
+        if i > 1 then j:call("set_LocalPosition", vec3(w[1])) end
+        if i > 1 then j:call("set_LocalRotation", quat(w[2])) end
+        if i > 1 then j:call("set_LocalScale", vec3(w[3])) end
+    end
+    x.posed = (x.posed or 0) + 1
+end
+local function destroy(x)
+    x.gone = true
+    pcall(function() if x.go:call("get_Valid") == true then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, x.go) end end)
+end
+function model.drop(why)
+    local r = model.rig
+    if not r then return end
+    model.rig, model.state = nil, "off"
+    for _, l in ipairs({ r.pieces, r.lights }) do for _, x in ipairs(l) do destroy(x) end end
+    for _, t in pairs(r.things) do for _, x in ipairs(t.list) do destroy(x) end end
+    destroy(r.root)
+    model.drops = (model.drops or 0) + 1
+    if model.drops <= 10 then say("put away: " .. why) end
+    safe()
+end
+---- where it goes
+local function lens() return 480 / math.tan(math.rad(cam.fov) / 2) end          -- the field of view is horizontal, and the half is 960 wide
+local function fit(rows, cols)
+    local n = data.case
+    local g = add(add(n.o, n.x, (cols - 1) / 2), n.y, (rows - 1) / 2)            -- the middle of the tray
+    local s0 = size(n.x) * cols
+    local tilt = abs(n.y[2]) / max(1e-6, size(n.y))                             -- how much of its depth is seen as height
+    local far = min(AWAY, (C.back or 2) * 0.4)
+    local f = lens()
+    local px = min(WIDE, HIGH / max(0.2, tilt) * (size(n.x) * cols) / (size(n.y) * rows))
+    local s = px * far / f / s0
+    local to = { 0, -(620 - 540) / f * far, -far }
+    return { s = s, g = g, to = to, q = between(g, to), rows = rows, cols = cols, f = f }
+end
+local function inside(v)                        -- from the camera of player 1 to that of player 2
+    local w = model.fit
+    return add(w.to, turn(w.q, add(v, w.g, -1)), w.s)
+end
+function model.spot(r, c)                       -- where a point of the tray is on the screen: rows and columns, from the corner of the first cell
+    local n = data.case
+    local v = inside(add(add(n.o, n.x, c - 0.5), n.y, r - 0.5))
+    local k = model.fit.f / -v[3]
+    return 1440 + v[1] * k, 540 - v[2] * k
+end
+local function stand(e, r, c, w, h, turned, up) -- a thing on its cells
+    local n = data.case
+    local mid = add(add(n.o, n.x, c + (w - 1) / 2), n.y, r + (h - 1) / 2)
+    if up then                                  -- lifted towards the camera
+        local k = size(n.x) * 1.2 / size(mid)
+        mid = add(mid, mid, -k)
+    end
+    return mid, mul(n.q, TURNS[turned and 1 or 0])
+end
+local function lay(t, mid, q)
+    local key = string.format("%.5f %.5f %.5f %.4f %.4f", mid[1], mid[2], mid[3], q[1], q[2])
+    if t.key == key then return end
+    t.key = key
+    local k = data.case.k or 1
+    for _, x in ipairs(t.list) do place(x.t, add(mid, turn(q, x.p.p), k), mul(q, x.p.q), { x.p.s[1] * k, x.p.s[2] * k, x.p.s[3] * k }) end
+end
+function model.usable() return not model.off and data.case ~= nil and (model.fails or 0) < 3 end
+function model.ready() return model.state == "on" end
+function model.has(key)                         -- is the model of this thing in place?
+    local t = model.rig and model.rig.things[key]
+    return t ~= nil and #t.list > 0 and t.list[1].set == true
+end
+local function build(bag)
+    if not risky("build") then return end
+    local n = data.case
+    model.fit = fit(bag.rows, bag.cols)
+    local root = { go = object("re4coop_case") }
+    root.t = root.go:call("get_Transform")
+    local r = { root = root, pieces = {}, lights = {}, things = {}, at = C.n, i = 0 }
+    model.rig, model.state = r, "building"
+    if bag.rows ~= n.rows or bag.cols ~= n.cols then say(string.format("the case of player 2 is %d x %d and the one copied %d x %d", bag.cols, bag.rows, n.cols, n.rows)) end
+end
+function model.aim()                            -- after camera 2 has been placed
+    local r = model.rig
+    if not r or not cam.on or model.state == "off" then return end
+    local w = model.fit
+    w.f = lens()
+    local t = cam.tr
+    local p, q = v3(t:call("get_Position")), v4(t:call("get_Rotation"))
+    local rise = max(0, 1 - (C.n - (r.on or C.n)) / 10)
+    local base = add(w.to, turn(w.q, w.g), -w.s)                -- where the camera of player 1 would be
+    if model.state ~= "on" then base[2] = base[2] - 100 else base[2] = base[2] - 0.05 * rise * rise end        -- out of sight until it is whole
+    r.root.t:call("set_Position", vec3(add(p, turn(q, base))))
+    r.root.t:call("set_Rotation", quat(mul(q, w.q)))
+    r.root.t:call("set_LocalScale", Vector3f.new(w.s, w.s, w.s))
+end
+function model.step(bag)                        -- every frame, before the camera is placed
+    if model.off then return end
+    if not cam.whole and model.rig and cam.go and model.rig.root.go:call("get_Valid") ~= true then model.rig, model.state = nil, "off" end
+    if C.menu or cam.whole then
+        model.drop("a menu")
+        return model.watch()
+    end
+    if not C.p2 or not C.armed or not C.play or not cam.on then return model.drop("not the moment") end
+    if (model.stuck or 0) < 3 and (not bag.on or model.state ~= "building") then
+        local ok, e = pcall(model.learn)
+        if not ok then model.stuck = (model.stuck or 0) + 1 model.wait = nil say("learning: " .. tostring(e)) safe() end
+    end
+    if not bag.on then
+        if model.rig and C.n - (bag.closed or 0) > 2 then model.drop("closed") end
+        return
+    end
+    if not model.usable() then return end
+    local ok, e = pcall(function()
+        local r = model.rig
+        if not r then return build(bag) end
+        local n = data.case
+        for _ = 1, 6 do                         -- some for each frame
+            r.i = r.i + 1
+            local p, l = n.pieces[r.i], n.lights[r.i - #n.pieces]
+            if p then r.pieces[#r.pieces + 1] = piece(p, r.root.t) elseif l then r.lights[#r.lights + 1] = lamp(l, r.root.t, model.fit.s) end
+        end
+        local built, seen = r.i >= #n.pieces + #n.lights, {}
+        for _, e in ipairs(built and bag.list or {}) do
+            local rec = data.items[tostring(e.id)]
+            seen[e.key] = true
+            if rec then
+                local t = r.things[e.key]
+                if not t and (r.made or 0) < C.n then
+                    r.made = C.n
+                    t = { list = {}, id = e.id }
+                    r.things[e.key] = t
+                    for _, p in ipairs(rec) do t.list[#t.list + 1] = piece(p, r.root.t) end
+                end
+                if t then
+                    local m = bag.move
+                    if m and m.key == e.key then lay(t, stand(e, bag.r, bag.c, m.w, m.h, m.turned, true)) else lay(t, stand(e, e.r, e.c, e.w, e.h, e.turned)) end
+                end
+            end
+        end
+        for k, t in pairs(r.things) do if not seen[k] and built then for _, x in ipairs(t.list) do destroy(x) end r.things[k] = nil end end
+        local whole = built
+        for _, x in ipairs(r.pieces) do if settle(x) then pose(x) else whole = false end end
+        for _, t in pairs(r.things) do for _, x in ipairs(t.list) do if settle(x) then pose(x) end end end
+        for _, e in ipairs(whole and bag.list or {}) do if data.items[tostring(e.id)] and not r.things[e.key] then whole = false end end
+        if whole and model.state ~= "on" then
+            model.state, r.on = "on", C.n
+            model.shows = (model.shows or 0) + 1
+            local n = 0
+            for _ in pairs(r.things) do n = n + 1 end
+            if model.shows <= 10 then say(string.format("in place after %d frames: %d pieces, %d lights, %d of %d things; %.4f of its size, %.3f away", C.n - r.at, #r.pieces, #r.lights, n, #bag.list, model.fit.s, -model.fit.to[3])) end
+        elseif not whole and model.state ~= "on" and C.n - r.at > 420 then
+            local k = 0
+            for _, x in ipairs(r.pieces) do if not x.set then k = k + 1 end end
+            error(string.format("%d models are not ready", k), 0)
+        end
+        if r.on and C.n - r.on > 240 then safe() end
+        if r.on and C.n - r.on == 60 and not model.checked then
+            model.checked = true
+            for i, x in ipairs(r.pieces) do
+                if i <= 6 then
+                    local j = x.joints and #x.joints > 1 and x.joints[2]
+                    say(string.format("%s: at %s, scale %s, output %s, material ready %s, joint %s wanted %s", x.p.name, show(v3(x.t:call("get_Position"))), show(scale(x.t)), tostring(x.m:call("get_RenderOutputID")), tostring(x.m:call("get_MaterialReady")),
+                        j and show(v4(j:call("get_LocalRotation"))) or "-", j and show(x.p.joints[2][2]) or "-"))
+                end
+            end
+        end
+    end)
+    if not ok then
+        model.fails = (model.fails or 0) + 1
+        say("building: " .. tostring(e))
+        model.drop("it did not work")
+        safe()
+    end
+end
+function model.report()
+    local n, k = 0, 0
+    for _ in pairs(data.items) do n = n + 1 end
+    for _ in pairs(model.none or {}) do k = k + 1 end
+    log.info(string.format("models of the case: %s, copied %s, %d things known, %d without model, asked %d, shown %d times, failed %d", model.off and "left out" or model.state, data.case and #data.case.pieces .. " pieces" or "not yet", n, k, model.asked or 0, model.shows or 0, model.fails or 0))
 end
 end)()
 
@@ -3634,6 +4312,7 @@ function bag.close(why)
     if bag.n <= 12 then say("closed, " .. why) end
 end
 function bag.step()
+    if bag.hand then local ok, e = pcall(bag.take) if not ok then bag.hand = nil say("equip: " .. tostring(e)) end end
     if bag.on then
         local hp = C.two.hp and C.two.hp:call("get_CurrentHitPoint")
         if not able() then bag.close("not the moment")
@@ -3645,17 +4324,30 @@ function bag.step()
 end
 ---- what can be done
 local function hint(s) bag.hint, bag.hint_t = s, os.clock() + 2 end
+-- The game puts it in the slot, and then its player is asked to take in hand what the slot has, which is what it does
+-- when the case of player 1 is closed. If the hand still has something else after a moment, it is asked in other ways.
+local WAYS = { "requestEquipInventory()", "requestWeaponEquip(chainsaw.EquipType)", "requestEquipGun()" }
+local function in_hand() return C.p2:call("get_HeadUpdater"):call("get_Equipment"):call("get_EquipWeaponID") end
 local function equip(e)
-    local i = (e.kind == KNIFE or e.kind == MELEE) and 1 or 0
-    local t = entry(bag.body, NEXT_EQUIP, i)
-    if not t then return say("nowhere to equip") end
-    t:write_qword(0x10, e.q1) t:write_qword(0x18, e.q2)
-    t:write_dword(APPLY, EQUIP)
-    bag.body:call("applyEquipInfo(chainsaw.EquipType)", i)
+    bag.case:call("equip(System.Guid)", guid(e.q1, e.q2))
     C.found = true
-    local eq = i == 0 and C.p2:call("get_HeadUpdater"):call("get_Equipment")
-    if eq then eq:call("requestEquipGun") end
-    say(string.format("item %d (%s) in hand", e.id, name(e.id)))
+    if e.kind == KNIFE or e.kind == MELEE then return say(string.format("item %d (%s) is the one for close combat", e.id, name(e.id))) end
+    bag.hand = { id = e.id, weapon = DEFINE:get_method("getWeaponID(chainsaw.ItemID)"):call(nil, e.id), i = 1, at = C.n + 1 }
+    say(string.format("item %d (%s) asked for; weapon %s, in hand %s", e.id, name(e.id), tostring(bag.hand.weapon), tostring(in_hand())))
+end
+function bag.take()                             -- until it is in hand
+    local h = bag.hand
+    if not h or C.n < h.at then return end
+    if not C.p2 or C.two.down then bag.hand = nil return end
+    if in_hand() == h.weapon then
+        say(string.format("weapon %s is in hand, way %d", tostring(h.weapon), h.i - 1))
+        bag.hand = nil
+        return
+    end
+    local w = WAYS[h.i]
+    if not w then say(string.format("weapon %s did not get to the hand, it has %s", tostring(h.weapon), tostring(in_hand()))) bag.hand = nil return end
+    h.i, h.at = h.i + 1, C.n + 75
+    C.p2:call("get_HeadUpdater"):call(w, 0)
 end
 local function use(e)
     local hp = C.two.hp
@@ -3932,44 +4624,82 @@ end
 function bag.draw()
     if not bag.at then return end
     local rows, cols = bag.rows, bag.cols
+    local real = C.model.ready()                -- the models of the game are there: only what is written goes on top
     local s = math.floor(min(48, 560 / cols, 380 / rows))
     local gx, gy = math.floor(1440 - s * cols / 2), 330
     local gw, gh = s * cols, s * rows
-    draw.filled_rect(960, 0, 960, 1080, 0xA0101010)
-    open_case(gx, gy, gw, gh)
-    draw.outline_rect(1424, 150, 32, 20, 0xFFD0D0D0) draw.outline_rect(1434, 145, 12, 6, 0xFFD0D0D0) draw.filled_rect(1424, 158, 32, 1, 0xFFD0D0D0)
-    draw.filled_rect(1405, 180, 70, 2, 0xFFD0D0D0)
-    imgui.push_font_size(20) centered("ITEMS", 1440, 188) imgui.pop_font_size()
-    for c = 1, cols - 1 do draw.filled_rect(gx + c * s, gy, 1, gh, 0x38B0B4B8) end
-    for r = 1, rows - 1 do draw.filled_rect(gx, gy + r * s, gw, 1, 0x38B0B4B8) end
+    local function spot(r, c) if real then return C.model.spot(r, c) end return gx + c * s, gy + r * s end
+    if real then
+        local x0, y0 = spot(0, 0)
+        local x1, y1 = spot(rows, cols)
+        gx, gy, gw, gh = x0, y0, x1 - x0, y1 - y0
+        s = gw / cols
+        for i = 0, 11 do draw.filled_rect(960, 826 + i * 6, 960, i == 11 and 188 or 6, (i + 1) * 14 << 24 | 0x101010) end
+        for i = 0, 7 do draw.filled_rect(960, 200 - i * 12, 960, 12, (i + 1) * 11 << 24 | 0x101010) end
+        draw.filled_rect(960, 0, 960, 116, 0x60101010)
+    else
+        draw.filled_rect(960, 0, 960, 1080, 0xA0101010)
+        open_case(gx, gy, gw, gh)
+        for c = 1, cols - 1 do draw.filled_rect(gx + c * s, gy, 1, gh, 0x38B0B4B8) end
+        for r = 1, rows - 1 do draw.filled_rect(gx, gy + r * s, gw, 1, 0x38B0B4B8) end
+    end
+    local up = real and 60 or 0
+    draw.outline_rect(1424, 150 - up, 32, 20, 0xFFD0D0D0) draw.outline_rect(1434, 145 - up, 12, 6, 0xFFD0D0D0) draw.filled_rect(1424, 158 - up, 32, 1, 0xFFD0D0D0)
+    draw.filled_rect(1405, 180 - up, 70, 2, 0xFFD0D0D0)
+    imgui.push_font_size(20) centered("ITEMS", 1440, 188 - up) imgui.pop_font_size()
     local m, sel = bag.move, not bag.move and under() or nil
-    local function tile(e, x, y, w, h, on, dim)
-        draw.filled_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and 0xE0646668 or 0xD8141516)
-        draw.outline_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and WHITE or 0xFF4A4C4E)
-        icon(e.id, e.kind, x + 2, y + 2, w * s - 4, h * s - 4, dim and 0x60FFFFFF or nil)
-        imgui.push_font_size(s >= 60 and 18 or 14)
-        if bag.bad[e.id] then draw.text(name(e.id):sub(1, math.max(3, w * 6)), x + 6, y + 6, GREY) end
+    local function frame(r, c, h, w, fill, line)        -- some cells, as they are seen
+        local x1, y1 = spot(r, c)
+        local x2, y2 = spot(r, c + w)
+        local x3, y3 = spot(r + h, c + w)
+        local x4, y4 = spot(r + h, c)
+        if fill then draw.filled_quad(x1, y1, x2, y2, x3, y3, x4, y4, fill) end
+        if line then
+            for i = 0, 1 do draw.line(x1 + i, y1 + i, x2 - i, y2 + i, line) draw.line(x2 - i, y2 + i, x3 - i, y3 - i, line) draw.line(x3 - i, y3 - i, x4 + i, y4 - i, line) draw.line(x4 + i, y4 - i, x1 + i, y1 + i, line) end
+        end
+        return x4, y4, x3, y3, x2, y2
+    end
+    local function tile(e, r, c, w, h, on, dim)
+        local x, y = gx + c * s, gy + r * s
+        local lx, ly, rx, ry, tx, ty = x, y + h * s, x + w * s, y + h * s, x + w * s, y
+        local flat = not real or not C.model.has(e.key)
+        if real then lx, ly, rx, ry, tx, ty = frame(r, c, h, w, on and 0x28FFFFFF or nil, on and WHITE or nil)
+        else
+            draw.filled_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and 0xE0646668 or 0xD8141516)
+            draw.outline_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and WHITE or 0xFF4A4C4E)
+        end
+        if flat then
+            local x0, y0 = spot(r, c)
+            icon(e.id, e.kind, x0 + 2, y0 + 2, rx - x0 - 4, ry - y0 - 4, dim and 0x60FFFFFF or nil)
+            imgui.push_font_size(14)
+            if bag.bad[e.id] then draw.text(name(e.id):sub(1, math.max(3, w * 6)), x0 + 6, y0 + 6, GREY) end
+            imgui.pop_font_size()
+        end
+        imgui.push_font_size(real and 17 or 14)
         local k = e.kind == GUN and e.ammo or e.most > 1 and e.n or nil
-        if k then right(tostring(k), x + w * s - 6, y + h * s - (s >= 60 and 23 or 18), e.kind == GUN and k == 0 and 0xFF4040E8 or WHITE) end
+        if k then
+            if real then right(tostring(k), rx - 4, ry - 20, 0xFF000000) end        -- readable over anything
+            right(tostring(k), rx - (real and 5 or 6), ry - (real and 21 or 18), e.kind == GUN and k == 0 and 0xFF4040E8 or WHITE)
+        end
         imgui.pop_font_size()
         if e.edge then
-            draw.filled_rect(x + 8, y + h * s - 7, w * s - 16, 3, 0x80808080)
-            draw.filled_rect(x + 8, y + h * s - 7, (w * s - 16) * max(0, min(1, e.edge)), 3, 0xFFE0E0E0)
+            draw.filled_rect(lx + 8, ly - 7, rx - lx - 16, 3, 0x80808080)
+            draw.filled_rect(lx + 8, ly - 7, (rx - lx - 16) * max(0, min(1, e.edge)), 3, 0xFFE0E0E0)
         end
-        if e.held then draw.filled_circle(x + w * s - 11, y + 11, 5, 0xFFF0F0F0) draw.filled_circle(x + w * s - 11, y + 11, 3, 0xFF60C070) end
+        if e.held then draw.filled_circle(tx - 11, ty + 11, 5, 0xFFF0F0F0) draw.filled_circle(tx - 11, ty + 11, 3, 0xFF60C070) end
     end
-    for _, e in ipairs(bag.list) do tile(e, gx + e.c * s, gy + e.r * s, e.w, e.h, e == sel, m and e.key == m.key) end
+    for _, e in ipairs(bag.list) do if not (real and m and e.key == m.key) then tile(e, e.r, e.c, e.w, e.h, e == sel, m and e.key == m.key) end end
     if m then
         local ok, other = free(m.e, bag.r, bag.c, m.w, m.h)
-        tile(m.e, gx + bag.c * s, gy + bag.r * s, m.w, m.h, true)
+        tile(m.e, bag.r, bag.c, m.w, m.h, true)
         local good = ok and (not other or other.id == m.e.id)
-        draw.filled_rect(gx + bag.c * s, gy + bag.r * s, m.w * s, m.h * s, good and 0x4060C060 or 0x603030D0)
-    elseif not sel then draw.outline_rect(gx + bag.c * s + 1, gy + bag.r * s + 1, s - 1, s - 1, WHITE) end
-    local e, y = m and m.e or sel, gy + gh + 72
+        frame(bag.r, bag.c, m.h, m.w, good and 0x4060C060 or 0x603030D0)
+    elseif not sel then if real then frame(bag.r, bag.c, 1, 1, 0x20FFFFFF, WHITE) else draw.outline_rect(gx + bag.c * s + 1, gy + bag.r * s + 1, s - 1, s - 1, WHITE) end end
+    local e, y = m and m.e or sel, real and 872 or gy + gh + 72
     if e then
         imgui.push_font_size(26) centered(name(e.id), 1440, y) imgui.pop_font_size()
         imgui.push_font_size(19)
-        for i, l in ipairs(lines(text_of(e.id, "getCaptionMsgID"), 620)) do if i <= 5 then draw.text(l, 1440 - width(l) / 2, y + 16 + i * 25, 0xFFC0C0C0) end end
+        for i, l in ipairs(lines(text_of(e.id, "getCaptionMsgID"), 620)) do if i <= (real and 3 or 5) then draw.text(l, 1440 - width(l) / 2, y + 16 + i * 25, 0xFFC0C0C0) end end
         imgui.pop_font_size()
     end
     if bag.hint and os.clock() < bag.hint_t then
@@ -3977,9 +4707,10 @@ function bag.draw()
     end
     if bag.menu then
         local a, w, h = bag.menu, 170, 12 + #bag.menu * 38
-        local x = gx + (a.e.c + a.e.w) * s + 8
-        if x + w > 1910 then x = max(968, gx + a.e.c * s - w - 8) end
-        local top = min(gy + a.e.r * s, 1000 - h)
+        local x, top = spot(a.e.r, a.e.c + a.e.w)
+        x = x + 8
+        if x + w > 1910 then x = max(968, spot(a.e.r, a.e.c) - w - 8) end
+        top = min(top, 1000 - h)
         box(x, top, w, h)
         imgui.push_font_size(22)
         for i, k in ipairs(a) do
@@ -4034,6 +4765,7 @@ local function report()
     try("light", light)
     try("fog", C.fog.report)
     try("inventory of player 2", C.bag.report)
+    try("models of the case", C.model.report)
     local cm = manager()
     local list = cm:call("get_PlayerContextList")
     local l = C.dev and C.dev:call("get_AxisL")
@@ -4101,7 +4833,9 @@ re.on_application_entry("LateUpdateBehavior", function()
         if p and cam.go:call("get_Valid") == true and cam.mgo and cam.mgo:call("get_Valid") == true then try("colors", follow, p[1], p[2]) end
     end
     try("second interface", C.twin.step)
+    try("models of the case", C.model.step, C.bag)
     try("camera 2", aim_camera)
+    try("models of the case", C.model.aim)
     if cam.on and not cam.whole then try("interfaces", interfaces) end
     try("icons of player 2", C.twin.settle)
     try("case of the game", C.study.step)
@@ -4109,7 +4843,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("fog", C.fog.step)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 27" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 28" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
