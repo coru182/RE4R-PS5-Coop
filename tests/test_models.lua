@@ -210,7 +210,7 @@ local eye2 = thing("camera 2", nil, V(-20, 1.7, 8), axis(0.1, 1, 0, -130))
 local FOV = 37.6929
 local blur = obj("via.render.DepthOfField", { get_Enabled = function(o) return o.on end, set_Enabled = function(o, v) o.on = v end, get_Valid = true }) blur.on = true
 local env = { min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, sin = math.sin, cos = math.cos, addr = function(o) return o and o.a or 0 end, hold = function(o) return o end,
-    C = { n = 0, BODY = 0xA0, slots = function(b) local t = {} for i, x in ipairs(b.of) do t[i] = x.slot end return t end, p1 = player(items1), p2 = player(items2), armed = true, play = true, back = 2,
+    C = { tr = function(en) return en end, n = 0, BODY = 0xA0, slots = function(b) local t = {} for i, x in ipairs(b.of) do t[i] = x.slot end return t end, p1 = player(items1), p2 = player(items2), armed = true, play = true, back = 2,
         settings = function(d)
             local out = {}
             if d:get_full_name() == "via.gui.GUI" then for _, k in ipairs({ "SoftParticleDist", "Segment" }) do
@@ -407,8 +407,8 @@ check(left == 2 and not numbers.has[herb.key] and plates.has[gun.key].look == "f
 local busy = calls.plate + calls["plate again"] + calls.number + calls["number again"] frames(50) check(calls.plate + calls["plate again"] + calls.number + calls["number again"] == busy, "nothing is told twice")
 put.ammo = 6 frames(1) check(calls["number again"] and calls.plate + calls["plate again"] + calls.number + calls["number again"] == busy + 2, "unless it changes")
 ---- the drawn ones instead
-check(faces.flip() == "Drawn plates" and not faces.shown() and f.list[1].go.draw == false and f.list[3].go.draw == false, "R3 goes back to the drawn ones")
-frames(5) check(faces.flip() == "Original plates" and faces.shown() and f.list[2].go.draw == true, "and to these again")
+check(faces.flip() == "Drawn by the mod" and not faces.shown() and f.list[1].go.draw == false and f.list[3].go.draw == false, "R3 goes back to the drawn ones")
+frames(5) check(faces.flip() == "Original interface" and faces.shown() and f.list[2].go.draw == true, "and to these again")
 frames(300) check(not files["re4coop_models_try.json"].trying and faces.proven, "after a while they are taken as good")
 bag.on, bag.closed = false, env.C.n frames(10) check(alive == 0 and own(), "they are put away with the case, and those of player 1 are still there")
 bag.on = true

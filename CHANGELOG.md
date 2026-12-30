@@ -9,9 +9,11 @@ The first version meant for everybody.
 - Player 2 joins and leaves when it wants: hold the touchpad and press Options on the second controller. Until then the game is left as it is, with one player and the whole screen. Ray tracing comes back when player 2 leaves
 - Co-op menu: hold both sticks for a second, on either controller. It has joining and leaving, bringing player 2 back, its look, infinite ammo for player 2 or for both, how much damage it takes, copying the case of player 1 again, joining automatically, the speed of its camera, and the vibration, triggers and speaker of the second controller. It is in English or Spanish, like the game, and what is chosen is kept
 - The panel of the D-pad of player 2 no longer stays on the screen. The one of player 1 was asked to close in its place. Health, ammunition and D-pad of player 2 go away while its case is open
-- Choosing a place of the D-pad in the case of player 2 is done with the panel of the game, with its animation. The name and the description of each thing, and the line of buttons, are the ones of the game as well. R3 in the case goes back to the drawn ones
+- Choosing a place of the D-pad in the case of player 2 is done with the panel of the game, with its animation. The menu of each thing, its name and description, and the line of buttons, are the ones of the game as well. R3 in the case goes back to the drawn ones
+- In the menu of a thing, what cannot be done now is passed over, as in the case of player 1
 - The shots of player 2 also come out of the speaker of its own controller
 - A message says why when something can not be done: no second controller, somebody is down, there is no room to join
+- What the mod writes on the screen is in Spanish when the game is
 - Texts that were there for testing are gone
 
 

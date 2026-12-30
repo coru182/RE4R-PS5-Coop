@@ -37,6 +37,7 @@ local function native(m) return sdk.call_native_func(sdk.get_native_singleton("v
 local function single(n) return sdk.get_managed_singleton(n) end
 local function manager() return single("chainsaw.CharacterManager") end
 local function vec(p) return string.format("%.2f %.2f %.2f", p.x, p.y, p.z) end
+function C.tr(en, es) return C.lang and C.lang() == "es" and es or en end       -- what is written on the screen, in the language of the game
 local function is_p2(ctx)
     if not ctx then return false end
     if C.p2 and addr(ctx) == addr(C.p2) then return true end
@@ -3345,10 +3346,11 @@ end
 function ring.heal(X, Y)                        -- hold the triangle to heal
     if not ring.cure or C.two.down then return end
     imgui.push_font_size(18)
-    local x = X - 62 - imgui.calc_text_size("Heal").x
+    local text = C.tr("Heal", "Curarse")
+    local x = X - 62 - imgui.calc_text_size(text).x
     draw.filled_circle(x - 14, Y, 11, 0xC0202020)
     for i = 0, 10 do draw.filled_rect(x - 14 - i * 0.6, Y - 7 + i, i * 1.2 + 1, 1, 0xFFA0D860) end
-    draw.text("Heal", x, Y - 9, 0xFFFFFFFF)
+    draw.text(text, x, Y - 9, 0xFFFFFFFF)
     imgui.pop_font_size()
 end
 function ring.draw(part, flash)
@@ -3396,7 +3398,7 @@ local function health_bar()
     if C.two.prompt and C.n - C.two.prompt < 4 and not C.two.down then
         plate(1440, 579) cross(1440, 579)
         imgui.push_font_size(20)
-        draw.text("Break Free", 1462, 570, 0xFFFFFFFF)
+        draw.text(C.tr("Break Free", "Soltarse"), 1462, 570, 0xFFFFFFFF)
         imgui.pop_font_size()
         if C.two.effort > 0 then bar(1390, 602, 100, 4, C.two.effort, 0xFFF0F0F0) end
     end
@@ -3405,14 +3407,14 @@ local function health_bar()
     local fallen, other = me == C.one and 1 or 2, me == C.one and 2 or 1
     local mine, yours = fallen * 960 - 480, other * 960 - 480           -- the middle of each half
     imgui.push_font_size(28)
-    centered("You are down", mine, 640)
-    centered(me.lifted and "Player " .. other .. " is lifting you" or string.format("Player %d can lift you, or wait %d s", other, math.ceil(ALONE - me.t)), mine, 680)
+    centered(C.tr("You are down", "Caíste"), mine, 640)
+    centered(string.format(me.lifted and C.tr("Player %d is lifting you", "El jugador %d te está levantando") or C.tr("Player %d can lift you, or wait %d s", "El jugador %d te puede levantar, o esperá %d s"), other, math.ceil(ALONE - me.t)), mine, 680)
     if me.close then
-        local text = (me.lifted and "Lifting player " or "Hold to lift player ") .. fallen
+        local text = (me.lifted and C.tr("Lifting player ", "Levantando al jugador ") or C.tr("Hold to lift player ", "Mantené para levantar al jugador ")) .. fallen
         centered(text, yours + 16, 680)
         local x = yours - imgui.calc_text_size(text).x / 2 - 4
         plate(x, 696) cross(x, 696)
-    else centered("Player " .. fallen .. " is down: get close to lift", yours, 680) end
+    else centered(string.format(C.tr("Player %d is down: get close to lift", "Cayó el jugador %d: acercate para levantarlo"), fallen), yours, 680) end
     imgui.pop_font_size()
     for x = 480, 1440, 960 do bar(x - 130, 725, 260, 8, me.near / LIFT, 0xFFF0F0F0) end
 end
@@ -4016,10 +4018,10 @@ end)()
 -- the screen, and comes back if it fails.
 ;(function()
 local twin = C.twin
-local pane = { list = {}, fails = {}, good = {}, logged = 0, KINDS = { 23, 51, 99 } }
+local pane = { list = {}, fails = {}, good = {}, logged = 0, KINDS = { 23, 51, 22, 99 } }
 C.pane = pane
-pane.FILE, pane.VERSION = "re4coop_panels.json", 1
-local NAMES = { [23] = "name and description", [51] = "buttons", [99] = "register shortcut" }      -- GuiType
+pane.FILE, pane.VERSION = "re4coop_panels.json", 2
+local NAMES = { [22] = "options", [23] = "name and description", [51] = "buttons", [99] = "register shortcut" }      -- GuiType
 for k, n in pairs(NAMES) do twin.NAMES[k] = n end
 local PHASE, SETUP, SEGMENT, CONTROL = twin.PHASE, 0x70, 0x7C, 0xB0         -- GuiBehaviorBase: Phase, IsSetupped, GuiSegmentOrder, _ControlPanel
 local TALL = 0.91                               -- of its height on the whole screen: as much smaller as the case
@@ -4079,6 +4081,64 @@ local function noted()                          -- the note of those that have n
         save()
     end
 end
+-- The options of a thing do not hang on the screen like the others: they stand in the world, next to the thing, and look
+-- at the camera of player 1, which is where the game puts them. Here they are put again in every frame, for camera 2: by
+-- the thing, as small as the case, on the side where there is room, and never out of the half.
+local PARAMS, PIECES, MODE_PANEL, LINES = 0x200, 0x208, 0x210, 0x218       -- AcCommandMenuGuiBehavior: _ParamHolder, _GuiObjectList, _ModeSwitchPanelGui, _ItemCommandMenuGui
+local FLAGS, OWN_CAMERA, POINT = 0x1D1, 0x400, 0.01     -- via.gui.View: how it is drawn, with a camera only for interfaces; metres of a point
+local LEFT, RIGHT, LOW = 972, 1908, 776         -- as far as they can go: the half, and what is written under the case
+local stand = {}
+function stand.ready(t)
+    local v, p = t.g:call("get_View"), node(t.b, PARAMS)
+    if not v or v:call("get_ViewType") ~= 1 then error("it is not in the world", 0) end
+    local bg, at, panel = p and node(p, 0x10), p and node(p, 0x18), node(t.b, MODE_PANEL)
+    local d = bg and bg:call("getData(chainsaw.gui.commandmenu.CommandMenuMode)", 1)
+    t.root = panel and node(panel, 0x10)
+    if not d or not at or not t.root or not node(t.b, PIECES) or not node(t.b, LINES) then error("it is not complete", 0) end      -- the game takes all of it for granted
+    local flags = v:read_dword(FLAGS)
+    if flags & OWN_CAMERA ~= 0 then v:write_dword(FLAGS, flags & ~OWN_CAMERA) end
+    t.body = hold(t.g:call("get_GameObject"))
+    t.t = hold(t.body:call("get_Transform"))
+    t.size = t.t:call("get_LocalScale").x
+    t.off = { at:read_float(0x40), at:read_float(0x44) }        -- from the middle of the cell at the corner of the thing
+    t.wide, t.high, t.line = d:read_float(0x14) + d:read_float(0x1C), d:read_float(0x18), bg:read_float(0x14)
+    say(string.format("options: %.4f of its size, %.4f %.4f from the thing, %.0f wide, %.0f high and %.0f more for each, flags %x", t.size, t.off[1], t.off[2], t.wide, t.high, t.line, flags & 0xFFFFFF))
+    if not (t.size > 0.03 and t.size < 0.3) then t.size = 0.082 end                     -- as big as it is seen in the case of player 1
+    if not (t.wide > 60 and t.wide < 1200) then t.wide = 360 end
+    if not (t.line > 5 and t.line < 200) then t.line = 44 end
+    if not (t.high >= 0 and t.high < 600) then t.high = 60 end
+    if not (abs(t.off[1]) < 0.4 and abs(t.off[2]) < 0.4) then t.off = { 0.03, 0.02 } end
+    t.stand = stand.step
+    t.body:call("set_DrawSelf(System.Boolean)", false)
+end
+function stand.place(t, tr, e, left)            -- where that would be on the screen, and what one of its points measures there
+    local x, y, k = C.model.beside(tr, t.turned, t.size, e.r, left and e.c or e.c + e.w - 1, left and -t.off[1] or t.off[1], t.off[2])
+    return x, y, k * t.size * POINT
+end
+function stand.side(t, e)                       -- 0: to its right, 1: to its left, if only there it fits
+    local x, _, u = stand.place(t, nil, e, false)
+    if x + t.wide * u <= RIGHT then return 0 end
+    x, _, u = stand.place(t, nil, e, true)
+    return x - t.wide * u >= LEFT and 1 or 0
+end
+function stand.step(t, wanted)                  -- they are seen from the moment in which they are full until they have gone away
+    local on = wanted and C.model.ready() and t.spot ~= nil and (t.menu and C.n - t.came >= 2 or not t.menu and C.n - (t.left or -99) < 20) or false
+    if t.body:call("get_DrawSelf") ~= on then t.body:call("set_DrawSelf(System.Boolean)", on) end
+    if not wanted or not t.spot then return end
+    local x, y, u = stand.place(t, t.t, t.spot, t.side == 1)
+    local dx = t.side == 1 and max(0, LEFT - (x - t.wide * u)) or -max(0, x + t.wide * u - RIGHT)
+    local dy = -max(0, y + (t.high + t.line * t.lines) * u - LOW)
+    dx, dy = dx / u, dy / u
+    local p = t.root:call("get_Position")
+    if not (abs(p.x - dx) < 0.5 and abs(p.y - dy) < 0.5) then t.root:call("set_Position", Vector3f.new(dx, dy, 0)) end
+    t.steps = (t.steps or 0) + (t.menu and 1 or 0)
+    if t.steps == 30 or t.steps == 600 then
+        local q, s = t.t:call("get_Rotation"), t.t:call("get_LocalScale")
+        say(string.format("options: at %.0f %.0f of the screen, moved %.0f %.0f, a point is %.3f; in the world at %s, turned %.3f %.3f %.3f %.3f, scale %.4f, state %s, seen %s", x, y, dx, dy, u, vec(t.t:call("get_Position")), q.x, q.y, q.z, q.w, s.x,
+            tostring(t.root:call("get_PlayState")), tostring(t.body:call("get_DrawSelf"))))
+    end
+end
+pane.stand = stand
 local function look(t)                          -- its panel, once the game has set it up
     twin.panels(t, function(go)
         if t.b then return end
@@ -4086,6 +4146,7 @@ local function look(t)                          -- its panel, once the game has 
         for _, x in ipairs(all and all:get_elements() or {}) do if x:get_type_definition():is_a("chainsaw.GuiBehaviorBase") then b = x end end
         if not g or not b or b:read_byte(SETUP) == 0 or not node(b, CONTROL) then return end
         t.b, t.g = hold(b), hold(g)
+        if t.k == 22 then stand.ready(t) end
         say(string.format("%s: %s, ready %s, segment %d, phase %d, after %d frames", NAMES[t.k], b:get_type_definition():get_full_name(), tostring(g:call("get_Ready")), b:read_dword(SEGMENT), b:read_dword(PHASE), C.n - t.at))
     end)
 end
@@ -4142,10 +4203,11 @@ local function attend(k, t)
         t.phase = phase
         if (t.opens or 0) <= 3 then say(string.format("%s: phase %d, %d frames after it was opened, ready %s, drawn %s", NAMES[k], phase, C.n - (t.since or C.n), tostring(t.g:call("get_Ready")), tostring(t.g:call("get_GameObject"):call("get_DrawSelf")))) end
     end
+    if t.stand then t.stand(t, want and phase < 5) end
     if phase < 5 then
-        hud.fit(t.g, t.tall or TALL)
+        if not t.stand then hud.fit(t.g, t.tall or TALL) end
         if want then
-            t.shown = (t.shown or 0) + 1
+            if not t.idle then t.shown = (t.shown or 0) + 1 end
             if t.shown == 120 then good(k) end
             local n = C.n - t.since
             if t.marks and n > 1 and (n < 30 and n % 4 == 0 or n % 60 == 0) then middle(t) end
@@ -4212,7 +4274,7 @@ end)()
 -- camera are written down. With that another one is built for the half of player 2 alone, small and close to its camera
 -- so that it does not go through walls. The things in it are the models the game makes for the case.
 ;(function()
-local model = { FILE = "re4coop_models.json", TRY = "re4coop_models_try.json", VERSION = 3, BUILD = 33, told = 0, state = "off" }
+local model = { FILE = "re4coop_models.json", TRY = "re4coop_models_try.json", VERSION = 3, BUILD = 34, told = 0, state = "off" }
 C.model = model
 local faces = { mine = {}, fails = 0 }          -- the interfaces of the game that stand in the case: plates, numbers and cursor
 model.faces = faces
@@ -4816,6 +4878,25 @@ function model.spot(r, c)                       -- where a point of the tray is 
     local k = model.fit.f / -v[3]
     return 1440 + v[1] * k, 540 - v[2] * k
 end
+-- What stands by a thing and looks at the camera. t: its place, or nil only to know where it would be; turned: its front or
+-- its back, as the game has it; more: its size; dx, dy: how far from the middle of the cell the game puts it.
+function model.beside(t, turned, more, r, c, dx, dy)
+    local n, w = data.case, model.fit
+    local v = add(inside(add(add(n.o, n.x, c), n.y, r)), { dx, dy, 0 }, w.s)
+    local k = w.f / -v[3]
+    if t then
+        local p, q = v3(cam.tr:call("get_Position")), v4(cam.tr:call("get_Rotation"))
+        t:call("set_Position", vec3(add(p, turn(q, v))))
+        t:call("set_Rotation", quat(turned and mul(q, turned) or q))
+        t:call("set_LocalScale", Vector3f.new(more * w.s, more * w.s, more * w.s))
+    end
+    return 1440 + v[1] * k, 540 - v[2] * k, k * w.s
+end
+function model.turned(t)                        -- how the game has just turned it, for the camera of player 1: its hand shakes, but it can only be one of two
+    local g = single("chainsaw.CameraSystem"):call("get_MainCamera()")
+    local q = mul(back(v4(g:call("get_Transform"):call("get_Rotation"))), v4(t:call("get_Rotation")))
+    return abs(q[2]) > abs(q[4]) and { 0, 1, 0, 0 } or { 0, 0, 0, 1 }, q
+end
 local function stand(e, r, c, w, h, turned, up) -- a thing on its cells
     local n = data.case
     local mid = add(add(n.o, n.x, c + (w - 1) / 2), n.y, r + (h - 1) / 2)
@@ -5161,7 +5242,7 @@ function faces.flip()                           -- R3: the original ones or the 
     faces.hidden = not faces.hidden
     for _, x in ipairs(f.list) do x.go:call("set_DrawSelf", not faces.hidden) end
     log.info("R3 in the case of player 2: now with the " .. (faces.hidden and "drawn" or "original") .. " plates, numbers and cursor.")
-    return faces.hidden and "Drawn plates" or "Original plates"
+    return faces.hidden and C.tr("Drawn by the mod", "Dibujado por el mod") or C.tr("Original interface", "Interfaz original")
 end
 function faces.report()
     local f = model.rig and model.rig.faces
@@ -5515,9 +5596,9 @@ local function use(e)
         local top = C.p1:call("get_HitPoint"):call("get_DefaultHitPoint")
         if top > full then full = top hp:call("set_DefaultHitPoint", full) end
         say(string.format("item %d raises the limit of both by %d: %d", e.id, more, full))
-    elseif now >= full then sound("no") return hint("Health is full") end
+    elseif now >= full then sound("no") return hint(C.tr("Health is full", "La vida ya está completa")) end
     loot.eat(e.id, min(full - now, g), guid(e.q1, e.q2))
-    if more then hint("Maximum health of both players raised") end
+    if more then hint(C.tr("Maximum health of both players raised", "Subió la vida máxima de los dos jugadores")) end
     bag.hp = nil
 end
 ---- several changes at once: the game tries them on a copy of the case first, and does all of them or none
@@ -5584,7 +5665,7 @@ local function by_hand(x)                       -- if the game does not do it
     for _, m in ipairs(x.need) do loot.give(bag.case, m[1], m[2]) end      -- no room for it: everything as it was
 end
 local function craft(x, e)
-    if not x.ok then sound("no") return hint("Something is missing") end
+    if not x.ok then sound("no") return hint(C.tr("Something is missing", "Falta algo para hacerlo")) end
     local had = carried(x.id)
     local ok, r = pcall(function()
         local o = sdk.create_instance(OPERATION .. "Craft"):add_ref()
@@ -5597,7 +5678,7 @@ local function craft(x, e)
     end
     local n = carried(x.id) - had
     say(string.format("%s item %d (%s), %d%s", r and "made" or "did not make", x.id, name(x.id), n, ok and "" or ", by hand"))
-    if not r then sound("bad") return hint("No room in the case") end
+    if not r then sound("bad") return hint(C.tr("No room in the case", "No hay lugar en el maletín")) end
     C.found = true
     hint(name(x.id) .. " +" .. n)
 end
@@ -5653,7 +5734,8 @@ end
 local USE, EQUIP_IT, UNEQUIP, PARTS, WHEEL, CRAFT, LOOK, DISCARD = 0, 1, 2, 3, 6, 7, 8, 10       -- ItemCommandType
 local WORDS = { [USE] = "Use", [EQUIP_IT] = "Equip", [UNEQUIP] = "Unequip", [PARTS] = "Attach Parts", [WHEEL] = "Set Shortcut", [CRAFT] = "Craft", [LOOK] = "Examine", [DISCARD] = "Discard" }
 local ORDER = { [USE] = 1, [EQUIP_IT] = 2, [UNEQUIP] = 3, [CRAFT] = 4, [PARTS] = 5, [WHEEL] = 6, [LOOK] = 7, [DISCARD] = 8 }
-local WHY = { [USE] = "Health is full", [EQUIP_IT] = "It is broken", [CRAFT] = "No recipe for it yet", [PARTS] = "Nothing in the case goes with it" }
+local WHY = { [USE] = { "Health is full", "La vida ya está completa" }, [EQUIP_IT] = { "It is broken", "Está roto" }, [CRAFT] = { "No recipe for it yet", "Todavía no hay una receta" }, [PARTS] = { "Nothing in the case goes with it", "En el maletín no hay nada que le vaya" } }
+local function why(k) return C.tr(table.unpack(WHY[k] or { "Not now", "Ahora no" })) end
 local COMMANDS = sdk.find_type_definition("chainsaw.ItemCommandEnumExtension")
 local function word(k)
     local key = "option " .. k
@@ -5699,9 +5781,9 @@ local function by_rules(e)                      -- the same, if it does not answ
     return out
 end
 local ACTS = { [USE] = use, [EQUIP_IT] = equip, [UNEQUIP] = unequip,
-    [PARTS] = function(e) local l = fittings(e) if #l > 0 then bag.parts = l else hint(WHY[PARTS]) end end,
+    [PARTS] = function(e) local l = fittings(e) if #l > 0 then bag.parts = l else hint(why(PARTS)) end end,
     [WHEEL] = function(e) bag.wheel = wheel(e) end,
-    [CRAFT] = function(e) local l = recipes(e) if #l > 0 then bag.recipes = l else hint(WHY[CRAFT]) end end,
+    [CRAFT] = function(e) local l = recipes(e) if #l > 0 then bag.recipes = l else hint(why(CRAFT)) end end,
     [LOOK] = function(e) bag.look = { e = e, key = e.key, yaw = 0, pitch = 0, near = 1, at = C.n } end,
     [DISCARD] = function(e) bag.ask = { e = e } end }
 local function options(e, at)                   -- at: the one to start from
@@ -5765,7 +5847,7 @@ local function commit(p, what)                  -- what was done with things in 
         r = bag.body:call("move(System.Guid, chainsaw.InventorySlotType, chainsaw.CsSlotIndex, chainsaw.ItemDirection)", guid(o[2].q1, o[2].q2), 0, index(o[3], o[4]), o[5] and 1 or 0)
         ok = true
     end
-    if ok and r then C.found = what ~= "put" or C.found sound(what) else sound("bad") hint("That cannot be done") end
+    if ok and r then C.found = what ~= "put" or C.found sound(what) else sound("bad") hint(C.tr("That cannot be done", "Eso no se puede hacer")) end
     bag.moves = (bag.moves or 0) + 1
     if bag.moves <= 24 then
         local s = {}
@@ -5777,7 +5859,7 @@ end
 local function put(m)                           -- as in the case of player 1
     local e = m.e
     local ok, other = free(e, bag.r, bag.c, m.w, m.h)
-    if not ok then sound("bad") return hint("It does not fit") end
+    if not ok then sound("bad") return hint(C.tr("It does not fit", "Ahí no entra")) end
     if not other and not bag.plan and e.r == bag.r and e.c == bag.c and e.turned == m.turned then       -- back where it was
         bag.move = nil
         sound("put")
@@ -5821,9 +5903,12 @@ local function go(dx, dy)
     bag.r, bag.c = r, c
 end
 local function back_to(s, k) sound("back") bag.menu = options(s.e, k) end        -- from what an option opened to the options
-local function choose(l, dy)                    -- up and down a list
+local function choose(l, dy)                    -- up and down a list; what cannot be chosen now is passed over, as in the original
     if dy == 0 or #l < 2 then return end
-    l.i, l.since = (l.i - 1 + dy) % #l + 1, nil
+    local i = l.i
+    repeat i = (i - 1 + dy) % #l + 1 until i == l.i or l[i][3] ~= false
+    if i == l.i then return end
+    l.i, l.since = i, nil
     sound("slide")
 end
 local function pick_up(e) bag.move = { e = e, key = e.key, w = e.w, h = e.h, turned = e.turned } end
@@ -5931,7 +6016,7 @@ function bag.input(b, down, x, y, rx, ry)
         choose(m, dy)
         if yes then
             local o = m[m.i]
-            if not o[3] then sound("no") return hint(WHY[o[4]] or "Not now") end
+            if not o[3] then sound("no") return hint(why(o[4])) end
             bag.menu = nil
             if o[4] ~= EQUIP_IT and o[4] ~= UNEQUIP then sound("yes") end
             o[2](m.e)
@@ -6002,11 +6087,55 @@ local function places(w)                        -- the four directions with thei
         end
     end
 end
+local MODE, MENU, CHOICES = "updateMode(chainsaw.gui.commandmenu.CommandMenuMode)", "chainsaw.AcCommandMenuGuiBehavior.DrawMenuParam", "System.Collections.Generic.Dictionary`2<chainsaw.ItemCommandType,System.Boolean>"
+local M_STEP, M_MODE, M_BEFORE, M_SLOT = 0x1E8, 0x1F0, 0x10, 0x14   -- AcCommandMenuGuiBehavior: CurrStep, CurrMode; its _ItemCommandMenuGui: PrevSelectedSlotIndex, CurrSelectedSlotIndex
+local NONE = 0xFFFFFFFF
+local function line_of(b, m)                    -- the option that is chosen. Not with its own function: that one makes controller 1 vibrate
+    local g, to = b:get_field("_ItemCommandMenuGui"), nil
+    local l, was = objects(g:get_field("_CommandGuis")), g:read_dword(M_SLOT)
+    for i, o in ipairs(l) do if o:read_dword(0x10) == m[m.i][4] then to = i - 1 end end         -- ItemCommandGui.CommandType
+    if not to then error("option " .. m[m.i][4] .. " is not in it", 0) end
+    if to == was then return end
+    if l[was + 1] then l[was + 1]:call("unfocus()") end
+    g:write_dword(M_BEFORE, was) g:write_dword(M_SLOT, to)
+    l[to + 1]:call("focus()")
+end
+local function choices(m)                       -- the options of a thing; without them it waits out of sight
+    return function(b, first, t)
+        if first then t.menu, t.left = nil, nil end
+        if not m then
+            if t.menu then t.menu, t.left = nil, C.n end
+            t.idle = true
+            return b:call(MODE, 0)
+        end
+        if t.menu ~= m then
+            local d, p = sdk.create_instance(CHOICES):add_ref(), sdk.create_instance(MENU):add_ref()
+            d:call(".ctor()") p:call(".ctor()")
+            for _, o in ipairs(m) do d:call("Add(chainsaw.ItemCommandType, System.Boolean)", o[4], o[3] and true or false) end
+            if b:read_dword(M_MODE) ~= 0 then b:call(MODE, 0) end
+            t.spot, t.lines, t.side = m.e, #m, C.pane.stand.side(t, m.e)
+            p:write_dword(0x10, 1) p:write_dword(0x14, t.side)
+            p:set_field("Item", m.e.item) p:set_field("Menu", d)
+            b:get_field("_ItemCommandMenuGui"):write_dword(M_SLOT, NONE)         -- so that nothing sounds
+            b:call("drawMenu(" .. MENU .. ")", p)
+            if not t.turned then
+                local q
+                t.turned, q = C.model.turned(t.t)
+                say(string.format("the options look at the camera turned %.3f %.3f %.3f %.3f", q[1], q[2], q[3], q[4]))
+            end
+            t.menu, t.idle, t.paper, t.came = m, nil, p, C.n
+        end
+        line_of(b, m)
+    end
+end
 local function around()
     local p, w, e, kind = C.pane, bag.wheel, bag.move and bag.move.e or under(), bag.move and 24 or 18
     for _, k in ipairs(SUBS) do if bag[k] then kind = GUIDE[k] or nil break end end
     p.show(23, e and e.key or "", caption, function(b) b:call("updateCaption(chainsaw.Item)", e and e.item or nil) end)
     if kind then local f = guide_of(kind) p.show(51, kind, f, f) end
+    local m = bag.menu
+    if m then m.sign = m.sign or C.n end
+    p.show(22, m and m.sign .. " " .. m.i or "", function(b) b:call("setup()") b:write_dword(M_STEP, 1) end, choices(m))
     if not w then return end
     local on = p.show(99, string.format("%d %d %d", w.way, w.k, w.v or 0), function(b) b:call("setup(chainsaw.WeaponShortcutRegistGuiBehavior.OpenParam)", nil) b:write_dword(R_STEP, 1) end, places(w))
     if w.done then
@@ -6126,6 +6255,7 @@ local function list_box(title, n, row, mid, f)  -- a list over the case, with on
 end
 local function over(real, spot)                 -- the options of a thing and what they open
     local mid = real and 432 or 540
+    if bag.menu and C.pane.up(22) then return end
     if bag.menu then
         local a, w, h = bag.menu, 170, 12 + #bag.menu * 38
         imgui.push_font_size(22)
@@ -6189,17 +6319,18 @@ local function over(real, spot)                 -- the options of a thing and wh
     elseif bag.ask then
         local e = bag.ask.e
         box(1240, mid - 60, 400, 120)
-        imgui.push_font_size(22) centered("Discard this item?", 1440, mid - 36) centered(name(e.id), 1440, mid + 6) imgui.pop_font_size()
+        imgui.push_font_size(22) centered(C.tr("Discard this item?", "¿Descartar este objeto?"), 1440, mid - 36) centered(name(e.id), 1440, mid + 6) imgui.pop_font_size()
     end
 end
 local function guide()                          -- what the buttons do now
-    if bag.move then return { { "L1", "Rotate" }, { "X", "Place" }, { "O", "Cancel" } } end
-    if bag.recipes then return { { "X", bag.recipes[bag.recipes.i].time > 0 and "Hold to craft" or "Craft" }, { "O", "Back" } } end
-    if bag.parts then return { { "X", bag.parts[bag.parts.i].on and "Take off" or "Attach" }, { "O", "Back" } } end
-    if bag.wheel then return { { "+", "Choose" }, { "X", "Confirm" }, { "S", "Clear" }, { "O", "Back" } } end
-    if bag.look then return { { "R", "Rotate" }, { "L", "Zoom" }, { "O", "Back" } } end
-    if bag.menu or bag.ask then return { { "X", "Confirm" }, { "O", "Cancel" } } end
-    return { { "L3", "Auto-sort" }, { "S", "Move" }, { "X", "Confirm" }, { "O", "Close" } }
+    local tr, back = C.tr, { "O", C.tr("Back", "Volver") }
+    if bag.move then return { { "L1", tr("Rotate", "Girar") }, { "X", tr("Place", "Poner") }, { "O", tr("Cancel", "Cancelar") } } end
+    if bag.recipes then return { { "X", bag.recipes[bag.recipes.i].time > 0 and tr("Hold to craft", "Mantener para fabricar") or tr("Craft", "Fabricar") }, back } end
+    if bag.parts then return { { "X", bag.parts[bag.parts.i].on and tr("Take off", "Sacar") or tr("Attach", "Poner") }, back } end
+    if bag.wheel then return { { "+", tr("Choose", "Elegir") }, { "X", tr("Confirm", "Confirmar") }, { "S", tr("Clear", "Vaciar") }, back } end
+    if bag.look then return { { "R", tr("Rotate", "Girar") }, { "L", "Zoom" }, back } end
+    if bag.menu or bag.ask then return { { "X", tr("Confirm", "Confirmar") }, { "O", tr("Cancel", "Cancelar") } } end
+    return { { "L3", tr("Auto-sort", "Ordenar") }, { "S", tr("Move", "Mover") }, { "X", tr("Confirm", "Confirmar") }, { "O", tr("Close", "Cerrar") } }
 end
 function bag.draw()
     if not bag.at then return end
@@ -6226,7 +6357,7 @@ function bag.draw()
     local up = real and 20 or 0
     draw.outline_rect(1424, 150 - up, 32, 20, 0xFFD0D0D0) draw.outline_rect(1434, 145 - up, 12, 6, 0xFFD0D0D0) draw.filled_rect(1424, 158 - up, 32, 1, 0xFFD0D0D0)
     draw.filled_rect(1405, 180 - up, 70, 2, 0xFFD0D0D0)
-    imgui.push_font_size(20) centered("ITEMS", 1440, 188 - up) imgui.pop_font_size()
+    imgui.push_font_size(20) centered(C.tr("ITEMS", "OBJETOS"), 1440, 188 - up) imgui.pop_font_size()
     local m, sel = bag.move, not bag.move and under() or nil
     local function frame(r, c, h, w, fill, line)        -- some cells, as they are seen
         local x1, y1 = spot(r, c)
@@ -6318,6 +6449,7 @@ local function lang()                           -- the one of the texts of the g
     if not tongue or C.n - tongue.n > 120 then tongue = { n = C.n, v = SPANISH[sdk.call_native_func(nil, GUI, "get_MessageLanguage")] and "es" or "en" } end
     return tongue.v
 end
+C.lang = lang
 local function kept(name, label, help, more)    -- an option that is only a number or a word in our file
     local x = { label = label, help = help, get = function() return C.set[name] end, set = function(v) C.set[name] = v end }
     for k, v in pairs(more) do x[k] = v end

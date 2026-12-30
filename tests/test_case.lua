@@ -28,7 +28,7 @@ end
 local function array(t) return obj { get_elements = function() return t end } end      -- the game has no get_Count for it
 local function list(t, step)                    -- of objects, or of identifiers
     local l, a = obj { get_Count = #t, get_Item = function(_, i) return t[i + 1] end, get_elements = function() return t end }, obj()
-    l.m[0x10], l.m[0x18], a.m[0x1C] = a.a, #t, #t
+    l.m[0x10], l.m[0x18], a.m[0x1C], l.all = a.a, #t, #t, t
     for i, x in ipairs(t) do if step then a.m[0x10 + i * 16], a.m[0x18 + i * 16] = x[1], x[2] else a.m[0x18 + i * 8] = x.a end end
     return l
 end
@@ -185,14 +185,16 @@ local function instance(t)
             o.m[0x30] = list((c == 5 or c == 6) and { known } or {}).a
         elseif t:find("_Craft$") then assert(b == case and mem[c.m[0x10]] and d == nil) o.recipe = a
         elseif t:find("ItemCombineKey") then o.ids = { a, b } end
-    end, Add = function(_, x) o.list[#o.list + 1] = x end }, t)
+    end, Add = function(_, x, y)
+        if y ~= nil then o.options = o.options or {} o.options[x] = y else o.list[#o.list + 1] = x end       -- a dictionary, or a list
+    end }, t)
     o.list, made[#made + 1] = {}, t
     return o
 end
 ---- what the block takes from the rest of the script
 local watched = 0
 local env = setmetatable({ min = math.min, max = math.max, abs = math.abs, floor = math.floor, IN_HAND = "hand", NEXT_EQUIP = "next", APPLY = 0x28, EQUIP = 0, feel = {},
-    C = { slots = function() return { table.unpack(slots) } end, n = 0, armed = true, play = true, two = { hp = hp }, pad = obj { get_Button = 0 },
+    C = { tr = function(en) return en end, slots = function() return { table.unpack(slots) } end, n = 0, armed = true, play = true, two = { hp = hp }, pad = obj { get_Button = 0 },
         twin = { got = function() return true end, with = function(what, f) watched = watched + 1 f() end },
         pane = { up = function() return false end, show = function() return false end },
         model = { ready = function() return false end, soon = function() return false end, faces = { flip = function() end } },
@@ -307,7 +309,8 @@ drop(slots[#slots]) bag.read()
 ---- healing
 on(0, 8) hp.v = 700 press(X) check(names():find("^Use"), "a herb can be used") press(X) check(hp.v == 1100 and uses[1] == r.it.m[0x18], "that one, and it heals")
 on(5, 9) bag.read() pick "Use" check(hp1.full == 1400 and hp.full == 1400 and hp.v == 1400, "the ones that raise the limit do it for both players")
-local h2 = item(4, 1, 1, 2, 5, 9) bag.read() press(X) check(names():find("^%-Use") and bag.menu[bag.menu.i][1] == "Examine", "with all its health it is not offered: " .. names()) press(UP, X) check(bag.menu and bag.hint == "Health is full", "and it says why") press(O_)
+local h2 = item(4, 1, 1, 2, 5, 9) bag.read() press(X) check(names():find("^%-Use") and bag.menu[bag.menu.i][1] == "Examine", "with all its health it is not offered: " .. names())
+press(UP) check(bag.menu[bag.menu.i][1] == "Discard", "and it is passed over, up") press(DOWN) check(bag.menu[bag.menu.i][1] == "Examine", "and down") bag.menu.i = 1 press(X) check(bag.menu and bag.hint == "Health is full", "if it changes while it is chosen, it says why") press(O_)
 ---- parts of a gun
 local sight = item(9, 1, 1, 1, 6, 4) bag.read() on(3, 5) pick "Attach Parts" check(bag.parts and #bag.parts == 1 and not bag.parts[1].on, "what goes with the gun") show("09_parts") check(written("Red Dot Sight") and written("Attach"), "drawn")
 press(X) check(on_part[sight] == c and bag.parts[1].on, "put on") show("10_parts_on") press(X) check(not on_part[sight] and not bag.parts[1].on, "and taken off") press(X, O_, O_)
@@ -325,7 +328,7 @@ item(3, 9, 2, 1, 0, 3, { most = 50 }) bag.read()
 local drawn, none = false, false
 env.draw.line = function(...) shape("l", ...) end
 env.C.model = { soon = function() return false end, ready = function() return true end, spot = function(r, c) return 1130 + c * 62, 212 + r * 63 end, has = function(k) return not none end,
-    faces = { shown = function() return not drawn end, flip = function() drawn = not drawn return drawn and "Drawn plates" or "Original plates" end } }
+    faces = { shown = function() return not drawn end, flip = function() drawn = not drawn return drawn and "Drawn by the mod" or "Original interface" end } }
 local function count(...) local n = 0 for _, l in ipairs(shapes) do for _, k in ipairs { ... } do if l:sub(1, #k) == k then n = n + 1 end end end return n end
 local function numbers() local n = 0 for _, l in ipairs(shapes) do if l:match("^t\t.*\t%d+$") then n = n + 1 end end return n end
 on(0, 3) show("13_original")
@@ -334,7 +337,7 @@ none = true show("14_flat") check(count("p") == #bag.list and count("l", "c") ==
 pick "Examine" show("15_look_flat") check(count("p") == #bag.list + 1, "and it is what is examined") none = false show("16_look") check(count("p") == 0, "and with it, only the model") press(O_, O_)
 press(SQ) show("17_carry") check(bag.move and count("l", "q") == 0 and bag.fits(), "nor while something is moved") press(O_)
 press(X) show("18_menu") press(O_)
-press(8192) show("19_drawn") check(drawn and count("l") > 0 and numbers() > 0 and bag.hint == "Drawn plates", "R3 brings the drawn ones back") press(8192) check(not drawn and bag.on, "and takes them away")
+press(8192) show("19_drawn") check(drawn and count("l") > 0 and numbers() > 0 and bag.hint == "Drawn by the mod", "R3 brings the drawn ones back") press(8192) check(not drawn and bag.on, "and takes them away")
 ---- and with the panels that go around it as well: they are told what is going on, and what they show is not drawn
 none = false
 local told = {}
@@ -357,8 +360,28 @@ local root = obj { focusSlot = note "slot", decideAnimPlay = note "chosen", isDe
 local four = {} for i = 1, 4 do four[i] = obj() four[i].f._RootPanel = obj() end
 root.f._Slots = list(four)
 panel[99] = obj { setup = note "ready", drawShortcut = note "places", focusDirection = note "way" } panel[99].f._RootGui = root
+panel[22] = obj { setup = note "waits", updateMode = function(o, n) o.m[0x1F0] = n told[#told + 1] = "mode " .. n end, drawMenu = function(o, p)        -- it orders them, makes one line for each and chooses the first
+    local g = o.f._ItemCommandMenuGui
+    assert(p.m[0x10] == 1 and p.f.Item and g.m[0x14] == 0xFFFFFFFF and o.m[0x1F0] == 0)
+    local l = {}
+    for k, on in pairs(p.f.Menu.options) do l[#l + 1] = { k = k, on = on } end
+    table.sort(l, function(a, b) return RANK[a.k] < RANK[b.k] end)
+    for i, x in ipairs(l) do
+        l[i] = obj { focus = function(q) q.lit = true end, unfocus = function(q) q.lit = nil end }
+        l[i].m[0x10], l[i].on = x.k, x.on
+    end
+    l[1].lit, g.m[0x10], g.m[0x14], o.m[0x1F0], g.f._CommandGuis = true, 0xFFFFFFFF, 0, 1, list(l)
+    told[#told + 1] = string.format("%d options of %d, side %d", #l, p.f.Item.id, p.m[0x14])
+end }
+panel[22].m[0x1F0] = 0xFFFFFFFF
+panel[22].f._ItemCommandMenuGui = obj() panel[22].f._ItemCommandMenuGui.m[0x14] = 0
+local function lit()                            -- which ones are chosen there
+    local s = ""
+    for _, o in ipairs(panel[22].f._ItemCommandMenuGui.f._CommandGuis.all) do if o.lit then s = s .. o.m[0x10] .. " " end end
+    return s
+end
 local signs, marked = {}, 0
-env.C.pane = { list = { [99] = { b = panel[99] } }, up = function(k) return signs[k] ~= nil and signs[k].n >= env.C.n - 2 end, marks = function(t, l) t.marks = l marked = #l end,
+env.C.pane = { list = { [99] = { b = panel[99] } }, up = function(k) return signs[k] ~= nil and signs[k].n >= env.C.n - 2 end, marks = function(t, l) t.marks = l marked = #l end, stand = { side = function(t, e) return e.c > 6 and 1 or 0 end },
     show = function(k, sign, before, after)
         local t = signs[k]
         if not t or t.n < env.C.n - 1 then t = {} signs[k] = t before(panel[k], t) end
@@ -366,15 +389,20 @@ env.C.pane = { list = { [99] = { b = panel[99] } }, up = function(k) return sign
         if t.sign ~= sign then local first = t.sign == nil t.sign = sign after(panel[k], first, t) end
         return true
     end }
+env.C.model.turned = function() return { 0, 0, 0, 1 }, { 0, 0, 0, 1 } end
 on(3, 5) wait(1) said()
 on(0, 3) wait(1) check(said() == "caption 3", "what is under the cursor is what the panel of the game tells about")
 for r = 0, ROWS - 1 do for c = 0, COLS - 1 do if not bag.at[r * 100 + c] then on(r, c) end end end
 wait(1) check(said() == "caption nil", "or nothing, over an empty place") wait(5) check(said() == "", "and only when it changes")
 show("20_around") check(not written("Auto-sort") and count("t") <= 3, "nothing of that is drawn: " .. count("t"))
-signs = {} wait(1) check(said() == "hidden true, hidden true, hidden true, hidden true, seen true, mode 0, caption nil, guide 18, guide 18", "opened with the money hidden and the buttons of the case")
-bag.at = {} bag.read() local gun2 = item(1, 1, 3, 2, 5, 0) bag.read() on(5, 0) press(X) check(said() == "caption 1, guide 20", "the options have their own buttons")
+signs = {} wait(1) check(said() == "hidden true, hidden true, hidden true, hidden true, seen true, mode 0, caption nil, guide 18, guide 18, waits, mode 0", "opened with the money hidden and the buttons of the case")
+bag.at = {} bag.read() local gun2 = item(1, 1, 3, 2, 5, 0) bag.read() on(5, 0) press(X) local t = signs[22]
+check(said() == "caption 1, guide 20, 5 options of 1, side 0" and t.spot == bag.menu.e and t.lines == 5 and lit() == "1 ", "the options are the ones of the game: " .. lit())
+show("20_options") check(count("o") <= 2 and not written("Discard") and not written("Equip"), "which are not drawn")
+press(DOWN) check(lit() == "6 " and bag.menu[bag.menu.i][4] == 6 and said() == "" and panel[22].f._ItemCommandMenuGui.m[0x10] == 0, "down: the next one that can be chosen: " .. lit()) press(DOWN) check(lit() == "8 ", "and the next") press(UP, UP) check(lit() == "1 ", "and up")
+press(O_) check(said() == "guide 18, mode 0" and t.menu == nil and t.left == env.C.n and t.idle, "they go away") press(X) check(said() == "guide 20, 5 options of 1, side 0" and t.idle == nil and lit() == "1 ", "and come back")
 for i, o in ipairs(bag.menu) do if o[1] == "Set Shortcut" then bag.menu.i = i end end
-press(X) check(said() == "guide 25, ready nil, places case, way 3 true, slot 3 0 true" and marked == 4, "the panel of the D-pad: what each place has, and which one is chosen")
+press(X) check(said() == "guide 25, mode 0, ready nil, places case, way 3 true, slot 3 0 true" and marked == 4, "the panel of the D-pad: what each place has, and which one is chosen")
 show("21_places") check(count("o") <= 2 and not written("Set Shortcut"), "which is not drawn")
 press(RIGHT) check(said() == "way 1 false, slot 1 0 false", "to the right") press(RIGHT) check(said() == "way 1 false, slot 1 1 false", "the second place") check(panel[99].m[0x1F4] == 0 and panel[99].m[0x1F8] == 1, "as the game keeps it")
 press(X) check(infos[12].m[0x10] == gun2.it.m[0x18] and bag.wheel and bag.wheel.done and said() == "places case, way 1 false, slot 1 1 false, chosen 1 1", "registered, and it is seen there before it closes")
@@ -386,7 +414,7 @@ press(SQ) check(said():find("guide 24"), "moving has its own buttons") press(O_)
 local function stick(...) for _, k in ipairs { ... } do clock = clock + 1 bag.input(k[1], k[2], 0, 0, 0, 0) end bag.input(0, 0, 0, 0, 0, 0) end
 case.sorted, drawn = nil, false
 stick({ 4096, 4096 }, { 4096 | 8192, 8192 }, { 8192, 0 }) check(not case.sorted and not drawn, "both sticks do nothing here")
-stick({ 8192, 8192 }) check(drawn and env.C.pane.hidden == nil and bag.hint == "Drawn plates", "the right one changes to the drawn ones") stick({ 8192, 8192 }) stick({ 4096, 4096 }) check(case.sorted and not drawn, "the left one sorts")
+stick({ 8192, 8192 }) check(drawn and env.C.pane.hidden == nil and bag.hint == "Drawn by the mod", "the right one changes to the drawn ones") stick({ 8192, 8192 }) stick({ 4096, 4096 }) check(case.sorted and not drawn, "the left one sorts")
 ---- closing
 press(O_) check(not bag.on, "closes") env.C.n = env.C.n + 1 bag.step() check(not bag.mute, "and gives the buttons back")
 hp.v = 1100 bag.open() check(bag.on, "opens again") hp.v = 900 bag.step() check(not bag.on, "a wound closes it")
