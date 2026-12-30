@@ -16,6 +16,7 @@ O.read_dword, O.read_byte = O.read_qword, O.read_qword
 function O:write_qword(i, v) self.m[i] = v end
 O.write_dword = O.write_qword
 function O:set_field(k, v) self.f[k] = v end
+function O:get_field(k) return self.f[k] end
 function O:get_elements() return self.calls.get_elements(self) end
 function O:add_ref() return self end
 function O:call(n, ...)
@@ -193,10 +194,12 @@ local watched = 0
 local env = setmetatable({ min = math.min, max = math.max, abs = math.abs, floor = math.floor, IN_HAND = "hand", NEXT_EQUIP = "next", APPLY = 0x28, EQUIP = 0, feel = {},
     C = { slots = function() return { table.unpack(slots) } end, n = 0, armed = true, play = true, two = { hp = hp }, pad = obj { get_Button = 0 },
         twin = { got = function() return true end, with = function(what, f) watched = watched + 1 f() end },
+        pane = { up = function() return false end, show = function() return false end },
         model = { ready = function() return false end, soon = function() return false end, faces = { flip = function() end } },
         p1 = obj { get_HitPoint = function() return hp1 end, get_HeadUpdater = function() return obj { get_UniqueInventoryController = "keys", addMaxHitPoint = function(_, n) hp1.full = hp1.full + n end } end },
         p2 = obj { get_HeadUpdater = function() return obj { requestEquipInventory = function() asked = asked + 1 if quick then hand = slot_weapon() end end, requestWeaponEquip = function() guns, hand = guns + 1, slot_weapon() end,
             get_Equipment = function() return obj { get_EquipWeaponID = function() return hand end, requestEquipBareHand = function(_, a, b) assert(a == false and b == false) bare, hand = bare + 1, 5600 end } end } end } },
+    ring = { field = function(o, ...) for _, n in ipairs { ... } do o = o and o:get_field(n) end return o end },
     cam = { on = true }, contents = function() return body end, entry = function(b, l, i) return i == 0 and b[l] or nil end,
     node = function(o, i) return mem[o:read_qword(i)] end, single = function(n) return SINGLES[n] end,
     loot = { case = function() return case end, name = function() return "Item" end, note = function() end, KIND = { call = function(_, _, id) return KINDS[id] end },
@@ -332,6 +335,59 @@ pick "Examine" show("15_look_flat") check(count("p") == #bag.list + 1, "and it i
 press(SQ) show("17_carry") check(bag.move and count("l", "q") == 0 and bag.fits(), "nor while something is moved") press(O_)
 press(X) show("18_menu") press(O_)
 press(8192) show("19_drawn") check(drawn and count("l") > 0 and numbers() > 0 and bag.hint == "Drawn plates", "R3 brings the drawn ones back") press(8192) check(not drawn and bag.on, "and takes them away")
+---- and with the panels that go around it as well: they are told what is going on, and what they show is not drawn
+none = false
+local told = {}
+local function note(k)                          -- what each call was given, in words
+    return function(_, ...)
+        local s = k
+        for i = 1, select("#", ...) do local v = select(i, ...) s = s .. " " .. tostring(type(v) == "table" and (v.id or v.f.InventoryController and "case" or v.m[0x10]) or v) end
+        told[#told + 1] = s
+    end
+end
+local function said() local x = table.concat(told, ", ") told = {} return x end
+local panel = {}
+panel[23] = obj { setMode = note "mode", updateCaption = note "caption" }
+local money, mode = obj { set_ForceInvisible = note "hidden" }, obj { set_Visible = note "seen" }
+panel[23].f = { _MoneyPanel = money, _SpinelPanel = money, _Ticket00InfoGui = obj(), _Ticket01InfoGui = obj(), _ModePanel = mode }
+panel[23].f._Ticket00InfoGui.f._RootPanel, panel[23].f._Ticket01InfoGui.f._RootPanel = money, money
+panel[51] = obj { setup = note "guide" } panel[51].f._OpenParam = obj()
+local over = false
+local root = obj { focusSlot = note "slot", decideAnimPlay = note "chosen", isDecideAnimPlayEnd = function() return over end }
+local four = {} for i = 1, 4 do four[i] = obj() four[i].f._RootPanel = obj() end
+root.f._Slots = list(four)
+panel[99] = obj { setup = note "ready", drawShortcut = note "places", focusDirection = note "way" } panel[99].f._RootGui = root
+local signs, marked = {}, 0
+env.C.pane = { list = { [99] = { b = panel[99] } }, up = function(k) return signs[k] ~= nil and signs[k].n >= env.C.n - 2 end, marks = function(t, l) t.marks = l marked = #l end,
+    show = function(k, sign, before, after)
+        local t = signs[k]
+        if not t or t.n < env.C.n - 1 then t = {} signs[k] = t before(panel[k], t) end
+        t.n = env.C.n
+        if t.sign ~= sign then local first = t.sign == nil t.sign = sign after(panel[k], first, t) end
+        return true
+    end }
+on(3, 5) wait(1) said()
+on(0, 3) wait(1) check(said() == "caption 3", "what is under the cursor is what the panel of the game tells about")
+for r = 0, ROWS - 1 do for c = 0, COLS - 1 do if not bag.at[r * 100 + c] then on(r, c) end end end
+wait(1) check(said() == "caption nil", "or nothing, over an empty place") wait(5) check(said() == "", "and only when it changes")
+show("20_around") check(not written("Auto-sort") and count("t") <= 3, "nothing of that is drawn: " .. count("t"))
+signs = {} wait(1) check(said() == "hidden true, hidden true, hidden true, hidden true, seen true, mode 0, caption nil, guide 18, guide 18", "opened with the money hidden and the buttons of the case")
+bag.at = {} bag.read() local gun2 = item(1, 1, 3, 2, 5, 0) bag.read() on(5, 0) press(X) check(said() == "caption 1, guide 20", "the options have their own buttons")
+for i, o in ipairs(bag.menu) do if o[1] == "Set Shortcut" then bag.menu.i = i end end
+press(X) check(said() == "guide 25, ready nil, places case, way 3 true, slot 3 0 true" and marked == 4, "the panel of the D-pad: what each place has, and which one is chosen")
+show("21_places") check(count("o") <= 2 and not written("Set Shortcut"), "which is not drawn")
+press(RIGHT) check(said() == "way 1 false, slot 1 0 false", "to the right") press(RIGHT) check(said() == "way 1 false, slot 1 1 false", "the second place") check(panel[99].m[0x1F4] == 0 and panel[99].m[0x1F8] == 1, "as the game keeps it")
+press(X) check(infos[12].m[0x10] == gun2.it.m[0x18] and bag.wheel and bag.wheel.done and said() == "places case, way 1 false, slot 1 1 false, chosen 1 1", "registered, and it is seen there before it closes")
+press(LEFT, O_) check(bag.wheel and bag.wheel.way == 1 and not bag.menu, "meanwhile the buttons do nothing") over = true wait(6) check(not bag.wheel and bag.on, "and it closes by itself")
+said() wait(1) check(said() == "" and signs[99].n < env.C.n, "back to the case")
+on(5, 0) press(X) for i, o in ipairs(bag.menu) do if o[1] == "Set Shortcut" then bag.menu.i = i end end press(X) said() press(SQ) check(infos[12].m[0x10] == 0 and said() == "places case, way 1 false, slot 1 1 false", "cleared, and it is seen") press(O_, O_)
+press(SQ) check(said():find("guide 24"), "moving has its own buttons") press(O_)
+---- the sticks: one of them when it is let go, and nothing with both, which is for the menu of the co-op
+local function stick(...) for _, k in ipairs { ... } do clock = clock + 1 bag.input(k[1], k[2], 0, 0, 0, 0) end bag.input(0, 0, 0, 0, 0, 0) end
+case.sorted, drawn = nil, false
+stick({ 4096, 4096 }, { 4096 | 8192, 8192 }, { 8192, 0 }) check(not case.sorted and not drawn, "both sticks do nothing here")
+stick({ 8192, 8192 }) check(drawn and env.C.pane.hidden == nil and bag.hint == "Drawn plates", "the right one changes to the drawn ones") stick({ 8192, 8192 }) stick({ 4096, 4096 }) check(case.sorted and not drawn, "the left one sorts")
+---- closing
 press(O_) check(not bag.on, "closes") env.C.n = env.C.n + 1 bag.step() check(not bag.mute, "and gives the buttons back")
 hp.v = 1100 bag.open() check(bag.on, "opens again") hp.v = 900 bag.step() check(not bag.on, "a wound closes it")
 env.C.two.down = 5 env.C.n = env.C.n + 99 bag.step() bag.open() check(not bag.on, "not while down")

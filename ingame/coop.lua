@@ -1532,6 +1532,13 @@ local function shape(h, on)                     -- corrects the tables of one in
     end
     if touched then dirty(v, 400) hud.fixed = (hud.fixed or 0) + 1 end
 end
+function hud.fit(g, k)                          -- one made here, meant for the whole screen: it keeps this height, and is corrected on every frame
+    local a = addr(g)
+    local h = hud.list[a]
+    if not h then h = { g = hold(g) } hud.list[a] = h end
+    if h.k ~= k then shape(h, false) h.k, h.quick = k, true end
+    shape(h, true)
+end
 -- Icons placed on top of things in the world do not use the tables. Their panel is scaled around its own position.
 local PANEL = 0xB0                              -- GuiBehaviorBase._ControlPanel
 local LOOSE = { "chainsaw.FloatIconGuiBehavior", "chainsaw.ReticleGuiBehavior" }
@@ -3560,8 +3567,9 @@ local function make(k)
     end)
     twin.making = nil
     if not ok then error(e, 0) end
-    twin.list[k] = t
+    return t
 end
+twin.make = make
 local function panels(t, f)                     -- the panels a controller has made
     local l = node(t.c, twin.POOL)
     local items = l and node(l, 0x10)
@@ -3572,6 +3580,7 @@ local function panels(t, f)                     -- the panels a controller has m
         if go then f(go) end
     end
 end
+twin.panels = panels
 local function attend(t)                        -- finds the new panels and keeps them all on the output of camera 2
     panels(t, function(go)
         local a = addr(go)
@@ -3653,7 +3662,7 @@ function twin.step()                            -- every frame, before the camer
         twin.i = twin.i + 1
         local k = twin.KINDS[twin.i]
         if k then
-            if twin.game:call("ContainsKey(chainsaw.GuiType)", k) == true then try("second interface", make, k) else say(twin.NAMES[k] .. ": not in the table") end
+            if twin.game:call("ContainsKey(chainsaw.GuiType)", k) == true then twin.list[k] = try("second interface", make, k) else say(twin.NAMES[k] .. ": not in the table") end
             if twin.list[k] and not twin.probe then twin.probe = twin.list[k].go end
             return
         end
@@ -3992,6 +4001,202 @@ function twin.report()
     for _, k in ipairs(twin.KINDS) do local t = twin.seen[k] and on or off t[#t + 1] = twin.NAMES[k] end
     log.info(string.format("second interface: %s; in use: %s; not seen yet: %s", twin.off and "left out" or twin.state, table.concat(on, ", "), table.concat(off, ", ")))
     log.info(string.format("reticle of player 2: asked for %d times, state already cleared %d, kept on %d, closed %d", twin.asks or 0, twin.lost or 0, twin.held or 0, twin.gone or 0))
+end
+end)()
+---------------------------------------------------------------- around the case: more panels of the game, for player 2
+-- Around its case the game shows panels of its own: what a thing is, what the buttons do, the places of the D-pad. One
+-- more of each is made here for player 2, on the output of its camera. They are opened, told and closed from here, with
+-- the same calls that the game makes, which does not know about them. What is drawn here stays until the original is on
+-- the screen, and comes back if it fails.
+;(function()
+local twin = C.twin
+local pane = { list = {}, fails = {}, good = {}, logged = 0, KINDS = { 23, 51, 99 } }
+C.pane = pane
+pane.FILE, pane.VERSION = "re4coop_panels.json", 1
+local NAMES = { [23] = "name and description", [51] = "buttons", [99] = "register shortcut" }      -- GuiType
+for k, n in pairs(NAMES) do twin.NAMES[k] = n end
+local PHASE, SETUP, SEGMENT, CONTROL = twin.PHASE, 0x70, 0x7C, 0xB0         -- GuiBehaviorBase: Phase, IsSetupped, GuiSegmentOrder, _ControlPanel
+local TALL = 0.91                               -- of its height on the whole screen: as much smaller as the case
+local function say(s) pane.logged = pane.logged + 1 if pane.logged <= 150 then log.info("panels of the case: " .. s) end end
+-- If the game closes by itself while they are being set up, the note is still there the next time. Then they are tried one
+-- by one, and the one that does it is left out.
+local note = json.load_file(pane.FILE)
+if type(note) ~= "table" or note.version ~= pane.VERSION or type(note.strikes) ~= "table" then note = { version = pane.VERSION, strikes = {} } end
+local function save() json.dump_file(pane.FILE, note) end
+if type(note.trying) == "string" then
+    local s = note.trying
+    local one = not s:find(" ")
+    if one then note.strikes[s] = (note.strikes[s] or 0) + 1 pane.skip = s end
+    note.careful, note.trying = true, nil
+    save()
+    log.info("@" .. (one and "One of the original panels of the case is left out this time: the game closed while it was in use." or "The original panels of the case are tried one by one: the game closed while they were in use."))
+end
+local function usable(k)
+    local s = tostring(k)
+    return twin.state == "on" and not twin.risk and pane.skip ~= s and (note.strikes[s] or 0) < 2 and (pane.fails[k] or 0) < 3 and C.model.usable()
+end
+local function drop(k)
+    local t = pane.list[k]
+    pane.list[k] = nil
+    if t then try("panel", function() if t.go:call("get_Valid") == true then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, t.go) end end) end
+end
+local function fail(k, e)
+    pane.fails[k] = (pane.fails[k] or 0) + 1
+    say(NAMES[k] .. ": " .. tostring(e))
+    if pane.fails[k] >= 3 and pane.note then pane.note.set[k] = nil end
+    drop(k)
+end
+local function good(k)                          -- it has been on the screen and nothing happened
+    if pane.good[k] then return end
+    pane.good[k] = true
+    note.strikes[tostring(k)] = nil
+    say(NAMES[k] .. " of the game in use for player 2")
+    if pane.note then pane.note.set[k] = nil end
+end
+local function noted()                          -- the note of those that have not been seen working since the game was started
+    local bag = C.bag
+    if not pane.note then
+        if not bag.on then return end
+        local set, s = {}, nil
+        for _, k in ipairs(pane.KINDS) do
+            if usable(k) and not pane.good[k] then
+                set[k], s = true, s and s .. " " .. k or tostring(k)
+                if note.careful then break end
+            end
+        end
+        if not s then return end
+        note.trying = s
+        save()
+        pane.note = { at = C.n, set = set }
+    elseif next(pane.note.set) == nil or not bag.on and C.n - (bag.closed or 0) > 90 then
+        note.trying, pane.note = nil, nil
+        save()
+    end
+end
+local function look(t)                          -- its panel, once the game has set it up
+    twin.panels(t, function(go)
+        if t.b then return end
+        local g, b, all = comp(go, "via.gui.GUI"), nil, go:call("get_Components")
+        for _, x in ipairs(all and all:get_elements() or {}) do if x:get_type_definition():is_a("chainsaw.GuiBehaviorBase") then b = x end end
+        if not g or not b or b:read_byte(SETUP) == 0 or not node(b, CONTROL) then return end
+        t.b, t.g = hold(b), hold(g)
+        say(string.format("%s: %s, ready %s, segment %d, phase %d, after %d frames", NAMES[t.k], b:get_type_definition():get_full_name(), tostring(g:call("get_Ready")), b:read_dword(SEGMENT), b:read_dword(PHASE), C.n - t.at))
+    end)
+end
+function pane.marks(t, panels)                  -- what tells where these are: their pictures
+    t.marks = {}
+    for _, p in ipairs(panels) do
+        local n, left = 0, 60
+        local function walk(o, deep)
+            local c = o:call("get_Child")
+            while c and left > 0 and n < 6 do
+                left = left - 1
+                local d = c:get_type_definition()
+                if d:is_a("via.gui.Texture") then n = n + 1 t.marks[#t.marks + 1] = hold(c)
+                elseif deep < 5 and d:is_a("via.gui.Control") then walk(c, deep + 1) end
+                c = c:call("get_Next")
+            end
+        end
+        walk(p, 1)
+    end
+end
+-- What is not in the middle of the whole screen would be out of the half: the places are looked for and brought there.
+local function middle(t)
+    local k, x0, x1, y0, y1 = t.tall or TALL, 1e9, -1e9, 1e9, -1e9
+    for _, o in ipairs(t.marks) do
+        local x, y, w, h = ring.middle(o)
+        if x == x and y == y and abs(x) < 1e5 and abs(y) < 1e5 then
+            local p = o:call("get_GlobalPosition")
+            x, y = p.x + (x - p.x) * 2 * k, p.y + (y - p.y) * k      -- its size does not know about the correction
+            x0, x1, y0, y1 = min(x0, x - w * k), max(x1, x + w * k), min(y0, y - h * k / 2), max(y1, y + h * k / 2)
+        end
+    end
+    if x1 < x0 then return end
+    local far, wide = 960 - (x0 + x1) / 2, x1 - x0
+    t.told = (t.told or 0) + 1
+    if t.told <= 6 then say(string.format("%s: from %.0f to %.0f of 1920, from %.0f to %.0f of 1080, size kept %.2f", NAMES[t.k], x0, x1, y0, y1, k)) end
+    if wide > 1880 and not t.tall then t.tall = TALL * 1860 / wide return end
+    if abs(far) < 20 or abs(far) > 2000 then return end
+    local c = node(t.b, CONTROL)
+    local p = c:call("get_Position")
+    c:call("set_Position", Vector3f.new(p.x + far / (2 * k), p.y, p.z))
+end
+local function attend(k, t)
+    if t.go:call("get_Valid") ~= true then pane.list[k] = nil return end
+    if not t.b then
+        if C.n - t.at < 4 then return end
+        look(t)
+        if not t.b and C.n - t.at > 240 then error("it does not wake up", 0) end
+        return
+    end
+    twin.with(NAMES[k], t.c.call, t.c, "updateProcess()")
+    if t.g:call("get_RenderOutputID") ~= 2 then t.g:call("set_RenderOutputID", 2) end
+    local phase, want = t.b:read_dword(PHASE), C.n - (t.asked or -10) <= 1
+    if phase ~= t.phase then
+        t.phase = phase
+        if (t.opens or 0) <= 3 then say(string.format("%s: phase %d, %d frames after it was opened, ready %s, drawn %s", NAMES[k], phase, C.n - (t.since or C.n), tostring(t.g:call("get_Ready")), tostring(t.g:call("get_GameObject"):call("get_DrawSelf")))) end
+    end
+    if phase < 5 then
+        hud.fit(t.g, t.tall or TALL)
+        if want then
+            t.shown = (t.shown or 0) + 1
+            if t.shown == 120 then good(k) end
+            local n = C.n - t.since
+            if t.marks and n > 1 and (n < 30 and n % 4 == 0 or n % 60 == 0) then middle(t) end
+        elseif C.n - (t.asked_out or -60) > 30 then t.asked_out = C.n t.b:call("close(System.Boolean)", false) end
+    elseif phase == 6 and (t.shown or 0) > 10 then good(k) end
+end
+function pane.step()                            -- every frame
+    if twin.state ~= "on" then
+        for k in pairs(pane.list) do drop(k) end
+        if pane.note and not C.bag.on then noted() end
+        return
+    end
+    noted()
+    for _, k in ipairs(pane.KINDS) do
+        local t = pane.list[k]
+        if t then
+            local ok, e = pcall(attend, k, t)
+            if not ok then fail(k, e) end
+        elseif C.bag.on and usable(k) and C.n - (pane.made or 0) >= 3 and (pane.good[k] or pane.note and pane.note.set[k] and C.n - pane.note.at >= 45) then
+            pane.made = C.n
+            local ok, e = pcall(function() return twin.game:call("ContainsKey(chainsaw.GuiType)", k) == true and twin.make(k) or nil end)
+            if ok and e then pane.list[k] = e else pane.fails[k] = 2 fail(k, ok and "the game has none" or e) end
+        end
+    end
+end
+-- Asked for in every frame in which it is wanted; it closes by itself afterwards. `before` gets it ready to be opened and
+-- `after` tells it what to show, whenever the sign is another one.
+function pane.show(k, sign, before, after)
+    local t = pane.list[k]
+    if not t or not t.b or pane.hidden or not usable(k) or not C.model.ready() then return false end
+    local ok, e = pcall(function()
+        t.asked = C.n
+        if t.b:read_dword(PHASE) >= 5 then
+            before(t.b, t)
+            t.b:call("open()")
+            t.sign, t.since, t.opens, t.phase = nil, C.n, (t.opens or 0) + 1, nil
+        end
+        if t.sign ~= sign then
+            local first = t.sign == nil
+            t.sign = sign
+            after(t.b, first, t)
+        end
+    end)
+    if not ok then fail(k, e) end
+    return ok
+end
+function pane.up(k)                             -- it is on the screen, or will be in a moment: nothing has to be drawn here
+    local t = pane.list[k]
+    return t ~= nil and t.b ~= nil and C.n - (t.asked or -10) <= 2 and (t.phase == 2 or C.n - (t.since or 0) < 90)
+end
+function pane.report()
+    local out = {}
+    for _, k in ipairs(pane.KINDS) do
+        local t, s = pane.list[k], tostring(k)
+        out[#out + 1] = string.format("%s %s, opened %d times", NAMES[k], pane.skip == s and "left out this time" or (note.strikes[s] or 0) >= 2 and "left out" or (pane.fails[k] or 0) >= 3 and "failed" or not t and "not made" or not t.b and "waiting" or t.phase == 2 and "on" or "off", t and t.opens or 0)
+    end
+    return table.concat(out, "; ")
 end
 end)()
 
@@ -5256,6 +5461,7 @@ function bag.step()
         elseif C.n % 10 == 0 and not bag.read() then bag.close("it cannot be read") end
         bag.hp = hp
         if bag.later and C.n >= bag.later.at then local f = bag.later.f bag.later = nil try("case of player 2", f) end
+        if bag.on and bag.around then try("panels of the case", bag.around) end
     elseif bag.mute and (not C.pad or (C.pad:call("get_Button") or 0) & 0xFFFF == 0 or C.n - (bag.closed or 0) > 60) then bag.mute = nil end      -- the press that closed it is not for the game
 end
 ---- what can be done
@@ -5678,7 +5884,13 @@ function bag.input(b, down, x, y, rx, ry)
     end
     bag.dir = d
     local yes, no = down & X ~= 0, down & O ~= 0
-    if down & R3 ~= 0 and not bag.look then local s = C.model.faces.flip() if s then hint(s) end end
+    local stick                                 -- one of the two, when it is let go: both together are for the menu
+    if down & (L3 | R3) ~= 0 then bag.stick = b & (L3 | R3) if bag.stick == L3 | R3 then bag.stick = nil end end
+    if bag.stick and b & (L3 | R3) == 0 then stick, bag.stick, down = bag.stick, nil, down | bag.stick << 32 end
+    if stick == R3 and not bag.look then
+        local s = C.model.faces.flip()
+        if s then C.pane.hidden = C.model.faces.hidden hint(s) end
+    end
     if down ~= 0 then                           -- what is in the case may have changed since: never act on what was there before
         if not bag.read() then return bag.close("it cannot be read") end
         for _, k in ipairs(SUBS) do
@@ -5713,16 +5925,18 @@ function bag.input(b, down, x, y, rx, ry)
     end
     if bag.wheel then
         local w = bag.wheel
+        if w.done then return end               -- it closes by itself
         if fresh and DIRECTIONS[d] then
             if DIRECTIONS[d] == w.way then w.k = w.k == 0 and 2 or 0 else w.way, w.k = DIRECTIONS[d], 0 end
             sound("slide")
         end
         if yes then
-            bag.wheel = nil
             register(w)
+            if C.pane.up(99) then w.done, w.v = C.n, (w.v or 0) + 1 else bag.wheel = nil end
             bag.read()
         elseif down & SQ ~= 0 and place_of(w.way, w.k) then
             bag.case:call("unregist(chainsaw.EquipType, chainsaw.ShortcutType, chainsaw.ShortcutDirection)", 0, w.k, w.way)
+            w.v = (w.v or 0) + 1
             sound("off")
         elseif no then bag.wheel = nil back_to(w, WHEEL) end
         return
@@ -5788,9 +6002,65 @@ function bag.input(b, down, x, y, rx, ry)
     local e = under()
     if yes and e then sound("yes") bag.menu = options(e)
     elseif down & SQ ~= 0 and e then sound("hold") bag.r, bag.c = e.r, e.c pick_up(e)
-    elseif down & L3 ~= 0 then bag.case:call("sort()") sound("put") bag.read() say("sorted")
+    elseif stick == L3 then bag.case:call("sort()") sound("put") bag.read() say("sorted")
     elseif no or down & TRI ~= 0 then sound("back") bag.close("by its player") end
 end
+---- the panels of the game around it: they are told what is going on
+local GUIDE = { menu = 20, parts = 20, recipes = 22, wheel = 25, ask = 3 }       -- GuideButtonType; moving 24, nothing open 18
+local R_STEP, R_BEFORE, R_SLOT = 0x1E8, 0x1F4, 0x1F8        -- WeaponShortcutRegistGuiBehavior: CurrStep, PrevFocusSlot, CurrFocusSlot
+local PLACE = "(chainsaw.ShortcutDirection, chainsaw.gui.ShortcutSlotGuiKind)"
+local function caption(b)                       -- only what a thing is: the money and the rest are for player 1
+    for _, o in ipairs({ b:get_field("_MoneyPanel") or false, b:get_field("_SpinelPanel") or false, ring.field(b, "_Ticket00InfoGui", "_RootPanel") or false, ring.field(b, "_Ticket01InfoGui", "_RootPanel") or false }) do
+        if o then o:call("set_ForceInvisible", true) end
+    end
+    local m = b:get_field("_ModePanel")
+    if m then m:call("set_Visible(System.Boolean)", true) end
+    b:call("setMode(chainsaw.AcHudGuiBehavior.ModeState)", 0)
+end
+local function guide_of(kind)
+    return function(b)
+        local p = b:get_field("_OpenParam")
+        p:write_dword(0x10, kind)
+        b:call("setup(chainsaw.GeneralGuideGuiBehavior.OpenParam)", p)
+    end
+end
+local function places(w)                        -- the four directions with their two places each
+    return function(b, first, t)
+        local root, k = b:get_field("_RootGui"), w.k == 2 and 1 or 0
+        if first or t.v ~= w.v then             -- what each one has
+            t.v = w.v
+            local d = bag.drawn or sdk.create_instance("chainsaw.WeaponShortcutRegistGuiBehavior.DrawParam2"):add_ref()
+            bag.drawn = d
+            d:set_field("InventoryController", bag.case)
+            b:call("drawShortcut(chainsaw.WeaponShortcutRegistGuiBehavior.DrawParam2)", d)
+            d:set_field("InventoryController", nil)
+        end
+        b:call("focusDirection(chainsaw.ShortcutDirection, System.Boolean)", w.way, first)
+        local was = b:read_dword(R_SLOT)        -- not with its own function: that one makes controller 1 vibrate
+        if was ~= k then b:write_dword(R_BEFORE, was) b:write_dword(R_SLOT, k) end
+        root:call("focusSlot(chainsaw.ShortcutDirection, chainsaw.gui.ShortcutSlotGuiKind, System.Boolean)", w.way, k, first)
+        if w.done and not w.played then w.played = true root:call("decideAnimPlay" .. PLACE, w.way, k) end
+        if first and not t.marks then
+            local list = {}
+            for _, o in ipairs(objects(root:get_field("_Slots"))) do local r = o:get_field("_RootPanel") if r then list[#list + 1] = r end end
+            C.pane.marks(t, list)
+        end
+    end
+end
+local function around()
+    local p, w, e, kind = C.pane, bag.wheel, bag.move and bag.move.e or under(), bag.move and 24 or 18
+    for _, k in ipairs(SUBS) do if bag[k] then kind = GUIDE[k] or nil break end end
+    p.show(23, e and e.key or "", caption, function(b) b:call("updateCaption(chainsaw.Item)", e and e.item or nil) end)
+    if kind then local f = guide_of(kind) p.show(51, kind, f, f) end
+    if not w then return end
+    local on = p.show(99, string.format("%d %d %d", w.way, w.k, w.v or 0), function(b) b:call("setup(chainsaw.WeaponShortcutRegistGuiBehavior.OpenParam)", nil) b:write_dword(R_STEP, 1) end, places(w))
+    if w.done then
+        local n = C.n - w.done
+        local root = on and n > 4 and p.list[99].b:get_field("_RootGui")
+        if not on or n > 60 or root and root:call("isDecideAnimPlayEnd" .. PLACE, w.way, w.k == 2 and 1 or 0) == true then bag.wheel = nil end
+    end
+end
+bag.around = around
 ---- how it looks
 local function picture(o, id, gun)              -- the pictures of the case; the ones of the panel if those are not loaded
     for _, m in ipairs({ "setItemIcon_uvs0100(via.gui.Texture, chainsaw.ItemID)", gun and "setItemIcon_uvs2030" or false, "setItemIcon_uvs3501" }) do
@@ -5945,6 +6215,7 @@ local function over(real, spot)                 -- the options of a thing and wh
             imgui.pop_font_size()
         end)
     elseif bag.wheel then
+        if C.pane.up(99) then return end
         local w = bag.wheel
         box(1140, mid - 250, 600, 500, word(WHEEL))
         draw.filled_rect(1440 - 30, mid + 22 - 10, 60, 20, 0xFF50585A) draw.filled_rect(1440 - 10, mid + 22 - 30, 20, 60, 0xFF50585A)
@@ -6054,7 +6325,7 @@ function bag.draw()
         if not faces then frame(bag.r, bag.c, m.h, m.w, bag.fits() and 0x4060C060 or 0x603030D0) end
     elseif not sel and not faces then if real then frame(bag.r, bag.c, 1, 1, 0x20FFFFFF, WHITE) else draw.outline_rect(gx + bag.c * s + 1, gy + bag.r * s + 1, s - 1, s - 1, WHITE) end end
     local e, y = m and m.e or sel, real and 764 or gy + gh + 72
-    if e then
+    if e and not C.pane.up(23) then
         imgui.push_font_size(26) centered(name(e.id), 1440, y) imgui.pop_font_size()
         imgui.push_font_size(19)
         for i, l in ipairs(lines(text_of(e.id, "getCaptionMsgID"), 620)) do if i <= (real and 3 or 5) then draw.text(l, 1440 - width(l) / 2, y + 17 + i * 25, 0xFFC0C0C0) end end
@@ -6064,7 +6335,7 @@ function bag.draw()
         imgui.push_font_size(22) centered(bag.hint, 1440, real and 728 or 976) imgui.pop_font_size()
     end
     over(real, spot)
-    keys(real and 997 or 1022, table.unpack(guide()))
+    if not C.pane.up(51) then keys(real and 997 or 1022, table.unpack(guide())) end
 end
 function bag.report()
     local bad = 0
@@ -6198,6 +6469,7 @@ local function report()
     try("light", light)
     try("fog", C.fog.report)
     try("inventory of player 2", C.bag.report)
+    if C.bag.n > 0 then log.info("panels of the case: " .. C.pane.report()) end
     try("models of the case", C.model.report)
     local cm = manager()
     local list = cm:call("get_PlayerContextList")
@@ -6275,6 +6547,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("icons of player 2", C.twin.settle)
     try("case of the game", C.study.step)
     try("inventory of player 2", C.bag.step)
+    try("panels of the case", C.pane.step)
     try("fog", C.fog.step)
 end)
 local function half_two()                      -- what is drawn for player 2
