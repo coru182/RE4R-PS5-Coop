@@ -210,7 +210,7 @@ local eye2 = thing("camera 2", nil, V(-20, 1.7, 8), axis(0.1, 1, 0, -130))
 local FOV = 37.6929
 local blur = obj("via.render.DepthOfField", { get_Enabled = function(o) return o.on end, set_Enabled = function(o, v) o.on = v end, get_Valid = true }) blur.on = true
 local env = { min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, sin = math.sin, cos = math.cos, addr = function(o) return o and o.a or 0 end, hold = function(o) return o end,
-    C = { tr = function(en) return en end, n = 0, BODY = 0xA0, slots = function(b) local t = {} for i, x in ipairs(b.of) do t[i] = x.slot end return t end, p1 = player(items1), p2 = player(items2), armed = true, play = true, back = 2,
+    C = { tr = function(en) return en end, n = 0, BODY = 0xA0, slots = function(b) local t = {} for i, x in ipairs(b.of) do t[i] = x.slot end return t end, p1 = player(items1), p2 = player(items2), two = {}, armed = true, play = true, back = 2,
         settings = function(d)
             local out = {}
             if d:get_full_name() == "via.gui.GUI" then for _, k in ipairs({ "SoftParticleDist", "Segment" }) do
@@ -246,6 +246,7 @@ local bag = { on = false, rows = ROWS, cols = COLS, list = {}, closed = 0, r = 0
 function bag.under() for _, e in ipairs(bag.list) do if bag.r >= e.r and bag.r < e.r + e.h and bag.c >= e.c and bag.c < e.c + e.w then return e end end end
 function bag.fits() return bag.good ~= false end
 for i, x in ipairs(items2) do bag.list[i] = x.e end
+function bag.read() bag.reads = (bag.reads or 0) + 1 if bag.next then bag.list, bag.next = bag.next, nil end return true end
 local function frames(n) for _ = 1, n do env.C.n = env.C.n + 1 engine() model.step(bag) model.aim() end end
 local function log(s) for _, l in ipairs(logs) do if l:find(s, 1, true) then return true end end end
 frames(100) check(not model.usable() and alive == 0, "nothing is built before the case of player 1 has been seen")
@@ -257,9 +258,15 @@ check(model.data.items["1"] and model.data.items["2"] and not model.data.items["
 local kept = model.data
 env.C.menu, phase = nil, 0 frames(400)
 check(#asked == 1 and asked[1] == 3 and model.data.items["3"], "the game makes the model that was missing, once")
-bag.on = true frames(80)
-if not model.ready() then for _, l in ipairs(logs) do print(l) end end
-check(model.ready(), "the case of player 2 is in place") check(blur.on == false, "and in focus")
+---- it is put together before its player opens it
+local function deep() return model.rig.root.t.p.y < eye2.t.p.y - 50 end
+if model.state ~= "ready" then for _, l in ipairs(logs) do print(l) end end
+check(model.state == "ready" and not model.ready() and model.settled() and deep() and blur.on, "nobody has opened it, and it is ready, out of sight")
+check(#model.rig.pieces == 2 and model.rig.things[bag.list[3].key] and model.faces.proven and not files["re4coop_models_try.json"].trying, "with its things and its interfaces, and without any note left")
+local calls0, reads = model.rig.root.t.p, bag.reads frames(100) check(bag.reads == reads and model.settled(), "nothing else is done while it waits")
+bag.on = true frames(1)
+check(model.ready() and not deep() and model.faces.shown(), "it is there in the same frame in which it is opened") check(blur.on == false, "and in focus")
+frames(80)
 ---- does it look as it should?
 local rig = model.rig
 local function screen(p)
@@ -322,7 +329,16 @@ for _, e in ipairs(bag.list) do
 end
 local gone = table.remove(bag.list) frames(1) check(not rig.things[gone.key], "what is used up goes away")
 c.t.joints[LID].q = ONE frames(30) check(opened(c.t.joints[LID], 100), "the lid is kept open")
-bag.on, bag.closed = false, env.C.n frames(10) check(alive == 0 and not model.rig and blur.on, "nothing is left when it closes, and the focus is back")
+bag.on, bag.closed = false, env.C.n frames(2) check(model.ready(), "(still closing)") frames(8) check(model.state == "ready" and deep() and blur.on, "when it closes it goes back to wait, and the focus is back")
+frames(100) check(model.settled() and not files["re4coop_models_try.json"].trying, "ready for the next time")
+local extra = item(2, 6, 0, 1, 1) bag.next = { extra.e, table.unpack(bag.list) } bag.closed = bag.closed + 1
+frames(60) check(model.rig.things[extra.e.key] and model.settled() and not model.ready(), "what has been picked up is in it before it is opened")
+bag.next = { table.unpack(bag.list, 2) } bag.read() bag.on = true frames(1) check(model.ready() and not model.rig.things[extra.e.key], "and what is not there any more is not seen again") bag.on, bag.closed = false, env.C.n frames(10)
+bag.cols = COLS - 1 bag.on = true frames(12) check(model.ready() and model.rig.cols == COLS - 1, "a case of another size is made again") bag.cols = COLS bag.on, bag.closed = false, env.C.n frames(10) check(not model.rig or model.rig.cols == COLS, "and that one is not kept")
+frames(120) check(model.settled() and model.rig.cols == COLS, "the usual one is ready again") env.C.menu = true frames(2) check(alive == 0 and not model.rig, "a menu takes it away") env.C.menu = nil
+frames(40) check(alive == 0, "after a menu it waits for a while") frames(100) check(model.settled(), "and then it is ready again")
+env.C.play = false frames(1) check(alive == 0, "it does not get into a scene either") env.C.play = true
+env.C.two.down = true frames(200) check(alive == 0, "not while its player is down") env.C.two.down = nil
 ---- another session
 files["re4coop_models.json"] = kept model = start() env.C.menu = nil
 local far = {}
@@ -348,8 +364,8 @@ local function same(p, v) return p and near(p.x, v.x, 1e-6) and near(p.y, v.y, 1
 local function middle(r, c, w, h) return (cell(r, c) + cell(r + h - 1, c + w - 1)) end
 local function half(v) return V(v.x / 2, v.y / 2, v.z / 2) end
 local function own() return registered[6] == theirs[6] and registered[7] == theirs[7] and registered[8] == theirs[8] end
-files["re4coop_models_try.json"] = nil
 bag.on = false frames(10) alive = 0
+files["re4coop_models_try.json"] = nil
 model = start()
 local faces = model.faces
 local list = model.data.case.faces
@@ -410,12 +426,10 @@ put.ammo = 6 frames(1) check(calls["number again"] and calls.plate + calls["plat
 check(faces.flip() == "Drawn by the mod" and not faces.shown() and f.list[1].go.draw == false and f.list[3].go.draw == false, "R3 goes back to the drawn ones")
 frames(5) check(faces.flip() == "Original interface" and faces.shown() and f.list[2].go.draw == true, "and to these again")
 frames(300) check(not files["re4coop_models_try.json"].trying and faces.proven, "after a while they are taken as good")
-bag.on, bag.closed = false, env.C.n frames(10) check(alive == 0 and own(), "they are put away with the case, and those of player 1 are still there")
-bag.on = true
-for _ = 1, 200 do frames(1) if model.ready() then break end end
-check(model.ready() and faces.shown(), "from then on they come up with the case")
+bag.on, bag.closed = false, env.C.n frames(10) check(model.state == "ready" and deep() and own(), "they wait with the case, and those of player 1 are still there")
+bag.on = true frames(1) check(model.ready() and faces.shown() and not deep(), "from then on they come up with the case")
 ---- when something goes wrong
-bag.on, bag.closed = false, env.C.n frames(10)
+bag.on, bag.closed = false, env.C.n frames(10) env.C.menu = true frames(2) env.C.menu = nil check(alive == 0 and own(), "a menu takes them away as well")
 local good = TYPES["chainsaw.AcItemSlotControlBehavior"].generate
 TYPES["chainsaw.AcItemSlotControlBehavior"].generate = function() error("made-up failure") end
 bag.on = true frames(400) check(model.ready() and not faces.usable() and not faces.shown() and own(), "if they do not work, the case stays with the drawn ones")
@@ -425,4 +439,13 @@ model = start() check(model.faces.off and not model.off, "if the game closed wit
 bag.on = true frames(200) check(model.ready() and not model.faces.shown(), "and the case comes up without them") bag.on = false frames(10)
 model = start() check(not model.faces.off and not model.off, "they are tried again later")
 files["re4coop_models_try.json"] = { build = model.BUILD, trying = "interfaces", faces = 1 } model = start() model = start() check(model.faces.off and not model.off, "and twice is enough for them too")
+---- the waits are for the first time ever: a console where all of it has worked before does not need them
+bag.on, bag.closed, env.C.menu = false, env.C.n, true frames(2) env.C.menu, alive = nil, 0
+files["re4coop_models_try.json"] = nil
+local function wait_for_it() local n = 0 while not model.settled() and n < 900 do frames(1) n = n + 1 end return n end
+model = start() local slow = wait_for_it() env.C.menu = true frames(2) env.C.menu = nil
+model = start() local quick = wait_for_it() check(quick < 140 and quick < slow - 80, string.format("ready after %d frames of play, the first time ever %d", quick, slow))
+env.C.menu = true frames(2) env.C.menu = nil
+env.C.twin = { risk = 1 } frames(200) check(model.settled(), "then it does not wait for the interface either")
+env.C.menu = true frames(2) env.C.menu = nil files["re4coop_models_try.json"] = nil model = start() frames(200) check(alive == 0, "the first time ever, one new thing after the other") env.C.twin.risk = nil frames(300) check(model.settled(), "(and now)")
 print("RESULT: the models of the case work")

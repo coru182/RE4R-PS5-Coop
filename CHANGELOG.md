@@ -12,6 +12,10 @@ The first version meant for everybody.
 - Choosing a place of the D-pad in the case of player 2 is done with the panel of the game, with its animation. The menu of each thing, the lists of what can be made with it and of the parts that go with it, its name and description, and the line of buttons, are the ones of the game as well. R3 in the case goes back to the drawn ones
 - Holding to craft has the bar and the sound of the game, and the text tells about what would be made. When it is done the cursor goes to it, and the list of parts closes once the change has been seen, both as in the case of player 1
 - In the menu of a thing, what cannot be done now is passed over, as in the case of player 1
+- The case of player 2 is made as soon as it joins, with its panels, and waits out of sight: it is there in the same frame the button is pressed, also the first time
+- The case of player 2 stays open. The panels around it were counted by the game among its own open menus, those of player 1, so the screen went back to one player and the case closed by itself after a few seconds
+- Health and ammunition of player 2 come and go as those of player 1 do, instead of a drawn ring that was always there while the game had its own put away
+- Coming back from a menu to the split screen no longer takes up to 34 ms in one frame: the interfaces that have to be put in their half are looked for a few at a time, the ones on the screen first
 - The shots of player 2 also come out of the speaker of its own controller
 - Player 2 keeps what is its own. After a scene, a load, or leaving and joining again, its case has the same things in the same places, and with them the D-pad, the parts of its guns, what they had loaded and what it had in hand. Before, only the amounts came back. It is kept for each save slot, and for each character that the story makes player 1 be. After a death it goes back to what it had in the last save, like player 1. The weapons are still the ones of player 1, so a new one shows up in both cases
 - What player 2 throws away does not come back with the next copy of the case of player 1

@@ -9,7 +9,7 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION = "Co-op 0.1.0 alpha"
+C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 2      -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both.
 C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, auto = false }, {}
@@ -1545,7 +1545,7 @@ function hud.fit(g, k)                          -- one made here, meant for the 
     local a = addr(g)
     local h = hud.list[a]
     if not h then h = { g = hold(g) } hud.list[a] = h end
-    if h.k ~= k then shape(h, false) h.k, h.quick = k, true end
+    if h.k ~= k then shape(h, false) h.k, h.quick, h.own = k, true, true end
     shape(h, true)
 end
 -- Icons placed on top of things in the world do not use the tables. Their panel is scaled around its own position.
@@ -1553,6 +1553,10 @@ local PANEL = 0xB0                              -- GuiBehaviorBase._ControlPanel
 local LOOSE = { "chainsaw.FloatIconGuiBehavior", "chainsaw.ReticleGuiBehavior" }
 local function loose(on)
     for a, m in pairs(hud.nodes) do
+        if m.away then                          -- it was left as the game had it: is it still there?
+            if m.g:call("get_Valid") ~= true then hud.nodes[a] = nil goto next end
+            m.away = nil
+        end
         local s = m.o:call("get_Scale")
         local same = m.x and s.x == m.x and s.y == m.y
         if on and not same then
@@ -1564,19 +1568,27 @@ local function loose(on)
             if same then m.o:call("set_Scale", Vector3f.new(m.ox, m.oy, m.oz)) end
             m.x = nil
         end
-        if not on then hud.nodes[a] = nil end
+        if not on then m.away = true end
+        ::next::
     end
 end
-local function find_loose(scene)
-    local was = hud.nodes
-    hud.nodes = {}
-    for _, t in ipairs(LOOSE) do
+local function find_loose(scene, i)             -- those of one kind
+    local was, t = hud.nodes, LOOSE[i]
+    local known, seen = hud.loose or {}, {}
+    hud.loose, hud.nodes = hud.loose or {}, {}
+    for a, m in pairs(was) do if m.i ~= i then hud.nodes[a] = m end end
+    do
         local all = scene:call("findComponents(System.Type)", sdk.typeof(t))
         for _, b in ipairs(all and all:get_elements() or {}) do
             local o = b and b:get_type_definition():get_full_name() == t and node(b, PANEL)
-            local g = o and o:call("get_Component")
+            local a = addr(o)
+            local k = known[i] and known[i][a]
+            local g = o and (k and k.g or o:call("get_Component"))
             local v = g and on_screen(g)
-            if v then
+            if v and k then                     -- how it is made does not change
+                seen[a] = k
+                hud.nodes[a] = was[a] or k
+            elseif v then
                 local free, up, p = true, o, o:call("get_Position")
                 while up and up:get_type_definition():is_a("via.gui.TransformObject") and free do
                     if up:call("get_ResolutionAdjust") == true then free = false end
@@ -1593,55 +1605,85 @@ local function find_loose(scene)
                     free = abs(q.x - v:read_float(VIEW_SIZE) / 2) < 40 and abs(q.y - v:read_float(VIEW_SIZE + 4) / 2) < 40
                 end
                 if not hud.seen[t] then hud.seen[t] = true log.info(string.format("%s: panel %s at %.0f %.0f, scaled %s", t, tostring(o:call("get_Name")), p.x, p.y, tostring(free))) end
-                if free then hud.nodes[addr(o)] = was[addr(o)] or { o = hold(o) } end
+                if free then
+                    hud.nodes[a] = was[a] or { o = hold(o), g = hold(g), i = i }
+                    if not t:find("Reticle") then seen[a] = hud.nodes[a] end
+                end
             end
         end
     end
+    hud.loose[i] = seen
 end
-local function interfaces()                     -- every frame while the screen is split; a few of them at a time
-    if not hud.on then hud.since = C.n end
-    if C.n - hud.at >= 60 or not hud.on then
-        local first = not hud.on
-        hud.at, hud.on, hud.half = C.n, true, first
+-- To look at all the interfaces of the game takes longer than a frame should. They are asked for once in a while and then
+-- sorted out a few at a time; the first time, when nothing is known yet, all at once.
+function hud.seek(most)
+    local s = hud.search
+    if not s then
         local scene = native("get_CurrentScene")
-        local all, list = scene and scene:call("findComponents(System.Type)", sdk.typeof("via.gui.GUI")), {}
-        hud.order = {}
-        for _, g in ipairs(all and all:get_elements() or {}) do
+        local all = scene and scene:call("findComponents(System.Type)", sdk.typeof("via.gui.GUI"))
+        s = { keep = all and hold(all), all = all and all:get_elements() or {}, i = 0, list = {}, order = {} }
+        hud.search, hud.at = s, C.n
+        if most < #s.all then return end        -- from the next frame on
+    end
+    for i = s.i + 1, min(s.i + most, #s.all) do
+        local g = s.all[i]
+        s.i = i
+        if g:call("get_Valid") == true then
             local id = g:call("get_RenderOutputID")
             if id == 1 or id == 2 and not tostring(g:call("get_GameObject"):call("get_Name")):find("^re4coop_ps5") or id == 31 or g:call("get_RenderTarget") ~= nil then
                 local a = addr(g)
-                list[a] = hud.list[a] or { g = hold(g) }
-                hud.order[#hud.order + 1] = list[a]
+                local h = hud.list[a]
+                if not h then
+                    h = { g = hold(g), go = hold(g:call("get_GameObject")) }
+                    h.live = h.go:call("get_DrawSelf") == true
+                end
+                s.list[a], s.order[#s.order + 1] = h, h
             end
         end
-        hud.list, hud.i = list, 0
-        if scene and first then try("icons", find_loose, scene) end
-    elseif not hud.half and C.n - hud.at >= 30 then      -- the two searches are the dearest things here: not in the same frame
-        hud.half = true
-        local scene = native("get_CurrentScene")
-        if scene then try("icons", find_loose, scene) end
     end
-    -- Right after a split everything is wrong at once: what is already known takes no time to correct, so it is all done
-    -- in the first frames; the rest is measured little by little. Later on only a few are checked, plus the icons.
-    local young, new = C.n - hud.since < 30, 24
-    if young then
-        for _, h in ipairs(hud.order) do
-            if h.k then try("interface", shape, h, true)
-            elseif new > 0 and C.n - hud.since >= 5 then new = new - 1 try("interface", shape, h, true) end
-        end
-    else
-        for _, h in ipairs(hud.order) do if h.quick then try("interface", shape, h, true) end end
-        for _ = 1, min(8, #hud.order) do
-            hud.i = hud.i % #hud.order + 1
-            try("interface", shape, hud.order[hud.i], true)
-        end
+    if s.i < #s.all then return end
+    for a, h in pairs(hud.list) do if h.own and not s.list[a] and h.g:call("get_Valid") == true then s.list[a] = h end end       -- one made here in the meantime
+    hud.list, hud.order, hud.i, hud.search = s.list, s.order, 0, nil
+end
+function hud.forget() hud.list, hud.order, hud.nodes, hud.loose, hud.search = {}, {}, {}, nil, nil end          -- they were of a scene that is over
+hud.PART, hud.BUDGET = 25, 0.0015               -- how many are sorted out in a frame; seconds for those that are corrected after a split
+local function interfaces()                     -- every frame while the screen is split; a few of them at a time
+    if not hud.on then
+        hud.on, hud.since, hud.search = true, C.n, nil
+        if #hud.order == 0 then hud.seek(1e9) else hud.at = C.n - 45 end    -- after a menu they are the ones that were there before
+    end
+    local since = C.n - hud.since
+    if hud.search or C.n - hud.at >= 60 then try("interfaces found", hud.seek, hud.PART)
+    elseif since == 0 and not hud.loose or C.n - hud.at == 40 or C.n - hud.at == 50 then
+        local scene = native("get_CurrentScene")
+        for i = 1, scene and #LOOSE or 0 do if since == 0 or C.n - hud.at == 30 + i * 10 then try("icons", find_loose, scene, i) end end
+    end
+    -- Right after a split everything is wrong at once. What was being seen before is corrected in the same frame, and again
+    -- in the next ones, because the engine fills the tables more than once; the rest, as fast as it can be done without
+    -- being noticed. Later on only a few are checked, plus the icons. To measure one that is new takes longer, and has to
+    -- wait until the engine has put it in its place.
+    local n, new, young = #hud.order, 8, since < 30
+    local function one(h)
+        if h.k then return try("interface", shape, h, true) end
+        if young and since < 5 or new <= 0 then return end
+        new = new - 1
+        try("interface", shape, h, true)
+    end
+    for _, h in ipairs(hud.order) do if h.quick or young and h.live then one(h) end end
+    local till = young and os.clock() + hud.BUDGET
+    for k = 1, young and n or min(8, n) do
+        if till and k % 4 == 0 and os.clock() > till then break end
+        hud.i = hud.i % n + 1
+        local h = hud.order[hud.i]
+        if not (h.quick or young and h.live) then one(h) end
+        if not young and (hud.i + C.n) % 4 == 0 and h.go then h.live = h.go:call("get_Valid") == true and h.go:call("get_DrawSelf") == true end
     end
     try("icons", loose, true)
 end
 local function interfaces_back()                -- the whole screen again: everything as the game left it
     if not hud.on then return end
-    hud.on = false
-    for _, h in ipairs(hud.order) do try("interface", shape, h, false) end
+    hud.on, hud.search = false, nil
+    for _, h in pairs(hud.list) do try("interface", shape, h, false) end
     try("icons", loose, false)
 end
 ---------------------------------------------------------------- menus
@@ -1654,7 +1696,7 @@ local function menu_open()                      -- true, or nil; anything alread
     if not gm then return end
     local open
     for _, k in ipairs(MENUS) do
-        if gm:call("isOpenGui(chainsaw.GuiType, chainsaw.RenderOutputType)", k, 2) == true then
+        if gm:call("isOpenGui(chainsaw.GuiType, chainsaw.RenderOutputType)", k, 2) == true and not (C.pane and C.pane.alone(k)) then
             if not menu.known then menu.stuck[k] = true log.info("interface " .. k .. " was already open") end
             if not menu.stuck[k] then open = open or k end
         else menu.stuck[k] = nil end
@@ -1690,7 +1732,7 @@ local function split(on)
     if on then
         local mgo, mcam, mro = main_camera()
         if not mro then return end
-        if cam.go and cam.go:call("get_Valid") ~= true then cam = {} log.info("camera 2 went away with the scene") end
+        if cam.go and cam.go:call("get_Valid") ~= true then cam = {} hud.forget() log.info("camera 2 went away with the scene") end
         if cam.whole then return end
         if cam.fail or not cam.go and (C.menu or C.n < (C.wait or 0) or not rays_off()) then return end
         if not cam.go then
@@ -1725,6 +1767,7 @@ local function split(on)
         log.info("full screen")
         if cam.go:call("get_Valid") == true then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, cam.go) end
         cam = {}
+        hud.forget()
         C.wait = C.n + 30
     end
     if on or C.wanted then return end
@@ -2421,7 +2464,7 @@ end
 sdk.hook(sdk.find_type_definition("chainsaw.SaveLoadMenuGuiManager"):get_method("onGameSaveCompleted"), function(args)
     local a = sdk.to_managed_object(args[3])
     local slot = a and a:call("get_SlotId")
-    if not slot or C.arsenal then return end
+    if not slot or slot < 0 or C.arsenal then return end        -- the game also saves things of its own, in none
     try("saving the case", function()
         C.remember()
         local h = not C.p2 and not loot.fresh and C.p1 and C.p1:call("get_HeadUpdater")       -- it left: is what it had of this game?
@@ -2437,7 +2480,7 @@ end, nil)
 sdk.hook(sdk.find_type_definition("chainsaw.SaveLoadMenuGuiManager"):get_method("onGameLoadCompleted"), function(args)
     local a = sdk.to_managed_object(args[3])
     local slot = a and a:call("get_SlotId")
-    if not slot then return end
+    if not slot or slot < 0 then return end
     loot.now, loot.fresh = loot.copy(loot.kept.slots[tostring(slot)]), true
     log.info("the game loaded slot " .. slot .. (next(loot.now) and ": player 2 has a case of its own there" or ": nothing of player 2 there"))
 end, nil)
@@ -3343,6 +3386,10 @@ function ring.draw(part, flash)
     end
     local X, Y = ring.X, ring.Y
     if C.twin.on(93, 77) then return ring.heal(X, Y) end
+    if C.twin.expected() then                   -- the one of the game comes and goes, as that of player 1 does; this one is for when it should be there and is not
+        if C.aim and not C.bag.on and not C.two.down then ring.missed = (ring.missed or 0) + 1 end
+        if (ring.missed or 0) < 90 then return ring.heal(X, Y) end
+    end
     local a = math.floor(max(0, min(1, part)) * 67.5 + 0.5) * 2
     if part > 0 and a == 0 then a = 2 end
     local vital = C.p2:call("get_HitPointVital") or 0          -- 0 fine, 1 caution, 2 danger
@@ -3425,8 +3472,9 @@ do                                              -- if the game closed by itself 
     if k and k.version == twin.VERSION and k.trying then
         twin.off = true
         log.info("@The original interface for player 2 is left out this time: the game closed while it was being set up.")
-        json.dump_file(twin.FILE, { version = twin.VERSION })
+        json.dump_file(twin.FILE, { version = twin.VERSION, again = true })
     end
+    twin.fine = k ~= nil and k.version == twin.VERSION and not k.trying and not k.again         -- it worked the last time
 end
 local function say(s) twin.logged = twin.logged + 1 if twin.logged <= 160 then log.info("second interface: " .. s) end end
 local function manager_of() return single("chainsaw.GuiManager") end
@@ -3469,6 +3517,7 @@ function twin.on(...)                           -- have these been seen working?
     return true
 end
 function twin.usable(k) local t = twin.list[k] return twin.state == "on" and t ~= nil and t.ready == true end
+function twin.expected() return not twin.off and (twin.state ~= "on" and (twin.tries or 0) < 8 or twin.usable(93) and twin.usable(77)) end      -- its health and ammunition are the ones of the game, or will be
 ---- making the controllers
 local BYTES, WORDS = { 0x68, 0x69, 0x6A, 0x6B, 0x6C }, { 0x54, 0x58, 0x5C, 0x60, 0x64, 0x70, 0x74, 0xAC }
 local function fill(o, from)                    -- what a controller has written in the scene
@@ -3671,7 +3720,7 @@ function twin.step()                            -- every frame, before the camer
         if twin.usable(98) then twin.with("watching", watch, "chainsaw.gui.WeaponShortcutGuiObserver") end
         return
     end
-    if twin.risk and C.n - twin.risk > 600 then twin.risk = nil trying(false) say("ten seconds without trouble") end
+    if twin.risk and C.n - twin.risk > (twin.fine and 90 or 300) then twin.risk = nil trying(false) say("set up without trouble") end
     if C.n % 30 == 0 then
         if twin.game:call("get_Count") ~= twin.kinds then return twin.drop("the game changed its table") end
         twin.case = addr(loot.case())
@@ -4013,7 +4062,8 @@ local function say(s) pane.logged = pane.logged + 1 if pane.logged <= 150 then l
 -- If the game closes by itself while they are being set up, the note is still there the next time. Then they are tried one
 -- by one, and the one that does it is left out.
 local note = json.load_file(pane.FILE)
-if type(note) ~= "table" or note.version ~= pane.VERSION or type(note.strikes) ~= "table" then note = { version = pane.VERSION, strikes = {} } end
+if type(note) ~= "table" or note.version ~= pane.VERSION or type(note.strikes) ~= "table" then note = { version = pane.VERSION, strikes = {} }
+else pane.fine = not note.trying and not note.list and not note.careful and next(note.strikes) == nil end          -- the last time all went well: no need to wait
 local function save() json.dump_file(pane.FILE, note) end
 local LISTS = { [2] = "recipes", [3] = "parts" }         -- CommandMenuMode: what the panel of the options shows besides them
 pane.missed, pane.proven, pane.times = {}, {}, {}
@@ -4035,6 +4085,38 @@ local function usable(k)
     local s = tostring(k)
     return twin.state == "on" and not twin.risk and pane.skip ~= s and (note.strikes[s] or 0) < 2 and (pane.fails[k] or 0) < 3 and C.model.usable()
 end
+-- The game counts how many interfaces of each kind are open, and what the two players may do depends on it: with the
+-- options of player 2 on the screen, player 1 was in a menu. Those of player 2 are left out of the count, when they open,
+-- when they close and when they are taken away.
+pane.own, pane.kept_out = {}, 0
+local BASE = sdk.find_type_definition("chainsaw.GuiBehaviorBase")
+for _, m in ipairs({ "<onInstantiated>b__204_0", "<onInstantiated>b__204_1" }) do         -- what each one does when it opens, and once it is closed
+    local d = BASE:get_method(m)
+    if d then
+        sdk.hook(d, function(args)
+            if not pane.own[sdk.to_int64(args[2])] then return end
+            pane.kept_out = pane.kept_out + 1
+            return sdk.PreHookResult.SKIP_ORIGINAL
+        end, nil)
+    else say("the game counts in another way: no " .. m) end
+end
+sdk.hook(BASE:get_method("onDestroy"), function(args)
+    local a = sdk.to_int64(args[2])
+    if not pane.own[a] then return end
+    pane.own[a] = nil
+    sdk.to_managed_object(args[2]):write_dword(PHASE, 6)        -- one that goes away while it is open is taken out of the count
+end, nil)
+local function count(k)                         -- how many of a kind are open for the game
+    local gm = single("chainsaw.GuiManager")
+    local d = gm and node(gm, 0x18)             -- GuiManager: PlayerGuiOpenCloseData; its ActiveGuiTypeDatas; ActiveGuiTypeData.ActiveNum
+    local l = d and node(d, 0x20)
+    local x = l and node(l, 0x20 + k * 8)
+    return x and x:read_dword(0x18) or 0
+end
+function pane.alone(k)                          -- in case it is counted all the same: the only one that is open is the one of player 2
+    local t = pane.list[k]
+    return t ~= nil and t.counted == true and count(k) <= 1
+end
 local function drop(k)
     local t = pane.list[k]
     pane.list[k] = nil
@@ -4053,13 +4135,21 @@ local function good(k)                          -- it has been on the screen and
     say(NAMES[k] .. " of the game in use for player 2")
     if pane.note then pane.note.set[k] = nil end
 end
+-- They are made as soon as the case itself is ready, out of sight, so that they are there when its player opens it.
+local function calm() return C.armed and C.play and not C.menu and cam.on and not cam.whole end
+local function early() return calm() and C.model.settled() or false end
 local function noted()                          -- the note of those that have not been seen working since the game was started
-    local bag = C.bag
-    if not pane.note then
-        if not bag.on then return end
+    local bag, n = C.bag, pane.note
+    if n and n.early then
+        for k in pairs(n.set) do local t = pane.list[k] if not calm() or C.n - n.at > 400 or t and t.woke and C.n - t.woke > 30 then n.set[k] = nil end end
+        if bag.on then n, pane.note = nil, nil end          -- now it is about opening them
+    end
+    if not n then
+        local soon = not bag.on
+        if soon and not early() then return end
         local set, s = {}, nil
         for _, k in ipairs(pane.KINDS) do
-            if usable(k) and not pane.good[k] then
+            if usable(k) and not pane.good[k] and not (soon and pane.list[k]) then
                 set[k], s = true, s and s .. " " .. k or tostring(k)
                 if note.careful then break end
             end
@@ -4067,8 +4157,8 @@ local function noted()                          -- the note of those that have n
         if not s then return end
         note.trying = s
         save()
-        pane.note = { at = C.n, set = set }
-    elseif next(pane.note.set) == nil or not bag.on and C.n - (bag.closed or 0) > 90 then
+        pane.note = { at = C.n, set = set, early = soon }
+    elseif next(n.set) == nil or not n.early and not bag.on and C.n - (bag.closed or 0) > 90 then
         note.trying, pane.note = nil, nil
         save()
     end
@@ -4174,7 +4264,8 @@ local function look(t)                          -- its panel, once the game has 
         local g, b, all = comp(go, "via.gui.GUI"), nil, go:call("get_Components")
         for _, x in ipairs(all and all:get_elements() or {}) do if x:get_type_definition():is_a("chainsaw.GuiBehaviorBase") then b = x end end
         if not g or not b or b:read_byte(SETUP) == 0 or not node(b, CONTROL) then return end
-        t.b, t.g = hold(b), hold(g)
+        t.b, t.g, t.woke = hold(b), hold(g), C.n
+        pane.own[addr(b)] = t.k
         if t.k == 22 then stand.ready(t) end
         say(string.format("%s: %s, ready %s, segment %d, phase %d, after %d frames", NAMES[t.k], b:get_type_definition():get_full_name(), tostring(g:call("get_Ready")), b:read_dword(SEGMENT), b:read_dword(PHASE), C.n - t.at))
     end)
@@ -4225,11 +4316,14 @@ local function attend(k, t)
         if not t.b and C.n - t.at > 240 then error("it does not wake up", 0) end
         return
     end
+    local want = C.n - (t.asked or -10) <= 1
+    if t.phase == 6 and not want and C.n % 10 ~= 0 and t.b:read_dword(PHASE) == 6 then return end      -- waiting for the case to be opened
     twin.with(NAMES[k], t.c.call, t.c, "updateProcess()")
     if t.g:call("get_RenderOutputID") ~= 2 then t.g:call("set_RenderOutputID", 2) end
-    local phase, want = t.b:read_dword(PHASE), C.n - (t.asked or -10) <= 1
+    local phase = t.b:read_dword(PHASE)
     if phase ~= t.phase then
         t.phase = phase
+        if phase == 6 then t.counted = nil end
         if (t.opens or 0) <= 3 then say(string.format("%s: phase %d, %d frames after it was opened, ready %s, drawn %s", NAMES[k], phase, C.n - (t.since or C.n), tostring(t.g:call("get_Ready")), tostring(t.g:call("get_GameObject"):call("get_DrawSelf")))) end
     end
     if t.stand then t.stand(t, want and phase < 5) end
@@ -4256,7 +4350,7 @@ function pane.step()                            -- every frame
         if t then
             local ok, e = pcall(attend, k, t)
             if not ok then fail(k, e) end
-        elseif C.bag.on and usable(k) and C.n - (pane.made or 0) >= 3 and (pane.good[k] or pane.note and pane.note.set[k] and C.n - pane.note.at >= 45) then
+        elseif (C.bag.on or early()) and usable(k) and C.n - (pane.made or 0) >= 3 and (pane.good[k] or pane.note and pane.note.set[k] and C.n - pane.note.at >= (pane.fine and 0 or 45)) then
             pane.made = C.n
             local ok, e = pcall(function() return twin.game:call("ContainsKey(chainsaw.GuiType)", k) == true and twin.make(k) or nil end)
             if ok and e then pane.list[k] = e else pane.fails[k] = 2 fail(k, ok and "the game has none" or e) end
@@ -4268,11 +4362,15 @@ end
 function pane.show(k, sign, before, after)
     local t = pane.list[k]
     if not t or not t.b or pane.hidden or not usable(k) or not C.model.ready() then return false end
+    if not pane.good[k] and (not pane.note or pane.note.early) then noted() end       -- the note goes first
     local ok, e = pcall(function()
         t.asked = C.n
         if t.b:read_dword(PHASE) >= 5 then
             before(t.b, t)
+            local n = count(k)
             t.b:call("open()")
+            t.counted = count(k) > n
+            if t.counted and not pane.told_count then pane.told_count = true say(NAMES[k] .. ": the game counts it as one of player 1") end
             t.sign, t.since, t.opens, t.phase = nil, C.n, (t.opens or 0) + 1, nil
         end
         if t.sign ~= sign then
@@ -4294,6 +4392,7 @@ function pane.report()
         local t, s = pane.list[k], tostring(k)
         out[#out + 1] = string.format("%s %s, opened %d times", NAMES[k], pane.skip == s and "left out this time" or (note.strikes[s] or 0) >= 2 and "left out" or (pane.fails[k] or 0) >= 3 and "failed" or not t and "not made" or not t.b and "waiting" or t.phase == 2 and "on" or "off", t and t.opens or 0)
     end
+    out[#out + 1] = "left out of the count of the game " .. pane.kept_out .. " times"
     for m, n in pairs(LISTS) do out[#out + 1] = string.format("list of %s %s", n, not pane.can(m) and "left out" or pane.proven[m] and "on" or pane.times[m] and "seen" or "not used") end
     return table.concat(out, "; ")
 end
@@ -4362,6 +4461,7 @@ do
             faces.off = true
             log.info("@The original plates, numbers and cursor of the case are left out" .. (faces.strikes < 2 and " this time" or "") .. ": the game closed while they were being used. The drawn ones are used.")
         end
+        model.fine = not t.trying and model.strikes == 0 and faces.strikes == 0         -- all of it worked the last time: no need to wait
         if t.trying and not own or model.strikes >= 2 then
             model.off = true
             log.info("@The original case for player 2 is left out" .. (model.strikes < 2 and " this time" or "") .. ": the game closed while it was being used. The drawn one is used.")
@@ -4373,8 +4473,8 @@ end
 local function risky(what)                      -- true once it is safe to go on: the note is out of the console's memory
     if model.risk then return C.n >= model.risk end
     json.dump_file(model.TRY, { build = model.BUILD, trying = what, strikes = model.strikes, faces = faces.strikes })
-    model.risk = C.n + (model.proven and 0 or 45)              -- once it has worked there is no need to wait each time
-    return model.proven == true
+    model.risk = C.n + ((model.proven or model.fine) and 0 or 45)       -- once it has worked there is no need to wait each time
+    return C.n >= model.risk
 end
 local function safe()
     if not model.risk then return end
@@ -4695,7 +4795,7 @@ function model.learn()
         local c = m:call("getItemModelController(System.Guid)", w.g)
         if c and c:call("get_IsSetupCompleted") == true then
             if not thing(w.id, c) then model.none[w.id] = true say("item " .. w.id .. " has an empty model") end
-            model.wait, model.dirty = nil, true
+            model.wait, model.dirty, model.learned = nil, true, (model.learned or 0) + 1
             safe()
         elseif C.n - w.at > 600 then
             say("item " .. w.id .. " got no model")
@@ -4716,11 +4816,12 @@ function model.learn()
                 m:call("instantiateItemModel(System.Guid, chainsaw.CsInventoryController)", g, case)
                 model.asked = (model.asked or 0) + 1
             end
-            model.wait = { g = g, id = id, at = C.n }
+            model.wait, model.known = { g = g, id = id, at = C.n }, nil
             return
         end
     end
     if model.dirty then model.dirty = nil save() end            -- nothing else is missing
+    model.known = C.n
 end
 ---- building
 local function resource(p, type, holder)
@@ -5223,10 +5324,12 @@ local function run(bag, r)
     local f = r.faces
     if not f then
         if not faces.proven then                -- the first time, once the case itself is in place and with a note of its own
-            if model.state ~= "on" or C.n - r.on < 20 then return true end
+            local since = r.on or r.ready
+            if not since or C.n - since < (model.fine and 0 or 20) then return true end
             if not faces.note then
                 json.dump_file(model.TRY, { build = model.BUILD, trying = "interfaces", strikes = model.strikes, faces = faces.strikes })
-                faces.note, model.risk = C.n + 45, C.n + 45
+                faces.note = C.n + (model.fine and 0 or 45)
+                model.risk = faces.note
             end
             if C.n < faces.note then return true end
         end
@@ -5252,10 +5355,8 @@ local function run(bag, r)
         if faces.hidden then for _, x in ipairs(f.list) do x.go:call("set_DrawSelf", false) end end
         if faces.shows <= 6 then say(string.format("plates, numbers and cursor in place after %d frames", C.n - f.at)) end
     end
-    if C.n - f.on > 60 and model.state == "on" then
-        if not faces.proven then faces.proven = true say("plates, numbers and cursor work") end
-        if not faces.checked then faces.checked = true details(f) end
-    end
+    if C.n - f.on > 60 and (r.on or r.ready) and not faces.proven then faces.proven = true say("plates, numbers and cursor work") end
+    if r.on and C.n - max(f.on, r.on) > 60 and not faces.checked then faces.checked = true details(f) end
     return true
 end
 function faces.step(bag, r)                     -- true when they are in place, or will not be
@@ -5285,7 +5386,7 @@ end)()
 function model.usable() return not model.off and data.case ~= nil and (model.fails or 0) < 3 end
 function model.ready() return model.state == "on" end
 function model.soon()                           -- about to be there: the drawn one does not need to show up for a moment
-    return model.usable() and model.state ~= "on" and C.n - (model.rig and model.rig.at or model.asked_at or 0) < 60
+    return model.usable() and model.state ~= "on" and C.n - max(model.rig and model.rig.at or 0, model.asked_at or 0) < 60
 end
 function model.has(key)                         -- is the model of this thing in place?
     local t = model.rig and model.rig.things[key]
@@ -5297,13 +5398,13 @@ local function build(bag)
     model.fit = fit(bag.rows, bag.cols)
     local root = { go = object("re4coop_case") }
     root.t = root.go:call("get_Transform")
-    local r = { root = root, pieces = {}, lights = {}, things = {}, at = C.n, i = 0 }
+    local r = { root = root, pieces = {}, lights = {}, things = {}, at = C.n, i = 0, rows = bag.rows, cols = bag.cols }
     model.rig, model.state = r, "building"
     if bag.rows ~= n.rows or bag.cols ~= n.cols then say(string.format("the case of player 2 is %d x %d and the one copied %d x %d", bag.cols, bag.rows, n.cols, n.rows)) end
 end
 function model.aim()                            -- after camera 2 has been placed
     local r = model.rig
-    if not r or not cam.on or model.state == "off" then return end
+    if not r or not cam.on or model.state == "off" or model.state == "ready" and r.done and C.n % 30 ~= 0 then return end
     local w = model.fit
     w.f = lens()
     local t = cam.tr
@@ -5316,23 +5417,61 @@ function model.aim()                            -- after camera 2 has been place
     r.root.t:call("set_Rotation", quat(mul(q, w.q)))
     r.root.t:call("set_LocalScale", Vector3f.new(w.s, w.s, w.s))
 end
+-- Its player should not have to wait for it. Once player 2 is in and nothing else is going on, the case is put together
+-- far under its camera, with its things and its interfaces, and stays there: to open it is to bring it up. When it is
+-- closed it goes back to wait there. A menu or a scene takes it away, and then it is made again.
+local CALM = 45                                 -- frames of play before that
+local function early(bag)                       -- is there anything to do for it while it is closed?
+    if not model.usable() or (model.fails or 0) > 0 then return false end
+    local r = model.rig
+    if not r then
+        if not model.known or model.wait or C.n - model.calm < CALM or C.two.down or model.risk and C.n < model.risk then return false end
+        return (model.fine or not (C.twin and C.twin.risk)) and bag.read()          -- one new thing at a time, if they have never been seen working
+    end
+    if r.done then                              -- something was picked up, or used, or its model is known now
+        if C.n % 30 ~= 0 then return false end
+        local sign = (loot and loot.taken or 0) .. " " .. (bag.closed or 0) .. " " .. (model.learned or 0)
+        if r.sign == sign then return false end
+        r.sign = sign
+        if not bag.read() then return false end
+        r.done = nil
+    end
+    return true
+end
+local function park(r)                          -- out of sight, as it is
+    sharp(false)
+    safe()
+    model.state, r.on, r.ready, r.done = "ready", nil, C.n, nil
+end
+function model.settled() return model.state == "ready" and model.rig.done == true end       -- nothing left to do for it
 function model.step(bag)                        -- every frame, before the camera is placed
     if model.off then return end
     if not cam.whole and model.rig and cam.go and model.rig.root.go:call("get_Valid") ~= true then model.rig, model.state = nil, "off" end
     if C.menu or cam.whole then
+        model.calm = nil
         model.drop("a menu")
         return model.watch()
     end
-    if not C.p2 or not C.armed or not C.play or not cam.on then return model.drop("not the moment") end
+    if not C.p2 or not C.armed or not C.play or not cam.on then model.calm = nil return model.drop("not the moment") end
+    model.calm = model.calm or C.n
     if (model.stuck or 0) < 3 and (not bag.on or model.state ~= "building") then
         local ok, e = pcall(model.learn)
         if not ok then model.stuck = (model.stuck or 0) + 1 model.wait = nil say("learning: " .. tostring(e)) safe() end
     end
     if not bag.on then
-        if model.rig and C.n - (bag.closed or 0) > 2 then model.drop("closed") end
-        return
+        local shut, r = C.n - (bag.closed or 0) > 2, model.rig
+        if model.state == "on" then
+            if not shut then return end
+            if (model.fails or 0) > 0 or bag.rows ~= r.rows or bag.cols ~= r.cols then return model.drop("closed") end
+            park(r)
+        end
+        if not early(bag) then
+            if shut and model.state == "building" then model.drop("closed") end
+            return
+        end
     end
     if not model.usable() then return end
+    if bag.on and model.rig and (bag.rows ~= model.rig.rows or bag.cols ~= model.rig.cols) then model.drop("another case") end
     local ok, e = pcall(function()
         local r = model.rig
         if not r then return build(bag) end
@@ -5369,19 +5508,32 @@ function model.step(bag)                        -- every frame, before the camer
         for _, e in ipairs(whole and bag.list or {}) do if data.items[tostring(e.id)] and not r.things[e.key] then whole = false end end
         local set = not built or faces.step(bag, r)
         if faces.proven and not set and C.n - r.at < 90 then whole = false end          -- they show up at the same time, if they do not take long
-        if whole and model.state ~= "on" then
-            model.state, r.on = "on", C.n
+        r.whole = r.whole or whole              -- from then on it does not wait for anything: what is missing comes up when it is ready
+        if r.whole and bag.on and model.state ~= "on" then
+            local waited = model.state == "ready"
+            if not model.proven then risky("show") end
+            model.state, r.on, r.done = "on", C.n, nil
             model.shows = (model.shows or 0) + 1
             local n = 0
             for _ in pairs(r.things) do n = n + 1 end
-            if model.shows <= 10 then say(string.format("in place after %d frames: %d pieces, %d lights, %d of %d things; %.4f of its size, %.3f away", C.n - r.at, #r.pieces, #r.lights, n, #bag.list, model.fit.s, -model.fit.to[3])) end
-        elseif not whole and model.state ~= "on" and C.n - r.at > 420 then
+            if model.shows <= 10 then say(string.format("in place after %d frames%s: %d pieces, %d lights, %d of %d things; %.4f of its size, %.3f away", C.n - max(waited and 0 or r.at, model.asked_at or 0), waited and ", it was ready" or "", #r.pieces, #r.lights, n, #bag.list, model.fit.s, -model.fit.to[3])) end
+        elseif r.whole and not bag.on and model.state == "building" then
+            model.state, r.ready = "ready", C.n
+            model.waits = (model.waits or 0) + 1
+            if model.waits <= 5 then say(string.format("put together out of sight in %d frames", C.n - r.at)) end
+        elseif model.state == "ready" and not bag.on then
+            local sure = model.fine and 10 or 60
+            if whole and (not faces.usable() or set and (faces.proven or r.faces and r.faces.on and C.n - r.faces.on > sure)) and C.n - r.ready > sure then
+                r.done = true
+                safe()
+            end
+        elseif not r.whole and model.state ~= "on" and C.n - r.at > 420 then
             local k = 0
             for _, x in ipairs(r.pieces) do if not x.set then k = k + 1 end end
             error(string.format("%d models are not ready", k), 0)
         end
         if r.on and C.n - r.on > 60 then model.proven = true end
-        if r.on and C.n - r.on > 240 and (not faces.usable() or r.faces and r.faces.on and C.n - r.faces.on > 240) then safe() end
+        if r.on and C.n - r.on > 240 and (not faces.usable() or r.faces and r.faces.on and C.n - max(r.on, r.faces.on) > 240) then safe() end
         if r.on and C.n - r.on == 60 and not model.checked then
             model.checked = true
             for i, x in ipairs(r.pieces) do
@@ -6972,7 +7124,9 @@ local function half_two()                      -- what is drawn for player 2
     if not C.two.down and not C.bag.on then try("door icon", door_icon) try("melee prompt", melee.draw) try("warning", C.sign.draw) end
     if C.bag.on then try("inventory of player 2", C.bag.draw) end
     if C.p2 then try("health bar", health_bar) try("items", loot.draw) end
-    if C.aim and C.armed and not C.twin.on(80) then                   -- where player 2 shoots: the middle of its half
+    local bare = C.aim and C.armed and not C.twin.on(80)
+    if bare then C.unseen = (C.unseen or 0) + 1 end
+    if bare and (not C.twin.usable(80) or C.unseen > 45) then         -- where player 2 shoots, the middle of its half, if the reticle of the game does not come
         local open = 5 + 9 * (C.m or 0) + (C.shots ~= C.shot_seen and 12 or 0)      -- wider when walking or after a shot
         C.shot_seen = C.shots
         C.open = (C.open or open) + (open - (C.open or open)) * (open > (C.open or 0) and 0.6 or 0.12)
@@ -6985,7 +7139,7 @@ local function half_two()                      -- what is drawn for player 2
     end
 end
 re.on_frame(function()
-    if C.n == 1 then log.info("@" .. C.VERSION .. (__arsenal and " with test weapons" or "") .. " is ready. Load your game. Player 2 joins with its touchpad held and Options.") end
+    if C.n == 1 then log.info("build " .. C.BUILD) log.info("@" .. C.VERSION .. (__arsenal and " with test weapons" or "") .. " is ready. Load your game. Player 2 joins with its touchpad held and Options.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x, all, most = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
