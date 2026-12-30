@@ -49,7 +49,7 @@ for i = 1, 200 do interface("Gui_ui" .. i, i % 8 == 0) end
 for i = 1, 6 do interface("Gui_Icon" .. i, false) end
 local a1 = icon("chainsaw.FloatIconGuiBehavior", floats)
 local r1 = icon("chainsaw.ReticleGuiBehavior", reticles)
-local C, errors = { n = 0 }, {}
+local C, errors = { n = 0, twin = { bodies = {} } }, {}
 local scene = { call = function(_, _, t) now = now + 0.001 local l = t == "via.gui.GUI" and all or t:find("Float") and floats or reticles local c = {} for i, g in ipairs(l) do c[i] = g end return { add_ref = function(s) return s end, get_elements = function() return c end } end }
 local env = setmetatable({ C = C, min = math.min, max = math.max, abs = math.abs, addr = function(o) return o and o.a or 0 end, hold = function(o) return o end, native = function() return scene end,
     sdk = { typeof = function(n) return n end, to_managed_object = function(p) return mem[p] end, to_ptr = function(p) return p end }, Vector3f = { new = function(x, y, z) return { x = x, y = y, z = z } end }, log = { info = function() end },
@@ -104,4 +104,13 @@ all, floats, reticles = {}, {}, {} for i = 1, 30 do interface("Gui_other" .. i, 
 hud.forget() frames(40) check(#hud.order == 31 and every(right) and a2.s.x == 1.44 and errors[1] == nil, "a new scene starts again: " .. tostring(errors[1]))
 back() for _, g in ipairs(all) do g.dead = true end all = {} a2.does.get_Scale = function() error("it was destroyed") end floats = {}
 for i = 1, 10 do interface("Gui_third" .. i, true) end frames(90) check(every(right) and errors[1] == nil, "also if nobody says so: " .. tostring(errors[1]))
+back() hud.forget()
+---- the ones of player 2: the same as those of player 1, on the other output
+for i = 1, 40 do interface("Gui_more" .. i, true) end local first = interface("Gui_ammunition", true) frames(60)
+check(right(first) and hud.known.Gui_ammunition == 0.72, "the one of player 1 is measured")
+local second = interface("Gui_ammunition", true, 2) local b = { g = second, phase = 0 } C.twin.bodies[1] = b local before = calls
+frames(1) check(right(second), "the one of player 2 is right in the first frame it is seen") local first_time = calls - before
+before = calls frames(1) check(right(second) and calls - before <= first_time, "and it is not measured")
+fill(second) frames(1) check(right(second), "also when the engine fills its tables again") b.phase = 6 frames(200) check(right(second) and errors[1] == nil, "and never twice: " .. tostring(errors[1]))
+back() check(clean(second) and clean(first), "both are given back as they were")
 print("RESULT: the interfaces are given their shape")

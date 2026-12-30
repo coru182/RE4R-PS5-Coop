@@ -994,7 +994,7 @@ local seen = 0
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerGuiObserver.Observer"):get_method("onLateUpdate"), function(args)
     local st = thread.get_hook_storage()
     st.kind = nil
-    C.twin.main = sdk.to_int64(args[1])         -- the interface of the game is handled on this thread
+    C.twin.main = true                          -- the interface of the game is at work
     if not C.p2 then return end
     local o = sdk.to_managed_object(args[2])
     if not o or o:read_dword(PHASE) ~= SETUP then return end
@@ -1745,7 +1745,7 @@ local FITTED = 0x50                             -- the size the tables were fill
 local NODE_ALL, NODE_DIRTY, CHILD, NEXT = 0x4C, 0x4E, 0x118, 0x38       -- via.gui.PlayObject
 local VIEW_KIND, IN_WORLD, VIEW_SIZE = 0x1D3, 4, 0x1D8                  -- via.gui.View
 local BIG, SMALL = 0.72, 0.5                    -- height kept: comfortable, and what always fits
-local hud = { list = {}, order = {}, at = 0, logged = 0, seen = {}, nodes = {} }
+local hud = { list = {}, order = {}, at = 0, logged = 0, seen = {}, nodes = {}, known = {} }
 local function node(o, at)
     local q = o:read_qword(at)
     return q ~= 0 and sdk.to_managed_object(sdk.to_ptr(q)) or nil
@@ -1817,10 +1817,13 @@ local function shape(h, on)                     -- corrects the tables of one in
     if on and g:read_float(FITTED) <= 0 then return end         -- not filled by the engine yet
     if on and h[3] and g:read_float(FIT + 48) == h[3][3] and g:read_float(FIT + 52) == h[3][4] then return end
     if on and not h.k then
-        local notes = measure(h, v)
         local go = g:call("get_GameObject")
         local name = go and tostring(go:call("get_Name")) or "?"
+        local same = h.mine and hud.known[name]                    -- the one of player 1 was measured already
+        local notes = same and { "as the one of player 1" } or measure(h, v)
+        h.k = same or h.k
         h.quick = name:find("Icon") ~= nil
+        if not h.mine then hud.known[name] = h.k end
         if not hud.seen[name] and hud.logged < 60 then
             hud.seen[name], hud.logged = true, hud.logged + 1
             log.info(string.format("interface %s: output %s, own texture %s, screen %.0f x %.0f, scales %.2f %.2f | %.2f %.2f, size kept %.2f; %s", name, tostring(g:call("get_RenderOutputID")), tostring(g:call("get_RenderTarget") ~= nil),
@@ -1856,6 +1859,13 @@ function hud.fit(g, k)                          -- one made here, meant for the 
     local h = hud.list[a]
     if not h then h = { g = hold(g) } hud.list[a] = h end
     if h.k ~= k then shape(h, false) h.k, h.quick, h.own = k, true, true end
+    shape(h, true)
+end
+function hud.mine(g)                            -- one of player 2 that is on the screen: from its first moment, without waiting for its turn
+    local a = addr(g)
+    local h = hud.list[a]
+    if not h then h = { g = hold(g), own = true } hud.list[a] = h end
+    h.mine = true
     shape(h, true)
 end
 -- Icons placed on top of things in the world do not use the tables. Their panel is scaled around its own position.
@@ -1994,6 +2004,7 @@ local function interfaces()                     -- every frame while the screen 
         if not (h.quick or young and h.live) then one(h) end
         if not young and (hud.i + C.n) % 4 == 0 and h.go then h.live = h.go:call("get_Valid") == true and h.go:call("get_DrawSelf") == true end
     end
+    for _, b in pairs(C.twin.bodies) do if b.phase and b.phase < 5 then try("interface", hud.mine, b.g) end end
     try("icons", loose, true)
 end
 local function interfaces_back()                -- the whole screen again: everything as the game left it
@@ -2565,18 +2576,16 @@ end, function(ret)
 end)
 for _, m in ipairs({ "requestDrawKeyIcon", "requestDrawNoticeIcon" }) do
     sdk.hook(WORK:get_method(m), function(args)
-        local st = thread.get_hook_storage()
-        st.wrapped = nil
+        if C.twin.doing == sdk.to_int64(args[2]) then return end
         local w = of_p2(args[2])
         if not w then return end
-        local ok = try("icon", m == "requestDrawKeyIcon" and near or use.known, w)
-        if ok and C.twin.usable(44) and cam.on and not C.menu and C.play and C.twin.enter(sdk.to_int64(args[1])) then st.wrapped = true return end
+        local key = m == "requestDrawKeyIcon"
+        local ok = try("icon", key and near or use.known, w)
+        if ok and C.twin.usable(44) and cam.on and not C.menu and C.play then
+            if key then C.twin.later(w, "requestDrawKeyIcon(chainsaw.InteractTriggerKey.OverrideDisable)", sdk.to_int64(args[3]) & 0xFFFFFFFF) else C.twin.later(w, "requestDrawNoticeIcon()") end
+        end
         return sdk.PreHookResult.SKIP_ORIGINAL
-    end, function(ret)
-        local st = thread.get_hook_storage()
-        if st.wrapped then st.wrapped = nil C.twin.leave() end
-        return ret
-    end)
+    end, nil)
 end
 sdk.hook(sdk.find_type_definition("chainsaw.GmDoorBase"):get_method("onStartOpen"), function(args)
     if not C.p1 or not C.p2 or (use.opens or 0) >= 40 then return end                -- for the report
@@ -2661,23 +2670,33 @@ sdk.hook(sdk.find_type_definition("chainsaw.InventoryControllersInfo"):get_metho
     if loot.shared <= 30 then log.info("player 2 picks up item " .. what .. " for player 1") end
     args[3] = sdk.to_ptr(addr(C.p1:call("get_ID")))
 end, nil)
--- Whether there is room is asked to the case the item will go to.
+-- Whether there is room is asked to the case the item will go to. The game finds a case by the kind of character, which is
+-- the same for both players. While something is done for player 2, those who ask get its case: whoever asks when it is
+-- called from here (loot.asking), because nothing else gets to run in the meantime, and one thread when it is the game that
+-- is doing it (loot.lent), because others may be asking for player 1 at the same time.
+loot.lent = {}
 sdk.hook(sdk.find_type_definition("chainsaw.DropItem"):get_method("checkEnablePickup"), function(args)
-    local a, d = sdk.to_managed_object(args[3]), sdk.to_managed_object(args[2])
-    loot.asking = nil
+    local st, a, d = thread.get_hook_storage(), sdk.to_managed_object(args[3]), sdk.to_managed_object(args[2])
+    st.t = nil
     if not C.body or not C.armed or not a or not d or a:read_qword(loot.WHO) ~= C.body then return end
     local item = d:read_qword(loot.ITEM)
     item = item ~= 0 and sdk.to_managed_object(sdk.to_ptr(item))
-    if item and loot.name(item:read_dword(loot.ID)) then loot.asking, loot.thread = addr(loot.case()), sdk.to_int64(args[1]) end
-end, function(ret) loot.asking = nil return ret end)
-sdk.hook(STORE:get_method("findInventoryController(chainsaw.InventoryManager.GetInventoryKey, chainsaw.InventoryControllerBase)"), function(args)
-    local mine = (loot.asking or 0) ~= 0 and sdk.to_int64(args[1]) == loot.thread          -- others may be asking for player 1 at the same time
-    thread.get_hook_storage().out = mine and sdk.to_int64(args[4]) or nil
+    if item and loot.name(item:read_dword(loot.ID)) then st.t = sdk.to_int64(args[1]) loot.lent[st.t] = addr(loot.case()) end
 end, function(ret)
-    local out = thread.get_hook_storage().out
-    if out and out > 0 and loot.asking and sdk.to_int64(ret) & 0xFF ~= 0 then
-        local o = sdk.to_managed_object(sdk.to_ptr(loot.asking))
-        o:write_qword(out - loot.asking, loot.asking)
+    local st = thread.get_hook_storage()
+    if st.t then loot.lent[st.t] = nil end
+    return ret
+end)
+sdk.hook(STORE:get_method("findInventoryController(chainsaw.InventoryManager.GetInventoryKey, chainsaw.InventoryControllerBase)"), function(args)
+    local st = thread.get_hook_storage()
+    local case = loot.asking or loot.lent[sdk.to_int64(args[1])] or 0
+    st.case, st.out = case, case ~= 0 and sdk.to_int64(args[4]) or 0
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if st.out ~= 0 and sdk.to_int64(ret) & 0xFF ~= 0 then
+        local o = sdk.to_managed_object(sdk.to_ptr(st.case))
+        o:write_qword(st.out - st.case, st.case)
+        loot.given = (loot.given or 0) + 1
     end
     return ret
 end)
@@ -3063,20 +3082,16 @@ end, function(ret)
 end)
 -- The game would draw the button with the camera of player 1, on the wrong half.
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerTargetSelector"):get_method("openGui"), function(args)
-    local st = thread.get_hook_storage()
-    st.wrapped = nil
-    if not own_selector(args[2]) then
+    if C.twin.doing == sdk.to_int64(args[2]) then return end
+    local sel = own_selector(args[2])
+    if not sel then
         local o = C.past and sdk.to_managed_object(args[2])
         if o and o:read_qword(melee.HEAD) == C.past.head then return sdk.PreHookResult.SKIP_ORIGINAL end       -- it is leaving
         return
     end
-    if C.twin.usable(87) and cam.on and not C.menu and C.twin.enter(sdk.to_int64(args[1])) then st.wrapped = true return end
+    if C.twin.usable(87) and cam.on and not C.menu then C.twin.later(sel, "openGui()") end
     return sdk.PreHookResult.SKIP_ORIGINAL
-end, function(ret)
-    local st = thread.get_hook_storage()
-    if st.wrapped then st.wrapped = nil C.twin.leave() end
-    return ret
-end)
+end, nil)
 for _, m in ipairs({ "requestFatal", "requestStompFatal", "requestKnifeFatal" }) do        -- for the report
     sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method(m), function(args)
         thread.get_hook_storage().go = C.head ~= nil and sdk.to_int64(args[2]) == C.head
@@ -3142,7 +3157,7 @@ local function info(o, i)
     if p and p:read_byte(ON) ~= 0 then return p:read_byte(LARGE) ~= 0 and 2 or 1 end
 end
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign.ActionSignGuiUnit"):get_method("update"), function(args)
-    thread.get_hook_storage().wrapped = nil
+    if C.twin.doing == sdk.to_int64(args[2]) then return end
     local u = sdk.to_managed_object(args[2])
     local o = u and u:read_qword(OWNER) or 0
     if not own(o) then return C.past and o ~= 0 and o == sign.at and sdk.PreHookResult.SKIP_ORIGINAL or nil end         -- also when it is leaving
@@ -3155,13 +3170,9 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign.ActionSignGuiUn
         end
         sign.n, sign.parry, sign.avoid = C.n, parry, avoid
     end
-    if C.twin.usable(101) and C.twin.usable(100) and cam.on and not C.menu and C.twin.enter(sdk.to_int64(args[1])) then thread.get_hook_storage().wrapped = true return end
+    if C.twin.usable(101) and C.twin.usable(100) and cam.on and not C.menu then C.twin.later(u, "update()") end
     return sdk.PreHookResult.SKIP_ORIGINAL
-end, function(ret)
-    local st = thread.get_hook_storage()
-    if st.wrapped then st.wrapped = nil C.twin.leave() end
-    return ret
-end)
+end, nil)
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign"):get_method("onHitParry"), function(args)
     thread.get_hook_storage().mine = own(sdk.to_int64(args[2]))
 end, function(ret)
@@ -3798,24 +3809,65 @@ do                                              -- if the game closed by itself 
     end
     twin.fine = k ~= nil and k.version == twin.VERSION and not k.trying and not k.again         -- it worked the last time
 end
-local function say(s) twin.logged = twin.logged + 1 if twin.logged <= 160 then log.info("second interface: " .. s) end end
+twin.most, twin.starts = 160, 0                 -- lines for the report: enough for each time it is set up, and not without end
+local function say(s) twin.logged = twin.logged + 1 if twin.logged <= twin.most then log.info("second interface: " .. s) end end
 local function manager_of() return single("chainsaw.GuiManager") end
 local function alive() return cam.on and not cam.whole and C.p2 and C.play and not C.menu end
----- the table in place, only for what is done here and now
-function twin.enter(id)                         -- id: the thread it runs on; the game reads the table on its main thread
-    if twin.state ~= "on" or not C.p2 then return false end
-    if id and id ~= twin.main then
-        if not twin.other then twin.other = true say("something runs on another thread and is left out") end
-        return false
+---- how many panels of each kind are open
+-- The game keeps one count for everybody, and some panels stay on the screen because another one is open: the ammunition,
+-- while there is a reticle. The ammunition of player 1 came up when player 2 aimed, and the other way around. The panels of
+-- player 2 are left out of that count, and what is done for player 2 sees a count of its own.
+twin.DATA, twin.KINDS_OPEN, twin.NUM = 0x18, 0x20, 0x18         -- GuiManager: PlayerGuiOpenCloseData; its ActiveGuiTypeDatas; ActiveGuiTypeData.ActiveNum
+twin.open, twin.late = {}, {}                   -- how many of its own are open; the ones that go away while they are open
+local function counts(gm)                       -- where the game keeps the count of each kind that player 2 has
+    local d = gm:read_qword(twin.DATA)
+    if twin.counts and twin.counts.at == d then return twin.counts end
+    local l = d ~= 0 and node(gm, twin.DATA)
+    l = l and node(l, twin.KINDS_OPEN)
+    if not l then return {} end
+    local t = { at = d }
+    for _, k in ipairs(twin.KINDS) do
+        local x = node(l, 0x20 + k * 8)
+        if x then t[#t + 1] = { k = k, o = hold(x) } end
     end
+    twin.counts = t
+    return t
+end
+function twin.counted(a, opens)                 -- a panel opens or closes; true if it is one of player 2, which the game must not count
+    local b = twin.bodies[a]
+    if not b or not opens and not b.open then return false end          -- one that opened before it was known here was counted by the game
+    if opens and not b.open then twin.open[b.k] = (twin.open[b.k] or 0) + 1
+    elseif not opens then twin.open[b.k] = max(0, (twin.open[b.k] or 0) - 1) end
+    b.open = opens or nil
+    if twin.depth > 0 then
+        for _, x in ipairs(twin.counts or {}) do if x.k == b.k then x.put = twin.open[b.k] x.o:write_dword(twin.NUM, x.put) end end
+    end
+    return true
+end
+function twin.leaving(a)                        -- one that goes away: true if it was open and not in the count of the game
+    local b = twin.bodies[a]
+    local open = b and b.open or twin.late[a]
+    if b and b.open then twin.open[b.k] = max(0, (twin.open[b.k] or 0) - 1) end
+    twin.bodies[a], twin.late[a] = nil, nil
+    return open == true
+end
+---- the table in place, only for what is done here and now
+-- All of this happens at the end of the updates of a frame, in calls made from here. The game itself uses its interface from
+-- whichever thread is free, so nothing of player 2 is done while the game is at it: it is noted, and done here (twin.later).
+function twin.enter()
+    if twin.state ~= "on" or not C.p2 then return false end
     twin.depth = twin.depth + 1
     if twin.depth > 1 then return true end
     local gm = manager_of()
     twin.gm = gm
     twin.first = gm:read_qword(twin.TABLE)
     gm:write_qword(twin.TABLE, twin.table)
-    twin.asking, twin.thread = loot.asking, loot.thread
-    loot.asking, loot.thread = twin.case, twin.main
+    for _, x in ipairs(counts(gm)) do
+        x.was, x.put = x.o:read_dword(twin.NUM), twin.open[x.k] or 0
+        if x.was ~= x.put then x.o:write_dword(twin.NUM, x.put) end
+    end
+    twin.asking = loot.asking
+    loot.asking = twin.case
     return true
 end
 function twin.leave()
@@ -3823,7 +3875,11 @@ function twin.leave()
     twin.depth = twin.depth - 1
     if twin.depth > 0 then return end
     twin.gm:write_qword(twin.TABLE, twin.first)
-    loot.asking, loot.thread = twin.asking, twin.thread
+    for _, x in ipairs(twin.counts or {}) do    -- the difference, in case the game counted something in the meantime
+        if x.was and x.was ~= x.put then x.o:write_dword(twin.NUM, max(0, x.was + x.o:read_dword(twin.NUM) - x.put)) end
+        x.was = nil
+    end
+    loot.asking = twin.asking
 end
 function twin.with(what, f, ...)
     if not twin.enter() then return end
@@ -3832,6 +3888,35 @@ function twin.with(what, f, ...)
     twin.depth = d
     twin.leave()
     return r
+end
+---- what the game asks for player 2 in the middle of its updates
+twin.put_off, twin.kept, twin.done = {}, {}, {}
+function twin.later(o, m, ...)                  -- o: the object, m: what is to be called, and what with
+    local a = addr(o)
+    if #twin.put_off >= 40 then return end
+    local k = twin.kept[a] or { o = hold(o) }
+    k.n, twin.kept[a] = C.n, k
+    twin.put_off[#twin.put_off + 1] = { a = a, o = k.o, m = m, s = C.p2 and C.p2:read_qword(twin.STATE), n = select("#", ...), ... }
+end
+function twin.catch_up()
+    local list = twin.put_off
+    if C.n % 300 == 0 then for a, k in pairs(twin.kept) do if C.n - k.n > 120 then twin.kept[a] = nil end end end
+    if #list == 0 then return end
+    twin.put_off = {}
+    twin.with("put off", function()
+        local now = C.p2:read_qword(twin.STATE)
+        for _, x in ipairs(list) do
+            local name = x.m:match("^%w+")
+            local other = x.s and x.s ~= now    -- what player 2 was doing when it was asked: the game clears it every frame
+            twin.doing = x.a
+            if other then C.p2:write_qword(twin.STATE, x.s) end
+            try(name, x.o.call, x.o, x.m, table.unpack(x, 1, x.n))
+            if other and C.p2:read_qword(twin.STATE) == x.s then C.p2:write_qword(twin.STATE, now) end
+            twin.doing = nil
+            if not twin.done[name] then twin.done[name] = true say("asked by the game for player 2 and done here: " .. name) end
+        end
+    end)
+    twin.doing = nil
 end
 function twin.on(...)                           -- have these been seen working? until then the drawings made here stay
     if twin.state ~= "on" then return false end
@@ -3960,7 +4045,8 @@ local function attend(t)                        -- finds the new panels and keep
             if not found or not g then return end
             b = { b = hold(found), g = hold(g), k = t.k, name = found:get_type_definition():get_full_name() }
             t.bodies[a], twin.bodies[addr(found)] = b, b
-            say(string.format("%s: panel %s, ready %s", twin.NAMES[t.k], b.name, tostring(g:call("get_Ready"))))
+            t.n = (t.n or 0) + 1
+            if t.n == 1 then say(string.format("%s: panel %s, ready %s", twin.NAMES[t.k], b.name, tostring(g:call("get_Ready")))) end
         end
         if b.g:call("get_RenderOutputID") ~= 2 then b.g:call("set_RenderOutputID", 2) end
         local phase = b.b:read_dword(twin.PHASE)
@@ -3982,20 +4068,60 @@ local function watch(name)
     twin.eyes[#twin.eyes + 1] = o
     if name:find("Shortcut") then twin.watchers = { [addr(o)] = o } end
 end
+local function unwatch(o) twin.with("closing", function() o:call("onClear()") o:call("onDestroy()") end) end
+-- Each of them looks for the case of its player once, when it starts, and keeps it: with the wrong one, the ammunition of
+-- player 1 is what shows on the half of player 2. It is looked at from time to time, and the watcher is made again.
+twin.HUD, twin.WORKS = "chainsaw.gui.HudGuiObserver", 0x38     -- its _WorkList
+twin.HOLDS = { ["chainsaw.gui.RemainingBulletGuiWork"] = 0x58, ["chainsaw.gui.KnifeHudGuiWork"] = 0x48, ["chainsaw.gui.WeaponShortcutGuiObserver"] = 0x38 }     -- _InventoryController
+function twin.cases(f)                          -- everything that keeps a case: what it is, and which one it has (0: none yet)
+    local function look(o)
+        local n = o:get_type_definition():get_full_name()
+        if twin.HOLDS[n] then f(o, n:match("%w+$"), o:read_qword(twin.HOLDS[n])) end
+    end
+    for _, o in ipairs(twin.eyes or {}) do
+        look(o)
+        local l = o:get_type_definition():get_full_name() == twin.HUD and node(o, twin.WORKS)
+        local items = l and node(l, 0x10)
+        for i = 0, items and min(l:read_dword(0x18), 32) - 1 or -1 do
+            local w = node(items, 0x20 + i * 8)
+            if w then look(w) end
+        end
+    end
+end
+function twin.check()
+    local wrong, right = nil, {}
+    twin.cases(function(_, n, has)
+        if has ~= 0 and has ~= twin.case then wrong = (wrong and wrong .. ", " or "") .. n elseif has ~= 0 then right[#right + 1] = n end
+    end)
+    if not wrong then
+        if #right > 0 and not twin.checked then twin.checked = true say("with the case of player 2: " .. table.concat(right, ", ") .. "; handed over " .. tostring(loot.given or 0) .. " times") end
+        return
+    end
+    twin.mended = (twin.mended or 0) + 1
+    say("with the case of somebody else: " .. wrong .. (twin.mended <= 3 and "; watching again" or "; given to it"))
+    if twin.mended <= 3 then
+        local names = {}
+        for i, o in ipairs(twin.eyes) do names[i] = o:get_type_definition():get_full_name() unwatch(o) end
+        twin.eyes, twin.watchers, twin.checked = {}, nil, nil
+        for _, n in ipairs(names) do twin.with("watching", watch, n) end
+    else
+        local case = loot.case()
+        twin.cases(function(o, _, has) if has ~= 0 and has ~= twin.case then o:set_field("_InventoryController", case) end end)
+    end
+end
 local function trying(on) json.dump_file(twin.FILE, { version = twin.VERSION, trying = on or nil }) end
 function twin.drop(why)
     if twin.state == "off" then return end
     say("put away: " .. why)
-    if twin.state == "on" then
-        for _, o in ipairs(twin.eyes or {}) do twin.with("closing", function() o:call("onClear()") o:call("onDestroy()") end) end
-    end
+    if twin.state == "on" then for _, o in ipairs(twin.eyes or {}) do unwatch(o) end end
+    for a, b in pairs(twin.bodies) do if b.open then twin.late[a] = true end end
     if twin.risk then trying(false) twin.risk = nil end
     for _, t in pairs(twin.list) do
         try("panel", function() if t.go:call("get_Valid") == true then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, t.go) end end)
     end
     twin.back = C.n + 10
     twin.state, twin.list, twin.bodies, twin.seen, twin.eyes, twin.who, twin.at, twin.probe = "off", {}, {}, {}, {}, nil, C.n, nil
-    twin.watchers, twin.told = nil, {}
+    twin.watchers, twin.told, twin.open, twin.put_off, twin.kept, twin.checked, twin.mended = nil, {}, {}, {}, {}, nil, nil
 end
 function twin.step()                            -- every frame, before the camera is placed
     if twin.off then return end
@@ -4018,6 +4144,8 @@ function twin.step()                            -- every frame, before the camer
         trying(true)
         twin.risk = C.n
         twin.kinds = twin.game:call("get_Count")
+        twin.starts = twin.starts + 1
+        if twin.starts <= 6 then twin.logged = min(twin.logged, twin.most - 90) end        -- what happens the next times counts as much
         say("starting; kinds in the table: " .. tostring(twin.kinds))
         local d = sdk.create_instance(twin.DICT):add_ref()
         d:call(".ctor(System.Collections.Generic.IDictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>)", twin.game)
@@ -4049,52 +4177,35 @@ function twin.step()                            -- every frame, before the camer
     if twin.risk and C.n - twin.risk > (twin.fine and 90 or 300) then twin.risk = nil trying(false) say("set up without trouble") end
     if C.n % 30 == 0 then
         if twin.game:call("get_Count") ~= twin.kinds then return twin.drop("the game changed its table") end
-        twin.case = addr(loot.case())
+        local case = addr(loot.case())
+        if case ~= 0 then twin.case = case try("its case", twin.check) end
         try("log", keep_log)
     end
     for _, t in pairs(twin.list) do if t.ready then try("panels", attend, t) end end
     try("interface under the case", twin.dim)
     try("weapon shortcuts", twin.overdue)
     if alive() then twin.reticle() twin.tell() try("weapon shortcuts", twin.open_shortcuts) try("weapon shortcuts", twin.after_shortcuts) else twin.told, twin.flick = {}, nil end
-    for _, t in pairs(twin.list) do             -- the manager only updates the controllers of its own table
-        if t.ready then twin.with("updating", t.c.call, t.c, "updateProcess()") end
-    end
+    try("put off", twin.catch_up)
+    twin.with("updating", function()            -- the manager only updates the controllers of its own table
+        for _, t in pairs(twin.list) do if t.ready then try("updating", t.c.call, t.c, "updateProcess()") end end
+    end)
     if not alive() then return end
     local now = os.clock()
     local dt = min(0.05, max(0.005, now - (twin.t or now)))
     twin.t = now
-    for _, o in ipairs(twin.eyes) do twin.with("watching", o.call, o, "onLateUpdate(System.Single)", dt) end
+    twin.with("watching", function() for _, o in ipairs(twin.eyes) do try("watching", o.call, o, "onLateUpdate(System.Single)", dt) end end)
 end
 ---- what the game does for player 2 with its interface
-function twin.wrap(type, method, mine, k)       -- runs the original with the second table, or not at all
-    local d = sdk.find_type_definition(type)
-    local m = d and d:get_method(method)
-    if not m then return log.info("second interface: no " .. type .. "." .. method) end
-    sdk.hook(m, function(args)
-        local st = thread.get_hook_storage()
-        st.wrapped = nil
-        local r = mine(args)
-        if not r then return end
-        if r == true and twin.usable(k) and alive() and not C.two.down and twin.enter(sdk.to_int64(args[1])) then st.wrapped = true return end
-        return sdk.PreHookResult.SKIP_ORIGINAL
-    end, function(ret)
-        local st = thread.get_hook_storage()
-        if st.wrapped then st.wrapped = nil twin.leave() end
-        return ret
-    end)
-end
 -- The panel of the D-pad counts its own time and then asks its manager to close it. Without the second table in place, the
 -- one that closed was the one of player 1, and this one stayed on the screen for good.
 twin.STEP, twin.WAITING = 0x1E8, 4              -- WeaponShortcut2GuiBehavior.CurrStep: it has asked to be closed
 sdk.hook(sdk.find_type_definition("chainsaw.WeaponShortcut2GuiBehavior"):get_method("lateUpdate"), function(args)
-    local st = thread.get_hook_storage()
-    st.own = twin.bodies[sdk.to_int64(args[2])] ~= nil and twin.enter(sdk.to_int64(args[1])) or nil
-end, function(ret)
-    local st = thread.get_hook_storage()
-    if st.own then st.own = nil twin.leave() end
-    return ret
-end)
-function twin.overdue()                         -- in case it is asked for from a thread that may not use the table
+    local a = sdk.to_int64(args[2])
+    if twin.doing == a or not twin.bodies[a] or twin.state ~= "on" then return end
+    twin.later(sdk.to_managed_object(args[2]), "lateUpdate()")
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+function twin.overdue()                         -- in case it does not go away
     for _, b in pairs(twin.list[98] and twin.list[98].bodies or {}) do
         local late = b.phase and b.phase <= 2 and b.b:read_dword(twin.STEP) == twin.WAITING
         b.late = late and (b.late or 0) + 1 or 0
@@ -4128,11 +4239,12 @@ twin.HEAD_CONTEXT = 0x50                        -- CharacterHeadUpdater: the cha
 twin.HOLD = 0x100                               -- PlayerDefine.State: aiming
 twin.LEFT, twin.STAGE = 0x204, 0x1F0            -- ReticleGuiBehavior: RemainingDisplayTimeSec, CurrStep
 -- The game asks for the reticle every frame, from whichever thread is free, and takes it away two frames after the last
--- time. The second table can only be used on the main thread, so what is asked is noted and done there. By then the game
--- may have cleared what the player is doing, which it looks at before showing anything: it is put back for that moment.
+-- time. The second table can only be used once the game is done with its updates, so what is asked is noted and done then.
+-- By then the game may have cleared what the player is doing, which it looks at before showing anything: it is put back for
+-- that moment.
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerActionUpdaterInputUnit"):get_method("procReticleGui"), function(args)
     local a = sdk.to_int64(args[2])
-    if twin.sighting and twin.sighting == a and sdk.to_int64(args[1]) == twin.main then return end
+    if twin.sighting and twin.sighting == a then return end
     local o = (C.past or C.head and C.p2) and sdk.to_managed_object(args[2])
     local h = o and o:read_qword(twin.INPUT_HEAD)
     if h and C.past and h == C.past.head then return sdk.PreHookResult.SKIP_ORIGINAL end       -- it is leaving: the interface of player 1 would show it when it is not there any more
@@ -4265,7 +4377,7 @@ function twin.reticle()
 end
 -- Which half to draw on is worked out from the camera of the character; player 2 has none, so it gets what player 1 gets.
 sdk.hook(sdk.find_type_definition("chainsaw.GuiUtil"):get_method("findRenderTarget(via.GameObject)"), function(args)
-    thread.get_hook_storage().mine = twin.depth > 0 and C.body ~= nil and sdk.to_int64(args[1]) == twin.main and sdk.to_int64(args[2]) == C.body
+    thread.get_hook_storage().mine = twin.depth > 0 and C.body ~= nil and sdk.to_int64(args[2]) == C.body
 end, function(ret)
     if thread.get_hook_storage().mine then return sdk.to_ptr(twin.half or 0) end
     return ret
@@ -4277,11 +4389,11 @@ for _, w in ipairs({ { "chainsaw.LargeActionSignGuiBase3Behavior", "findInventor
     if m then
         sdk.hook(m, function(args)
             local st = thread.get_hook_storage()
-            st.lent = twin.depth == 0 and twin.bodies[sdk.to_int64(args[2])] ~= nil
-            if st.lent then st.a, st.t = loot.asking, loot.thread loot.asking, loot.thread = twin.case, sdk.to_int64(args[1]) end
+            st.t = twin.bodies[sdk.to_int64(args[2])] ~= nil and sdk.to_int64(args[1]) or nil
+            if st.t then st.was, loot.lent[st.t] = loot.lent[st.t], twin.case end
         end, function(ret)
             local st = thread.get_hook_storage()
-            if st.lent then st.lent = nil loot.asking, loot.thread = st.a, st.t end
+            if st.t then loot.lent[st.t] = st.was st.t = nil end
             return ret
         end)
     end
@@ -4432,11 +4544,12 @@ end
 -- when they close and when they are taken away.
 pane.own, pane.kept_out = {}, 0
 local BASE = sdk.find_type_definition("chainsaw.GuiBehaviorBase")
-for _, m in ipairs({ "<onInstantiated>b__204_0", "<onInstantiated>b__204_1" }) do         -- what each one does when it opens, and once it is closed
+for i, m in ipairs({ "<onInstantiated>b__204_0", "<onInstantiated>b__204_1" }) do         -- what each one does when it opens, and once it is closed
     local d = BASE:get_method(m)
     if d then
         sdk.hook(d, function(args)
-            if not pane.own[sdk.to_int64(args[2])] then return end
+            local a = sdk.to_int64(args[2])
+            if not pane.own[a] and not twin.counted(a, i == 1) then return end
             pane.kept_out = pane.kept_out + 1
             return sdk.PreHookResult.SKIP_ORIGINAL
         end, nil)
@@ -4444,7 +4557,8 @@ for _, m in ipairs({ "<onInstantiated>b__204_0", "<onInstantiated>b__204_1" }) d
 end
 sdk.hook(BASE:get_method("onDestroy"), function(args)
     local a = sdk.to_int64(args[2])
-    if not pane.own[a] then return end
+    local open = twin.leaving(a)                -- those of the interface that is always there
+    if not pane.own[a] and not open then return end
     pane.own[a] = nil
     sdk.to_managed_object(args[2]):write_dword(PHASE, 6)        -- one that goes away while it is open is taken out of the count
 end, nil)
@@ -4591,7 +4705,7 @@ function stand.step(t, wanted)                  -- they are seen from the moment
     dx, dy = dx / u, dy / u
     local p = t.root:call("get_Position")
     if not (abs(p.x - dx) < 0.5 and abs(p.y - dy) < 0.5) then t.root:call("set_Position", Vector3f.new(dx, dy, 0)) end
-    if t.menu and t.list and (C.n - t.came < 3 or C.n % 30 == 0) then pane.uncut(t, t.list, t.scroll) end
+    if t.menu then pane.masks(t, x - 960, u) end
     t.steps = (t.steps or 0) + (t.menu and 1 or 0)
     if t.steps == 30 or t.steps == 600 then
         local q, s = t.t:call("get_Rotation"), t.t:call("get_LocalScale")
@@ -4636,19 +4750,7 @@ local function deep(o, depth, left, sx, sy, f)  -- the same, telling how much ea
     end
 end
 local function size_of(o) local s = o:call("get_Size") if s then return s:get_field("w"), s:get_field("h") end end      -- a text has none
-local function widen(o, w, h, kx, ky)           -- around its middle
-    pane.size = pane.size or ValueType.new(sdk.find_type_definition("via.Size"))
-    pane.size:set_field("w", w * kx + 0.0) pane.size:set_field("h", h * ky + 0.0)
-    local p, c = o:call("get_Position"), o:call("get_ControlPoint") or 0
-    o:call("set_Size(via.Size)", pane.size)
-    o:call("set_Position", Vector3f.new(p.x + w * (kx - 1) * ((c & 3) / 2 - 0.5), p.y + h * (ky - 1) * ((c >> 2) / 2 - 0.5), p.z))
-end
-local function again(list, kx, ky)              -- those that are as the game had them
-    for _, x in ipairs(list) do
-        local w, h = size_of(x.o)
-        if w and abs(w - x.w) < 1 and abs(h - x.h) < 1 then widen(x.o, w, h, kx, ky) end
-    end
-end
+
 -- What tells where these are: the pictures in them. For the D-pad also the background of each of its eight places, which does
 -- not change with what they have, and what darkens the screen behind it, which has to cover the half wherever it is moved to.
 function pane.marks(t, panels, places)
@@ -4712,22 +4814,93 @@ function pane.curtain()
         draw.filled_rect(960 + i * 52, 0, 52, 48, c) draw.filled_rect(960 + i * 52, 1032, 52, 48, c)
     end
 end
--- What cuts the lines of a list at its edges is worked out for the whole screen: in a half it falls at half the distance
--- from the edge, over the lines. It is made so wide that it only cuts above and below.
-function pane.uncut(t, k, scroll)
-    if not t.cuts then
-        local all, left = {}, { 1500 }
-        t.cuts, t.uncut = {}, {}
-        walk(t.g:call("get_View"), 12, left, function(c, d)
-            if (c:call("get_MaskType") or 0) < 2 then return end
-            local w, h = size_of(c)
-            if #all < 12 then all[#all + 1] = string.format("%s %.0f x %.0f", d:get_full_name():gsub("^via%.gui%.", ""), w or 0, h or 0) end
-            if w and w >= 250 and h >= 80 then t.cuts[#t.cuts + 1] = { o = hold(c), w = w, h = h } end       -- not those of a single line
-        end)
-        say(string.format("%s: %d pieces looked at, what cuts them: %s", NAMES[t.k], 1500 - left[1], #all > 0 and table.concat(all, ", ") or "nothing"))
+-- What cuts the lines of a list at its edges, and what shows for how long a button has been held, are masks. The game draws
+-- them apart and looks them up as if this half were the whole screen: each one falls at half its distance from the left edge
+-- of the half, over the lines. So they are put at twice that distance and twice as wide, in every frame, because the game
+-- goes on moving some of them. The ones that cut a whole list are put away when there is nothing in it to scroll.
+local mask = { MOST = 48, UP = 0xD0, TO_PARENT = 4, told = {} }         -- via.gui.TransformObject: from what is in it to the whole interface; MaskMode.ApplyToParent
+pane.mask = mask
+function mask.find(t)
+    local path, left, was, o = {}, { 1500 }, t.masks or {}, t.list and t.scroll
+    for _ = 1, 16 do                            -- the list, and all that it hangs from
+        if not o then break end
+        path[addr(o)], o = true, o:call("get_Parent")
     end
-    again(t.cuts, 6, 1)
-    if #t.cuts == 0 and scroll and not t.uncut[k] then t.uncut[k] = true scroll:call("set_MaskMode(via.gui.MaskMode)", 3) end       -- nothing of the list is cut
+    t.masks = {}
+    local function under(o, deep, cuts)         -- cuts: a mask cuts what comes after it in the same place, so what is found here, before the list, cuts it
+        local c = o:call("get_Child")
+        while c and left[1] > 0 do
+            left[1] = left[1] - 1
+            if c:get_type_definition():is_a("via.gui.Control") then
+                local on = path[addr(c)]
+                if deep > 0 then under(c, deep - 1, on or cuts and c:call("get_MaskMode") == mask.TO_PARENT) end
+                if on then cuts = false end
+            elseif (c:call("get_MaskType") or 0) >= 2 and #t.masks < mask.MOST then
+                local a = addr(c)
+                local m = was[a] or { o = hold(c), up = hold(o) }
+                m.cuts = cuts and true or false
+                t.masks[a], t.masks[#t.masks + 1] = m, m
+            end
+            c = c:call("get_Next")
+        end
+    end
+    local v = t.g:call("get_View")
+    under(v, 12, path[addr(v)])
+    t.looked = 1500 - left[1]
+end
+function mask.put(m, w, h, x, y, z)             -- to where it has to be; it says if it was not there
+    local far, moved = abs(w - m.w1) > 0.01, abs(x - m.x1) > 0.01
+    if far then
+        pane.size = pane.size or ValueType.new(sdk.find_type_definition("via.Size"))
+        pane.size:set_field("w", m.w1 + 0.0) pane.size:set_field("h", h + 0.0)
+        m.o:call("set_Size(via.Size)", pane.size)
+    end
+    if moved then m.o:call("set_Position", Vector3f.new(m.x1, y, z)) end
+    return far or moved
+end
+function pane.masks(t, x, u)                    -- x: how far from the edge of the half the panel starts; u: what one of its points measures
+    local age, k = C.n - t.came, t.list or 1
+    if t.masked ~= t.came or age == 12 then t.masked = t.came mask.find(t) end          -- the lines are made as they are needed
+    local fits = t.list ~= nil and #t.menu <= t.lines
+    for _, m in ipairs(t.masks) do
+        local hide = fits and m.cuts
+        if hide then
+            if m.o:call("get_Visible") then m.hidden = (m.hidden or 0) + 1 m.o:call("set_Visible(System.Boolean)", false) end
+        elseif m.hidden then m.hidden = nil m.o:call("set_Visible(System.Boolean)", true) end
+        local w, h = size_of(m.o)
+        if w and not hide then
+            local p, g, s = m.o:call("get_Position"), m.o:call("get_GlobalPosition"), m.up:read_float(mask.UP)
+            if not (s > 0.01 and s < 100) then s = 1 end
+            if not m.w1 or abs(w - m.w1) > 0.01 then m.w = w end                -- as the game has just left it
+            if not m.x1 or abs(p.x - m.x1) > 0.01 then m.x = p.x end
+            m.far = x + (g.x - (p.x - m.x) * s) * u
+            m.w1, m.x1 = 2 * m.w, m.x + m.far / (u * s)
+            if mask.put(m, w, h, p.x, p.y, p.z) then m.times = (m.times or 0) + 1 end
+        end
+        m.h = h
+    end
+    if age == 45 and (mask.told[k] or 0) < 2 then
+        mask.told[k] = (mask.told[k] or 0) + 1
+        local out = {}
+        for i, m in ipairs(t.masks) do
+            if i > 14 then break end
+            out[i] = string.format("%s in %s, %.0f x %.0f", tostring(m.o:call("get_Name")), tostring(m.up:call("get_Name")), m.w or size_of(m.o) or 0, m.h or 0) .. (m.hidden and string.format(" put away %d times", m.hidden)
+                or m.w1 and string.format(" at %.0f, set %d times and %d late", m.far, m.times or 0, m.late or 0) or "") .. (m.cuts and " (cuts the list)" or "")
+        end
+        say(string.format("%s: list %d with %d of %s lines, %d pieces looked at, %d masks: %s", NAMES[t.k], k, #t.menu, tostring(t.lines), t.looked, #t.masks, table.concat(out, "; ")))
+    end
+end
+function mask.last()                            -- just before it is drawn: whatever the game has moved again in between
+    local t = pane.list[22]
+    if not t or not t.menu or not t.masks or t.masked ~= t.came or C.n - (t.asked or -10) > 1 then return end
+    for _, m in ipairs(t.masks) do
+        if m.hidden then if m.o:call("get_Visible") then m.late = (m.late or 0) + 1 m.o:call("set_Visible(System.Boolean)", false) end
+        elseif m.w1 then
+            local w, h = size_of(m.o)
+            local p = m.o:call("get_Position")
+            if mask.put(m, w, h, p.x, p.y, p.z) then m.late = (m.late or 0) + 1 end
+        end
+    end
 end
 -- What is not in the middle of the whole screen would be out of the half: the places are looked for and brought there.
 local SLIP = 146                                -- of 1920: the middle of its pictures is this far to the right of the middle of the D-pad, as seen on the screen
@@ -5839,15 +6012,21 @@ local function run(bag, r)
     things(f, bag)
     if f.busy then return false end
     pointer(f, bag)
+    faces.see(f, bag.look ~= nil)
     if not f.on then
         f.on = C.n
         faces.shows = (faces.shows or 0) + 1
-        if faces.hidden then for _, x in ipairs(f.list) do x.go:call("set_DrawSelf", false) end end
         if faces.shows <= 6 then say(string.format("plates, numbers and cursor in place after %d frames", C.n - f.at)) end
     end
     if C.n - f.on > 60 and (r.on or r.ready) and not faces.proven then faces.proven = true say("plates, numbers and cursor work") end
     if r.on and C.n - max(f.on, r.on) > 60 and not faces.checked then faces.checked = true details(f) end
     return true
+end
+function faces.see(f, away)                     -- the numbers and the cursor are seen through anything, so they are away while something is being examined
+    local dark = away or faces.hidden or false
+    if (f.dark or false) == dark then return end
+    f.dark = dark
+    for _, x in ipairs(f.list) do x.go:call("set_DrawSelf", not dark) end
 end
 function faces.step(bag, r)                     -- true when they are in place, or will not be
     if not faces.usable() then return true end
@@ -5862,7 +6041,7 @@ function faces.flip()                           -- R3: the original ones or the 
     local f = model.rig and model.rig.faces
     if not f or not f.on then return end
     faces.hidden = not faces.hidden
-    for _, x in ipairs(f.list) do x.go:call("set_DrawSelf", not faces.hidden) end
+    faces.see(f, false)
     log.info("R3 in the case of player 2: now with the " .. (faces.hidden and "drawn" or "original") .. " plates, numbers and cursor.")
     return faces.hidden and C.tr("Drawn by the mod", "Dibujado por el mod") or C.tr("Original interface", "Interfaz original")
 end
@@ -7343,7 +7522,8 @@ function bag.draw()
     if not bag.at then return end
     local rows, cols = bag.rows, bag.cols
     local real = C.model.ready()                -- the models of the game are there: only what is written goes on top
-    local faces = real and C.model.faces.shown()        -- and those of its interface: plates, numbers and cursor
+    local near = real and bag.look and C.model.has(bag.look.key)        -- one of them is being examined: nothing of the case is written over it
+    local faces = real and (C.model.faces.shown() or near)              -- and those of its interface: plates, numbers and cursor
     if not real and C.model.soon() then return end
     local s = math.floor(min(48, 560 / cols, 380 / rows))
     local gx, gy = math.floor(1440 - s * cols / 2), 330
@@ -7362,9 +7542,11 @@ function bag.draw()
         for r = 1, rows - 1 do draw.filled_rect(gx, gy + r * s, gw, 1, 0x38B0B4B8) end
     end
     local up = real and 20 or 0
-    draw.outline_rect(1424, 150 - up, 32, 20, 0xFFD0D0D0) draw.outline_rect(1434, 145 - up, 12, 6, 0xFFD0D0D0) draw.filled_rect(1424, 158 - up, 32, 1, 0xFFD0D0D0)
-    draw.filled_rect(1405, 180 - up, 70, 2, 0xFFD0D0D0)
-    imgui.push_font_size(20) centered(C.tr("ITEMS", "OBJETOS"), 1440, 188 - up) imgui.pop_font_size()
+    if not near then
+        draw.outline_rect(1424, 150 - up, 32, 20, 0xFFD0D0D0) draw.outline_rect(1434, 145 - up, 12, 6, 0xFFD0D0D0) draw.filled_rect(1424, 158 - up, 32, 1, 0xFFD0D0D0)
+        draw.filled_rect(1405, 180 - up, 70, 2, 0xFFD0D0D0)
+        imgui.push_font_size(20) centered(C.tr("ITEMS", "OBJETOS"), 1440, 188 - up) imgui.pop_font_size()
+    end
     local m, sel = bag.move, not bag.move and under() or nil
     local function frame(r, c, h, w, fill, line)        -- some cells, as they are seen
         local x1, y1 = spot(r, c)
@@ -7640,6 +7822,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     try("vibration", C.feel.step)
     try("vibration", C.feel.buzz)
 end)
+re.on_pre_application_entry("BeginRendering", function() try("panels of the case", C.pane.mask.last) end)
 re.on_application_entry("LateUpdateBehavior", function()
     try("bones of the look", cast.fit.step)
     if C.n % 2 == 0 and ready >= 16 then

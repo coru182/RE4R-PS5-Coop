@@ -76,7 +76,7 @@ local function start(more)
                 if tr then W.stood = (W.stood or 0) + 1 tr.turned = turned end
                 return 1190 + c * 50 + dx * 900, 250 + r * 50 - dy * 900, 900
             end }, VERSION = "x",
-        twin = { state = "on", NAMES = {}, AWAKE = {}, STOPS = 0x68, PHASE = 0x8C, game = obj("table", { ContainsKey = function(_, k) return k ~= W.none end }), make = make, with = function(_, f, ...) return f(...) end,
+        twin = { state = "on", NAMES = {}, AWAKE = {}, STOPS = 0x68, PHASE = 0x8C, game = obj("table", { ContainsKey = function(_, k) return k ~= W.none end }), make = make, counted = function() return false end, leaving = function() return false end, with = function(_, f, ...) return f(...) end,
             panels = function(t, f) local x = W[t.k] if W.n >= x.b.ready then x.b.m[0x70] = 1 f(x.go) end end } }
     local ring = { middle = function(t) local p, s = t:call("get_GlobalPosition"), t:call("get_Size") local w, h = s:get_field("w"), s:get_field("h") return p.x + w / 2, p.y + h / 2, w, h end }
     local env = setmetatable({ cam = { on = true }, single = function(n) assert(n == "chainsaw.GuiManager") return manager end, addr = function(o) return o and o.a or 0 end, vec = function(p) return p.x .. " " .. p.y .. " " .. p.z end, C = C, min = math.min, max = math.max, abs = math.abs, ring = ring, hud = { fit = function(g, k) W.k = k g.fits = (g.fits or 0) + 1 end },
@@ -255,16 +255,47 @@ w.frame(60, ask99) check(w[99].b.opens == 3 and not w.pane.up(99) and w.pane.rep
 file = nil                                      -- one that was there and is put away by the game for a while is not late
 w = start() w.C.bag.on = true ask99 = dpad(w, 330, true) w.frame(65) w.frame(60, ask99) w[99].b.m[0x8C] = 4 w.frame(9, ask99) check(not w.pane.up(99) and not w[99].body.dark, "(suspended: drawn here meanwhile)")
 w[99].b.m[0x8C] = 2 w.frame(2, ask99) check(w.pane.up(99) and not w.pane.list[99].late, "and back")
----- the edges of the lists
+---- the edges of the lists: in this made-up game a mask takes effect where the real one puts it, at half its distance from the left edge of the half
 file = nil
 w = start() w.C.bag.on = true w.frame(120, function() ask(23) ask(51) end)
-local edge, gauge = w.texture(100, 200, 471, 330, { mask = 2 }), w.texture(100, 200, 260, 8, { mask = 2 }) w[22].view.first = w.panel(w.panel(edge, w.texture(0, 0, 400, 300)), gauge)
-local function lines(k, scroll) local l = list(k, 1, 3, 5) return function() ask(23) ask(51) menu(l) w.pane.list[22].list, w.pane.list[22].scroll = k, scroll end end
-w.frame(5, function() ask(23) ask(51) menu(at(1, 2)) end) check(edge.w == 471, "(the options are not cut)")
-w.frame(5, lines(2)) check(edge.w == 471 * 6 and edge.h == 330 and math.abs(edge.x - 100 + 471 * 2.5) < 1 and gauge.w == 260, "what cuts a list on its sides is taken out of the way; the rest is left alone")
-w.frame(5, lines(3)) check(edge.w == 471 * 6 and edge.sizes == 1, "once for both lists")
-file = nil w = start() w.C.bag.on = true w.frame(120, function() ask(23) ask(51) end) w[22].view.first = w.panel(w.texture(0, 0, 400, 300))
-local scroll = w.obj("via.gui.ScrollList", { set_MaskMode = function(o, v) o.mode, o.times = v, (o.times or 0) + 1 end }) w.frame(40, lines(2, scroll)) check(scroll.mode == 3 and scroll.times == 1, "if nothing is found, the list is told not to be cut")
+local function under(o, x, scale, ...)          -- what hangs from something, and how much it makes it bigger
+    o.gx, o.m[0xD0] = x, scale
+    local all = { ... }
+    for i, c in ipairs(all) do c.up, c.next = o, all[i + 1] end
+    o.calls.get_Child, o.calls.get_Next, o.calls.get_Parent = all[1] or false, function(q) return q.next end, function(q) return q.up end
+    return o
+end
+local function box(name, x, wide, scale, mode, ...) return under(w.obj("via.gui.Panel", { get_Name = name, get_MaskMode = mode }), x, scale, ...) end
+local function piece(name, x, wide, high, mask)
+    local o = w.obj("via.gui.Scale9Grid", { get_Name = name, get_MaskType = mask or 0, get_ControlPoint = 0, get_Next = function(o) return o.next end, get_Visible = function(o) return not o.off end, set_Visible = function(o, v) o.off = not v end,
+        get_Size = function(o) return { get_field = function(_, k) return o[k] end } end, set_Size = function(o, v) o.w, o.h, o.sizes = v.f.w, v.f.h, (o.sizes or 0) + 1 end,
+        get_Position = function(o) return { x = o.x, y = o.y, z = 0 } end, set_Position = function(o, v) o.x, o.y = v.x, v.y end, get_GlobalPosition = function(o) return { x = o.up.gx + o.x * o.up.m[0xD0], y = o.y, z = 0 } end })
+    o.x, o.y, o.w, o.h, o.x0, o.w0, o.h0 = x, 10, wide, high, x, wide, high
+    return o
+end
+local t22 = w.pane.list[22]
+local function edge() local x, _, u = w.pane.stand.place(t22, nil, t22.spot, t22.side == 1) return x - 960, u end
+local function right(o)                         -- it takes effect where the game wanted it
+    local x, u = edge()
+    local at, s = x + (o.up.gx + o.x * o.up.m[0xD0]) * u, o.up.m[0xD0] * u
+    local want = x + (o.up.gx + o.x0 * o.up.m[0xD0]) * u
+    return math.abs(at / 2 - want) < 0.1 and math.abs(o.w * s / 2 - o.w0 * s) < 0.1 and o.h == o.h0
+end
+local whole, bar, small, first, other = piece("whole", -10, 488, 320, 2), piece("bar", 0, 474, 48, 2), piece("small", 4, 474, 48, 3), piece("first", -10, 488, 48, 2), piece("other", 0, 312, 740, 2)
+local scroll = under(w.obj("via.gui.ScrollList", { get_Name = "scroll", get_MaskMode = 0 }), 20, 1, box("line", 20, 0, 1, 0, piece("text", 40, 200, 30), box("gauge", 20, 0, 1, 0, bar)), box("line", 30, 0, 0.5, 0, small))
+local after = piece("after", 0, 300, 90, 2)
+w[22].view.first = box("root", 0, 0, 1, 0, box("command", 0, 0, 1, 0, other), box("craft", 20, 0, 1, 0, whole, box("cut", 20, 0, 1, 4, first), scroll, after))
+w[22].view.first.next = nil
+local function lines(k, n) local l = list(k, 1, 3, 5) for i = 1, n do l[i] = {} end return function() ask(23) ask(51) menu(l) t22.list, t22.scroll = k, scroll end end
+w.frame(5, function() ask(23) ask(51) menu(at(1, 2)) end) check(right(bar) and right(small) and right(other) and right(whole) and not whole.off and not first.off, "with the options every mask takes effect where the game wanted it")
+w.frame(5, lines(2, 2)) check(whole.off and first.off and not bar.off and not other.off and not after.off and right(bar) and right(small), "a list that fits is not cut at all; its bars are where they were")
+bar.x0, bar.w0, bar.x, bar.w = 7, 100, 7, 100 w.frame(1, lines(2, 2)) check(right(bar), "one that the game moves is followed")
+bar.x0, bar.w0, bar.x, bar.w, whole.off = 7, 160, bar.x, 160, false w.frame(1, lines(2, 2)) check(right(bar) and whole.off, "also if it only changes in size; and the one that was put away does not come back")
+bar.x, bar.w, whole.off = 7, 160, false w.pane.mask.last() check(right(bar) and whole.off, "nor if the game moves it again before it is drawn")
+local sizes = bar.sizes w.frame(20, lines(2, 2)) w.pane.mask.last() check(bar.sizes == sizes and right(bar), "it is left alone while it is in its place")
+w.frame(50, lines(3, 9)) check(not whole.off and not first.off and right(whole) and right(first) and right(bar), "a list with more than what fits is cut where the game wanted it")
+local said = logs[#logs] check(said:find("list 3 with 9 of 5 lines") and said:find("whole in craft, 488 x 320 at", 1, true) and said:find("cuts the list") and not said:find("after in craft[^;]*cuts"), "and all of it is told: " .. said:sub(1, 150))
+w.pane.stand.step(t22, false) w.pane.mask.last() check(true, "(closed)")
 ---- too wide for the half
 file = nil
 w = start() w.C.bag.on = true

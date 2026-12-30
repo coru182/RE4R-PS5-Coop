@@ -379,10 +379,11 @@ local function numbers() local n = 0 for _, l in ipairs(shapes) do if l:match("^
 on(0, 3) show("13_original")
 check(bag.under() and count("l", "p", "q", "c") == 0 and numbers() == 0, "with the interfaces of the game there are no drawn plates, numbers or cursor")
 none = true show("14_flat") check(count("p") == #bag.list and count("l", "c") == 0, "what has no model still has its picture")
-pick "Examine" show("15_look_flat") check(count("p") == #bag.list + 1, "and it is what is examined") none = false show("16_look") check(count("p") == 0, "and with it, only the model") press(O_, O_)
+pick "Examine" show("15_look_flat") check(count("p") == #bag.list + 1, "and it is what is examined") none = false show("16_look") check(count("p") == 0 and not written("ITEMS") and numbers() == 0, "and with it, only the model") press(O_, O_) show("16_after") check(written("ITEMS"), "(and what is around it comes back)")
 press(SQ) show("17_carry") check(bag.move and count("l", "q") == 0 and bag.fits(), "nor while something is moved") press(O_)
 press(X) show("18_menu") press(O_)
-press(8192) show("19_drawn") check(drawn and count("l") > 0 and numbers() > 0 and bag.hint == "Drawn by the mod", "R3 brings the drawn ones back") press(8192) check(not drawn and bag.on, "and takes them away")
+press(8192) show("19_drawn") check(drawn and count("l") > 0 and numbers() > 0 and bag.hint == "Drawn by the mod", "R3 brings the drawn ones back")
+pick "Examine" show("19_drawn_look") check(numbers() == 0 and count("l", "q") == 0, "but not over what is examined") press(O_, O_) press(8192) check(not drawn and bag.on, "and takes them away")
 ---- and with the panels that go around it as well: they are told what is going on, and what they show is not drawn
 none = false
 local told = {}
