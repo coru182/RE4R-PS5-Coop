@@ -80,7 +80,7 @@ static uint64_t f_costumes(void) {
     static uint64_t m; if (m) return m;
     m = obj(T_COSTUMES, 0x100); uint64_t d = obj(T_ARR, 0x40), t = obj(T_ARR, 0x40), l = obj(T_ARR, 0x40);
     w64(m + 0x10, d); w64(d + 0x10, t); w64(t + 0x10, l); w64(l + 0x18, 2ull << 32);
-    static const int kinds[] = {200032, 380000}; uint64_t before = 0;
+    static const int kinds[] = {200031, 380000}; uint64_t before = 0;
     for (int i = 0; i < (strcmp(mode, "fetch") ? 2 : 1); i++) {                                /* both in the same bucket */
         uint64_t n = obj(T_ARR, 0x40), p = obj(T_ARR, 0x40), set = obj(T_SET, 0x40), all = obj(T_SETS, 0x40), e = obj(T_ARR, 0x100);
         uint64_t ref = obj(T_REF, 0x40), files = obj(T_ARR, 0x40), list = obj(T_ARR, 0x40), one = obj(T_ARR, 0x40);

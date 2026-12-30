@@ -1,5 +1,5 @@
--- Player 2 leaves, or changes its look, while its body is still asking for a reticle; and the light of controller 2, which
--- tells its health. On their own, with a made-up game.
+-- Player 2 leaves, or changes its look, while its body is still asking for a reticle and for the camera of player 1; the
+-- hits between players; and the light of controller 2, which tells its health. On their own, with a made-up game.
 local src = io.open("ingame/coop.lua"):read("a")
 local function part(a, b, tail) local i = assert(src:find(a, 1, true), a) local j = assert(src:find(b, i, true), b) return src:sub(i, j - 1) .. (tail or "") end
 local function check(ok, what) if not ok then print("FAIL " .. what) print(debug.traceback()) os.exit(1) end print("ok   " .. what) end
@@ -28,7 +28,7 @@ local env = setmetatable({ C = C, min = math.min, max = math.max, abs = math.abs
     sdk = { PreHookResult = { SKIP_ORIGINAL = "skip" }, to_int64 = function(p) return p end, to_ptr = function(p) return p end, to_managed_object = function(p) return mem[p] end,
         find_type_definition = function(t) return { get_method = function(_, m) return t .. "." .. m end } end, hook = function(m, a, b) hooks[m] = { a, b } end } }, { __index = _G })
 ---- leaving
-env.S, env.cast, env.go_to, env.manager = { id = 1, stage = "ready" }, { done = function() end }, function() end, function() return nil end
+env.S, env.cast, env.go_to, env.manager = { id = 1, stage = "ready" }, { done = function() end, fit = { stop = function() order[#order + 1] = "bones" end } }, function() end, function() return nil end
 C.remember = function() order[#order + 1] = "things" end C.feel = { loosen = function() order[#order + 1] = "triggers" end } C.free_one = function() end
 local remove = assert(load(part("local function remove(why)", "local function describe(c)", " return remove"), "remove", "t", env))()
 local twin = C.twin env.twin = twin
@@ -41,13 +41,48 @@ local c2, h2, u2 = player()
 C.p2, C.head, C.armed = c2, h2.a, true
 check(ASK({ 7, u2.a }) == "skip" and twin.asks == 1 and ASK({ 7, u1.a }) == nil and twin.asks == 1, "the one of player 2 is noted and shown by its own interface")
 remove("another character")
-check(table.concat(order, " ") == "case things interface triggers", "it leaves in order: " .. table.concat(order, ", "))
+check(table.concat(order, " ") == "case things interface triggers bones", "it leaves in order: " .. table.concat(order, ", "))
 check(C.p2 == nil and C.head == nil and C.past.head == h2.a and h2.held, "what is left of it is remembered")
 check(ASK({ 7, u2.a }) == "skip" and twin.asks == 1, "its body goes on asking for a few frames: nobody is told")
 check(ASK({ 7, u1.a }) == nil, "and player 1 is not bothered")
 h2.m[0x50] = 0 check(SHOW({ 7, u2.a }) == "skip" and SHOW({ 7, u1.a }) == nil, "one that was asked for and has no owner any more is left empty")
 u2.m[0x18] = 0 check(SHOW({ 7, u2.a }) == "skip" and ASK({ 7, u2.a }) == nil and twin.orphans == 2, "also without a head")
 order = {} remove("it left") check(C.past == nil and #errors == 0, "once more with nobody there: " .. tostring(errors[1]))
+---- the camera of player 1
+C.stolen = 0
+local eye, given = {}, {}
+local main = obj("chainsaw.MainCameraController", { get_CameraTargetObject = function() return eye.at end })
+env.single = function() return obj("system", { get_MainCameraController = main }) end
+env.is_p2 = function(c) return c ~= nil and c == eye.second end
+assert(load(part('sdk.hook(sdk.find_type_definition("chainsaw.CharacterHeadUpdater")', "---------------------------------------------------------------- the frame player 2 gets a controller"), "camera", "t", env))()
+local TAKE = hooks["chainsaw.CharacterHeadUpdater.setCameraController"][1]
+local function takes(h, c) local a = { 7, h.a, c or main.a } TAKE(a) return a[3] ~= 0 end
+h1.does.get_Context, h2.does.get_Context = c1, c2
+check(takes(h1), "player 1 has the camera") eye.second = c2 check(not takes(h2) and C.stolen == 1, "player 2 does not get it while it is being made")
+eye.second, C.head = nil, h2.a check(not takes(h2) and takes(h1), "nor while it plays")
+C.head, C.past = nil, { head = h2.a } h2.does.get_Context = false
+check(not takes(h2) and takes(h1), "nor when it leaves and its body goes away, also with nobody known by its number") check(not takes(h2, 0) and C.stolen == 3, "giving it back is not asking for it")
+local b1, b2 = obj("via.GameObject", { get_Valid = true }), obj("via.GameObject", { get_Valid = true })
+c1.does.get_BodyGameObject = b1 h1.does.setCameraController = function(o, m) given[#given + 1] = m eye.at = b1 end C.p1 = c1
+eye.at = b1 for _ = 1, 9 do C.follow_one() end check(#given == 0, "following player 1 nothing is done")
+eye.at = nil C.follow_one() C.follow_one() check(#given == 0, "a moment without anybody is not a problem") C.follow_one() check(#given == 1 and given[1] == main and eye.at == b1, "a camera that follows nobody goes back to player 1")
+local gone = obj("via.GameObject", { get_Valid = false }) eye.at = gone for _ = 1, 3 do C.follow_one() end check(#given == 2, "also one that follows somebody who is not there any more")
+C.body, eye.at = b2.a, b2 for _ = 1, 3 do C.follow_one() end check(#given == 3, "or player 2") C.body = nil
+b1.does.get_Valid = false eye.at = nil for _ = 1, 9 do C.follow_one() end check(#given == 3, "without a body there is nothing to follow") b1.does.get_Valid = true
+for _ = 1, 200 do eye.at = nil C.follow_one() end check(#given == 20, "and it does not go on for ever") C.past = nil
+---- hits between players
+C.head1, C.head, C.body1, C.body, C.one = h1.a, h2.a, b1.a, b2.a, {}
+local hurt = { hits = 0, falls = 0, blocked = 0, friendly = 0 }
+env.hurt, env.NO_DEATH = hurt, 0x1A
+assert(load(part('sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("onHitDamage")', "-- Deadly attacks ask for the death directly."), "hits", "t", env))()
+local HIT = hooks["chainsaw.PlayerHeadUpdater.onHitDamage"][1]
+b1.does.get_Name, b2.does.get_Name = "body 1", "body 2"
+local function hit(h, by) return HIT({ 7, h.a, obj("hit", { get_AttackOwnerObject = by or false, get_Damage = 120 }).a }) end
+local foe = obj("via.GameObject", { get_Name = "ch1c0z0" })
+C.set.friendly = false check(hit(h1, b2) == "skip" and hit(h2, b1) == "skip" and hurt.blocked == 2 and hurt.friendly == 0, "the players do not hurt each other") check(hit(h1, foe) == nil and hit(h2, foe) == nil and C.one.by == "ch1c0z0", "the others do")
+check(hit(h1, b1) == nil and hit(h2, b2) == nil, "and each one can hurt itself, as always")
+C.set.friendly = true check(hit(h1, b2) == nil and hit(h2, b1) == nil and hurt.friendly == 2 and C.one.by == "body 2" and C.two.by == "body 1", "unless they choose to") check(#errors == 0, tostring(errors[1]))
+C.p1, C.head, C.head1, C.body, C.body1, C.two = nil, nil, nil, nil, nil, {}
 ---- the light
 local feel = {}
 env.feel = feel

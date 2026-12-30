@@ -84,13 +84,14 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Health, ammunition, D-pad panel and icons of player 2 | Works on console |
 | Shots of player 2 as loud as the ones of player 1 | Works on console |
 | Vibration for player 2, and none of it on controller 1 | Works on console |
-| Light of controller 2 with the health of player 2 | New in 0.1.0-alpha, not yet tested on console |
+| Light of controller 2 with the health of player 2 | Works on console |
 | Adaptive triggers for player 2 | Set on console, feel not confirmed |
 | Pause, map and case of player 1 on the whole screen | Works on console |
-| Joining with the second controller at any moment, co-op menu | Works on console |
+| Joining and leaving with the second controller at any moment, co-op menu | Works on console |
 | Original panels around the case of player 2: name and description, buttons, options, D-pad | Works on console |
-| Leaving, speaker of controller 2 | New in 0.1.0-alpha, not yet tested on console |
-| Player 2 looks like Ada, Ashley or Luis | Experimental, not yet tested on console |
+| Speaker of controller 2 | New in 0.1.0-alpha, not confirmed on console |
+| Player 2 looks like Ada, Ashley or Luis | Experimental. Ada and Ashley appear on console; their own proportions, and Luis, not yet tested |
+| Friendly fire | New in 0.1.0-alpha, not yet tested on console |
 | What player 2 carries and how it is arranged, kept after scenes and for each save slot | New in 0.1.0-alpha, not yet tested on console |
 | Healing by holding the button, stopping attacks with the knife, breaking free of a grab | Not confirmed on console |
 | Ladders, chests and boxes for player 2 | Not confirmed on console |
@@ -158,6 +159,7 @@ In the case of player 2:
 |---|---|---|
 | Play | Player 2 joins or leaves | |
 | | Bring player 2 to player 1 | |
+| | Friendly fire: the shots and blows of one player also hurt the other one | Off |
 | Player 2 | Look: like player 1, or a character that is loaded in that part of the game. *Experimental* | Like player 1 |
 | | Infinite ammo: off, for player 2 or for both | Off |
 | | Damage taken: normal, half or none | Normal |

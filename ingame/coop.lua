@@ -9,10 +9,10 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 4      -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 5      -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
--- endless ammunition: 1 player 2, 2 both.
-C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, auto = false }, {}
+-- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other.
+C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, friendly = false, auto = false }, {}
 do
     local k = json.load_file("coop_settings.json") or {}
     for n, v in pairs(C.USUAL) do if type(k[n]) == type(v) then C.set[n] = k[n] else C.set[n] = v end end
@@ -152,7 +152,7 @@ end
 -- Who player 2 looks like. It is always the character of player 1, with its moves, weapons and case, but the meshes
 -- come from the costume of another one: the campaign has those of its companions at hand. It is chosen in the menu of
 -- the co-op; by default it looks the same as player 1.
-local cast = { list = {}, all = { { "Ada", 380000, 200032 }, { "Ashley", 110000, 200030 }, { "Luis", 200031 } } }      -- playable first, then the companion
+local cast = { list = {}, all = { { "Ada", 380000, 200031 }, { "Ashley", 110000, 200030 }, { "Luis", 200032, 200033 } } }      -- playable first, then the companion
 cast.FIRST = 160198385                          -- CostumeID.Costume00, the same name for all of them
 cast.NODES, cast.NEXT, cast.SETS, cast.PARTS = 0x10, 0x20, 0x10, 0x18  -- ConcurrentDictionary._tables and Tables._buckets, Node._next, Preset.DataList, Datas.Prefabs
 function cast.at(o, i)                         -- the object a field points to
@@ -197,6 +197,15 @@ function cast.costumes(kind)                    -- costumes the game knows for a
     table.sort(out, function(a, b) return a.id == cast.FIRST and b.id ~= cast.FIRST end)
     return out
 end
+function cast.kinds()                           -- all of them, for the report
+    local list, out = cast.at(cast.at(manager():call("get_CostumeManager"):get_field("Catalog"), cast.NODES), cast.NODES), {}
+    for i = 0, (list and min(2000, list:read_dword(0x1C)) or 0) - 1 do
+        local n = cast.at(list, 0x20 + i * 8)
+        while n and #out < 200 do out[#out + 1] = n:read_dword(0x10) n = cast.at(n, cast.NEXT) end
+    end
+    table.sort(out)
+    return table.concat(out, " ")
+end
 function cast.look()                           -- again for each load: every part of the game brings its own
     if cast.seen == addr(C.p1) then return end
     cast.seen, cast.list = addr(C.p1), {}
@@ -215,6 +224,7 @@ function cast.look()                           -- again for each load: every par
         end
         if pick then cast.list[#cast.list + 1] = pick names[#names + 1] = c[1] else log.info("costume of " .. c[1] .. ": none here") end
     end
+    log.info("kinds of character with a costume here: " .. tostring(try("costumes", cast.kinds)))
     log.info("player 2 can look like: " .. (#names > 0 and table.concat(names, ", ") or "nobody else here"))
 end
 function cast.busy()                           -- while it changes, player 1 is alone and without protection
@@ -264,6 +274,197 @@ function cast.whole(list)                        -- the game counts on a body, a
     log.info("this look comes without: " .. table.concat(none, ", "))
     for _, k in ipairs(any and none or {}) do b:call("set_" .. k .. "Mesh(via.render.Mesh)", any) end
 end
+-- A look is drawn on the bones of player 1: whoever is shorter came out stretched, with arms and legs of another length.
+-- Each bone is moved to where this character has it once the motion of the frame is done, and goes back before the next
+-- one starts, so that the game never mixes the two.
+cast.fit = { tall = 1, times = 0 }
+;(function()
+local fit = cast.fit
+local JOINTS, COUNT, FIRST = 0xD0, 0x1C, 0x20   -- via.Transform: its joints; an array: how many, the first one
+local X, Y, Z, SAME = 0x20, 0x24, 0x28, 0x50    -- via.Joint: its place from the one above; its number in the object it hangs from
+local LEAST = 0.0005                            -- metres that nobody would see
+local function turned(q, x, y, z)
+    local a, b, c = 2 * (q[2] * z - q[3] * y), 2 * (q[3] * x - q[1] * z), 2 * (q[1] * y - q[2] * x)
+    return x + q[4] * a + q[2] * c - q[3] * b, y + q[4] * b + q[3] * a - q[1] * c, z + q[4] * c + q[1] * b - q[2] * a
+end
+local function both(a, b)                       -- one turn after another
+    return { a[4] * b[1] + a[1] * b[4] + a[2] * b[3] - a[3] * b[2], a[4] * b[2] - a[1] * b[3] + a[2] * b[4] + a[3] * b[1],
+        a[4] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[4], a[4] * b[4] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3] }
+end
+local function far(a, b) return max(abs(a[1] - b[1]), abs(a[2] - b[2]), abs(a[3] - b[3])) end
+local function bone(j, seen)                    -- where it is with the character standing as it was drawn
+    local at = addr(j)
+    if seen[at] then return seen[at] end
+    local p, q, up = j:call("get_BaseLocalPosition"), j:call("get_BaseLocalRotation"), j:call("get_Parent")
+    local b = { j = j, p = { p.x, p.y, p.z }, q = { q.x, q.y, q.z, q.w }, deep = 0 }
+    seen[at] = b
+    local u = up and bone(up, seen)
+    if not u then b.P, b.Q = b.p, b.q return b end
+    local x, y, z = turned(u.Q, p.x, p.y, p.z)
+    b.up, b.deep, b.P, b.Q = u, u.deep + 1, { u.P[1] + x, u.P[2] + y, u.P[3] + z }, both(u.Q, b.q)
+    return b
+end
+local function body_of(c)
+    local go = c and c:call("get_BodyGameObject")
+    return go and go:call("get_Transform")
+end
+local function followed(j, body)                -- the bone of the body that one of the look follows
+    for _ = 1, 4 do
+        if j:read_dword(SAME) >= 0x80000000 then return end
+        j = j:call("get_ConstraintJoint")
+        if not j then return end
+        if addr(j:call("get_Owner")) == body then return j end
+    end
+end
+local function name(b) return tostring(b.j:call("get_Name")) end
+local function long(p) return 100 * sqrt(p[1] * p[1] + p[2] * p[2] + p[3] * p[3]) end
+function fit.stop() fit.now, fit.want, fit.tall = nil, nil, 1 end
+-- Pairs of bones, the one of the body and the one of the look that is drawn with it. Each piece of the look brings its
+-- own bones: the ones of the piece with most of them count first.
+local function match(body, list)
+    local e, parts, two, look, out, said = list:get_field("_entries"), {}, {}, {}, { by = {} }, {}
+    for i = 0, (e and min(20, e:read_dword(COUNT)) or 0) - 1 do
+        local m = cast.at(e, 0x20 + i * 24 + 16)
+        local go = m and m:call("get_GameObject")
+        local tf = go and go:call("get_Transform")
+        local a = cast.at(tf, JOINTS)
+        local n = a and min(900, a:read_dword(COUNT)) or 0
+        local tied, part = tf ~= nil and tf:call("get_SameJointsConstraint") == true, { by = {} }
+        for way = tied and 1 or 2, 2 do         -- as the game joins them; if it does not, by their names
+            for k = 0, n - 1 do
+                local j = cast.at(a, FIRST + k * 8)
+                local o = j and (way == 1 and followed(j, addr(body)) or way == 2 and body:call("getJointByHash(System.UInt32)", j:call("get_NameHash"))) or nil
+                if o and not part.by[addr(o)] then part[#part + 1], part.by[addr(o)] = { o, j }, j end
+            end
+            part.tied = way == 1
+            if #part > 0 then break end
+        end
+        if m then
+            parts[#parts + 1] = part
+            said[#said + 1] = string.format("%s %d of %d%s", tostring(go and go:call("get_Name")), #part, n, tied and (part.tied and "" or " by name, although tied") or " by name")
+        end
+    end
+    table.sort(parts, function(p, q) if p.tied ~= q.tied then return p.tied end return #p > #q end)
+    for _, part in ipairs(parts) do
+        for _, x in ipairs(part) do
+            local o = addr(x[1])
+            if not out.by[o] then
+                local p = { two = bone(x[1], two), look = bone(x[2], look), kin = part.by }
+                out[#out + 1], out.by[o] = p, p
+            end
+        end
+    end
+    function out.above(p)                       -- the bone of the look for the one that holds it in the body
+        local o = addr(p.two.up.j)
+        return p.kin[o] and bone(p.kin[o], look) or out.by[o] and out.by[o].look
+    end
+    return out, table.concat(said, ", ")
+end
+function fit.start(who)
+    fit.now, fit.tall, fit.want, fit.next, fit.times = nil, 1, who, C.n + 120, fit.times + 1
+    local body, one, list = body_of(C.p2), body_of(C.p1), C.p2:call("get_CostumeMeshList")
+    local array = body and body:read_qword(JOINTS) or 0
+    if array == 0 or not list then return log.info("bones of " .. who .. ": there are none to look at") end
+    local all, said = match(body, list)
+    if #all == 0 then return log.info("bones of " .. who .. ": none is the same: " .. said) end
+    local ones, mate, hip, top, own = {}, {}, nil, nil, 0
+    for _, p in ipairs(all) do                  -- the motions were made for the bones of player 1
+        local j = one and one:call("getJointByHash(System.UInt32)", p.two.j:call("get_NameHash"))
+        p.one = j and bone(j, ones) or p.two
+        mate[addr(p.one.j)] = p
+        if far(p.one.p, p.two.p) > LEAST then own = own + 1 end
+        if not top or p.one.P[2] > top.one.P[2] then top = p end
+    end
+    local b = top.one                           -- from the head down to the last one that is not near the floor
+    while b and b.P[2] > 0.6 do hip, b = mate[addr(b.j)] or hip, b.up end
+    local s = hip and hip.look.P[2] / hip.one.P[2] or 1
+    if s < 0.5 or s > 1.6 then s = 1 end
+    local tall = top.one.P[2] > 1 and top.look.P[2] / top.one.P[2] or 1
+    local f, lost, odd = { array = array, body = hold(body), keep = hold(cast.at(body, JOINTS)), s = s, n = C.n }, {}, {}
+    for _, p in ipairs(all) do
+        local up = p.two.up and all.above(p)
+        if p.two.up and not up then lost[#lost + 1] = name(p.two)
+        elseif up then
+            local q, a, b = up.Q, p.look.P, up.P
+            local x, y, z = turned({ -q[1], -q[2], -q[3], q[4] }, a[1] - b[1], a[2] - b[2], a[3] - b[3])
+            local to, from = { x, y, z }, p.one.p
+            local two = far(from, p.two.p) > LEAST and p.two.p or nil
+            local d = max(far(to, from), two and far(to, two) or 0)
+            if d > 0.5 then odd[#odd + 1] = name(p.two)
+            elseif d > LEAST then
+                f[#f + 1] = { j = hold(p.two.j), d = d, name = name(p.two), from = from, two = two, to = to,
+                    x = to[1] - from[1] * s, y = to[2] - from[2] * s, z = to[3] - from[3] * s }
+            end
+        end
+    end
+    log.info(string.format("bones of %s: %s; %d pairs, %d to move, %d of their own; its hip at %.2f of %.2f, its head at %.2f of %.2f; without the one above %d %s; too far %d %s", who, said, #all, #f, own,
+        hip and hip.look.P[2] or 0, hip and hip.one.P[2] or 0, top.look.P[2], top.one.P[2], #lost, table.concat(lost, " ", 1, min(8, #lost)), #odd, table.concat(odd, " ", 1, min(8, #odd))))
+    fit.want = nil
+    if #f == 0 then return end
+    local most = {}
+    for i, b in ipairs(f) do most[i] = b end
+    table.sort(most, function(a, b) return a.d > b.d end)
+    for i = 1, #most do most[i] = i <= 14 and string.format("%s %.1f to %.1f", most[i].name, long(most[i].from), long(most[i].to)) or nil end
+    log.info("bones of " .. who .. ", centimetres: " .. table.concat(most, ", "))
+    fit.now, fit.who, fit.tall = f, who, max(0.6, min(1.3, tall))
+end
+function fit.off()                              -- before the game moves it again
+    local f = fit.now
+    if not f or not f.on then return end
+    f.on = nil
+    local put = f.put
+    if f.frames == 90 then                      -- once: does the game move some of them after us?
+        local n, who = 0, {}
+        for i = 1, #f do
+            local b = f[i]
+            if abs(b.j:read_float(X) - b.nx) + abs(b.j:read_float(Y) - b.ny) + abs(b.j:read_float(Z) - b.nz) > 0.0002 then n = n + 1 if n <= 12 then who[n] = b.name end end
+        end
+        log.info(string.format("bones of %s: %d moved by the motions, %d moved again after us %s", fit.who, f.moving or 0, n, table.concat(who, " ")))
+    end
+    for i = 1, #f do
+        local b = f[i]
+        local j = b.j
+        put(j, X, b.wx) put(j, Y, b.wy) put(j, Z, b.wz)
+    end
+end
+function fit.step()                             -- once it has been moved
+    local f = fit.now
+    if not f then                               -- they may come a little later
+        if fit.want and C.p2 and C.n >= fit.next and fit.times < 20 then fit.start(fit.want) end
+        return
+    end
+    if f.on or not C.p2 then return end
+    if f.bad or f.body:read_qword(JOINTS) ~= f.array then       -- its body has other bones now
+        log.info("bones of " .. fit.who .. ": " .. (f.bad and "something went wrong" or "they are others now"))
+        fit.now, fit.tall = nil, 1
+        if fit.times < 20 then fit.start(fit.who) end
+        return
+    end
+    f.bad = true                                -- an error on the way leaves it as it was
+    local s, get, put = f.s, f[1].j.read_float, f[1].j.write_float
+    f.put, f.frames = put, (f.frames or 0) + 1
+    local count, moving = f.frames == 90, 0
+    for i = 1, #f do
+        local b = f[i]
+        local j = b.j
+        local x, y, z = get(j, X), get(j, Y), get(j, Z)
+        b.wx, b.wy, b.wz = x, y, z
+        local nx, ny, nz = b.x + x * s, b.y + y * s, b.z + z * s
+        local o, t = b.from, b.two
+        if t and abs(x - t[1]) + abs(y - t[2]) + abs(z - t[3]) < abs(x - o[1]) + abs(y - o[2]) + abs(z - o[3]) then      -- it was still as its own body has it
+            o = t
+            nx, ny, nz = b.to[1] + (x - t[1]) * s, b.to[2] + (y - t[2]) * s, b.to[3] + (z - t[3]) * s
+        end
+        if count and abs(x - o[1]) + abs(y - o[2]) + abs(z - o[3]) > 0.001 then moving = moving + 1 end
+        b.nx, b.ny, b.nz = nx, ny, nz
+        put(j, X, nx) put(j, Y, ny) put(j, Z, nz)
+    end
+    if count then f.moving = moving end
+    local b = f[#f]
+    b.j:call("set_LocalPosition(via.vec3)", Vector3f.new(b.nx, b.ny, b.nz))      -- and so the game knows that they moved
+    f.on, f.bad = true, nil
+end
+end)()
 function cast.watch()                           -- once it is there: did the costume arrive?
     if cast.keep and os.clock() > cast.keep then cast.keep = nil C.keep() end      -- remembered once it has worked for a while
     if not cast.since then return end
@@ -272,7 +473,11 @@ function cast.watch()                           -- once it is there: did the cos
     if C.p2:call("get_IsCostumeChanging") ~= true then
         local list = C.p2:call("get_CostumeMeshList")
         log.info(string.format("player 2 looks like %s after %.1f s, %s meshes", cast.now and cast.now.name or "player 1", waited, tostring(list and list:call("get_Count"))))
-        if cast.now then try("pieces of the look", cast.whole, list) end
+        if cast.now then
+            try("pieces of the look", cast.whole, list)
+            cast.fit.times = 0
+            try("bones of the look", cast.fit.start, cast.now.name)
+        end
         cast.since, cast.keep = nil, C.kept_look ~= cast.name and os.clock() + 20 or nil
     elseif waited > 25 then
         cast.since = nil
@@ -342,6 +547,7 @@ local function remove(why)                      -- undoes request(), in the same
     if C.p2 and C.armed then try("case", C.remember) end
     try("second interface", C.twin.drop, why)
     try("triggers", C.feel.loosen)
+    cast.fit.stop()
     C.past = nil                                -- its body stays for a few frames more, and goes on asking for its reticle
     if C.p2 and C.head then try("head", function() C.past = { head = C.head, keep = hold(C.p2:call("get_HeadUpdater")), n = C.n } end) end
     local cm, id = manager(), S.id
@@ -440,13 +646,28 @@ local function spawn_step()
 end
 
 ---------------------------------------------------------------- keeping player 2 away from the camera of player 1
+-- Its head asks for it when it gets a body, and again when it loses it: when player 2 left, the camera of player 1 went
+-- on following somebody who was not there any more, and stayed where it was. So it is never given to it, also while it leaves.
 sdk.hook(sdk.find_type_definition("chainsaw.CharacterHeadUpdater"):get_method("setCameraController"), function(args)
-    if S.stage ~= "waiting" and S.stage ~= "ready" or sdk.to_int64(args[3]) == 0 then return end
-    if is_p2(sdk.to_managed_object(args[2]):call("get_Context")) then
+    if sdk.to_int64(args[3]) == 0 then return end
+    local head = sdk.to_int64(args[2])
+    if head == C.head or C.past and head == C.past.head or is_p2(sdk.to_managed_object(args[2]):call("get_Context")) then
         args[3] = sdk.to_ptr(0)
         C.stolen = C.stolen + 1
     end
 end, nil)
+function C.follow_one()                         -- in case it is left without anybody to follow for some other reason
+    local s = single("chainsaw.CameraSystem")
+    local c, b = s and s:call("get_MainCameraController"), C.p1:call("get_BodyGameObject")
+    if not c or not b or b:call("get_Valid") ~= true then C.alone = 0 return end
+    local o = c:call("get_CameraTargetObject")
+    if o and o:call("get_Valid") == true and (addr(o) == addr(b) or addr(o) ~= C.body) then C.alone = 0 return end
+    C.alone = (C.alone or 0) + 1
+    if C.alone < 3 or (C.given or 0) >= 20 then return end
+    C.alone, C.given = 0, (C.given or 0) + 1
+    log.info("the camera of player 1 was following " .. (o and "somebody else" or "nobody") .. ": back to player 1, " .. C.given)
+    C.p1:call("get_HeadUpdater"):call("setCameraController(chainsaw.MainCameraController)", c)
+end
 
 ---------------------------------------------------------------- the frame player 2 gets a controller
 -- Taking control adds a PlayerLookAt component to the body, and the body uses it in that same frame, before the
@@ -2180,7 +2401,7 @@ local function aim_camera()
     local fx, fy, fz = C.kick.ahead(qx, qy, qz, qw)
     local rx, ry, rz, side = 1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy + qw * qz), 2 * (qx * qz - qw * qy), 0.42
     -- from the head to where the camera would be; it stops short of walls and of player 1
-    local hy = p.y + 1.5
+    local hy = p.y + 1.5 * cast.fit.tall
     local ox, oy, oz = rx * side - fx * C.dist, ry * side - fy * C.dist, rz * side - fz * C.dist
     local full = sqrt(ox * ox + oy * oy + oz * oz)
     local free = 1
@@ -2995,7 +3216,7 @@ local HP, NO_DAMAGE, NO_DEATH = 0x14, 0x19, 0x1A        -- fields of chainsaw.Hi
 local LIFT, REACH, ALONE = 2, 3, 30                     -- seconds holding the button, metres, seconds until it gets up by itself
 local DEAD_HEAD = 0x20                                  -- PlayerBehaviorTreeAction_MFSM_Base.HeadUpdater
 local NORMAL = 1                                        -- PlayerDefine.DeadType.Normal
-local hurt = { hits = 0, falls = 0, blocked = 0 }
+local hurt = { hits = 0, falls = 0, blocked = 0, friendly = 0 }
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("onHitDamage"), function(args)
     local st = thread.get_hook_storage()
     st.who = nil
@@ -3004,10 +3225,12 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("onHi
     local i = sdk.to_managed_object(args[3])
     local o = i and i:call("get_AttackOwnerObject")
     local a = addr(o)
-    if a ~= 0 and a == (who == C.head and C.body1 or C.body) then      -- the players do not hurt each other
-        hurt.blocked = hurt.blocked + 1
-        if hurt.blocked <= 5 then log.info("hit between players left out") end
-        return sdk.PreHookResult.SKIP_ORIGINAL
+    if a ~= 0 and a == (who == C.head and C.body1 or C.body) then      -- the players hurt each other only if they chose to
+        local on = C.set.friendly == true
+        local k = on and "friendly" or "blocked"
+        hurt[k] = hurt[k] + 1
+        if hurt[k] <= 5 then log.info(string.format("hit between players %s: %s to player %d", on and "let through" or "left out", tostring(i:call("get_Damage")), who == C.head and 2 or 1)) end
+        if not on then return sdk.PreHookResult.SKIP_ORIGINAL end
     end
     local me = who == C.head and C.two or C.one
     me.by, me.by_n = o and tostring(o:call("get_Name")) or "nobody", C.n
@@ -7278,7 +7501,8 @@ C.board = coop_menu({
                 help = { en = "The same as holding the touchpad and pressing Options on the second controller.", es = "Lo mismo que mantener el panel táctil y apretar Options en el segundo control." },
                 enabled = function() return C.wanted or C.pad ~= nil, { en = "There is no second controller.", es = "No hay un segundo control." } end, action = C.toggle, close = true },
             { label = { en = "Bring player 2 to player 1", es = "Traer al jugador 2 con el 1" }, help = { en = "The same as pressing L3 and R3 for a moment on the second controller.", es = "Lo mismo que apretar L3 y R3 un momento en el segundo control." },
-                enabled = function() return here(), ALONE end, action = fetch, close = true } },
+                enabled = function() return here(), ALONE end, action = fetch, close = true },
+            kept("friendly", { en = "Friendly fire", es = "Fuego amigo" }, { en = "The shots and blows of one player also hurt the other one.", es = "Los disparos y golpes de un jugador también lastiman al otro." }, { values = "switch" }) },
         { title = { en = "PLAYER 2", es = "JUGADOR 2" },
             { label = { en = "Look", es = "Aspecto" }, get = function() return cast.name or "" end, set = function(v) cast.pick(v ~= "" and v or nil) end, values = looks,
                 help = { en = "Experimental. Only characters that are loaded in this part of the game. It changes when this menu closes.", es = "Experimental. Solo los personajes cargados en esta parte del juego. Cambia al cerrar este menú." },
@@ -7357,7 +7581,7 @@ local function report()
     local list = cm:call("get_PlayerContextList")
     local l = C.dev and C.dev:call("get_AxisL")
     local axis = l and string.format("%.2f %.2f", l.x, l.y) or "none"
-    log.info(string.format("health: hits %d, falls %d, between players %d, down %s", hurt.hits, hurt.falls, hurt.blocked, tostring(C.one.down and "player 1" or C.two.down and "player 2")))
+    log.info(string.format("health: hits %d, falls %d, between players %d left out and %d not, down %s", hurt.hits, hurt.falls, hurt.blocked, hurt.friendly, tostring(C.one.down and "player 1" or C.two.down and "player 2")))
     log.info(string.format("doors: player 2 reached %d areas, used %d", use.hits or 0, use.done))
     log.info(string.format("items: player 2 took %d, %d more for player 1, %d out of sight", loot.taken, loot.shared, use.behind or 0))
     log.info("controller of player 2: " .. C.feel.report())
@@ -7369,6 +7593,7 @@ local function report()
 end
 re.on_pre_application_entry("UpdateBehavior", function()
     C.n = C.n + 1
+    try("bones of the look", cast.fit.off)
     if not C.p2 then C.body, C.icon = nil, nil
     elseif C.n % 15 == 0 or not C.body then C.body = addr(try("body", function() return C.p2:call("get_BodyGameObject") end)) end
     if C.n % 15 == 0 then
@@ -7391,6 +7616,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
         else C.lost = 0 end
         if ready == 12 then __in_game() __draw.play = true log.info("player 1: " .. describe(C.p1)) end
         C.play = ready >= 16 and try("camera", playing) == true
+        if C.play and S.id and C.p1 and C.n % 30 == 0 then try("camera of player 1", C.follow_one) end      -- once player 2 has been here
     end
     if C.n % 30 == 0 and ready > 0 then try("controllers", pads) end
     if ready >= 16 and C.p1 and (C.play or S.stage == "waiting") and C.n % 5 == 0 then try("spawn", spawn_step) end
@@ -7415,6 +7641,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     try("vibration", C.feel.buzz)
 end)
 re.on_application_entry("LateUpdateBehavior", function()
+    try("bones of the look", cast.fit.step)
     if C.n % 2 == 0 and ready >= 16 then
         C.menu = try("menus", menu_open)
         if C.menu then C.ask = nil              -- it is already there

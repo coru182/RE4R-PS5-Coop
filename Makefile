@@ -51,6 +51,7 @@ test: re4host re4dump_pc re4hook_pc run_lua
 	./run_lua tests/test_case.lua
 	./run_lua tests/test_keep.lua
 	./run_lua tests/test_leave.lua
+	./run_lua tests/test_bones.lua
 	./run_lua tests/test_shape.lua
 	./run_lua tests/test_models.lua
 	./run_lua tests/test_kick.lua

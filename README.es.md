@@ -87,6 +87,7 @@ Con **L1 / R1** se cambia de página y con **Círculo** se cierra. El juego sigu
 |---|---|---|
 | Jugar | Entra o sale el jugador 2 | |
 | | Traer al jugador 2 con el 1 | |
+| | Fuego amigo: los disparos y golpes de un jugador también lastiman al otro | No |
 | Jugador 2 | Aspecto: igual al jugador 1, o un personaje cargado en esa parte del juego. *Experimental* | Igual al 1 |
 | | Balas infinitas: no, para el jugador 2 o para los dos | No |
 | | Daño que recibe: normal, la mitad o nada | Normal |
