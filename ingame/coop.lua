@@ -1601,7 +1601,8 @@ end
 local function interfaces()                     -- every frame while the screen is split; a few of them at a time
     if not hud.on then hud.since = C.n end
     if C.n - hud.at >= 60 or not hud.on then
-        hud.at, hud.on = C.n, true
+        local first = not hud.on
+        hud.at, hud.on, hud.half = C.n, true, first
         local scene = native("get_CurrentScene")
         local all, list = scene and scene:call("findComponents(System.Type)", sdk.typeof("via.gui.GUI")), {}
         hud.order = {}
@@ -1614,6 +1615,10 @@ local function interfaces()                     -- every frame while the screen 
             end
         end
         hud.list, hud.i = list, 0
+        if scene and first then try("icons", find_loose, scene) end
+    elseif not hud.half and C.n - hud.at >= 30 then      -- the two searches are the dearest things here: not in the same frame
+        hud.half = true
+        local scene = native("get_CurrentScene")
         if scene then try("icons", find_loose, scene) end
     end
     -- Right after a split everything is wrong at once: what is already known takes no time to correct, so it is all done

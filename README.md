@@ -45,7 +45,7 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 - **Real split screen**, with an independent camera per player that stops at walls
 - **Join and leave at any moment** with the second controller
 - **A full second player:** walk, run, aim, shoot with recoil, reload, kick, finish enemies on the ground, open and burst doors, pick things up
-- **Their own attaché case**, with the models, plates and panels of the original, on their half of the screen and without stopping the game: move, turn, sort, equip, combine, craft, put parts on, set the D-pad
+- **Their own attaché case**, with the models, plates and panels of the original, on their half of the screen and without stopping the game: move, turn, sort, equip, combine, craft, put parts on, set the D-pad. It stays as they left it after a scene and in each save
 - **Their own interface**, made of the game's own elements: health, ammunition, D-pad, icons of doors and items, reticle
 - **DualSense of player 2:** adaptive triggers, vibration and speaker for what player 2 does, and only that
 - **Down, not dead:** a player without health falls and the other one lifts them. The game ends when both are down
