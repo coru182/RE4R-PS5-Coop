@@ -2,6 +2,14 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 29
+
+- The case of player 2 showed another case on top of it, closed, and none of its things. All the sizes of the case are in one model of 256 parts, and only the first 64 were written down as on or off. All of them are now, with the materials and all the joints. Player 1 has to open its case once more for it to be written down again
+- The things of player 1 no longer appear in the case of player 2, and each thing is turned as in the original: the turn was put on the model and not on what holds it
+- The case of player 2 is in focus: depth of field and motion blur of its half are off while it is open. The drawn case no longer shows up for a moment before it
+- A gun that is in the slot of player 2 but not in its hands can be equipped from the case. In the test build that was the shotgun, which is now also in hand from the start
+- The panel of the D-pad is opened for player 2 by the script, the way the game does it, without waiting for the watcher of the game
+
 ## 28
 
 - The case of player 2 is made of the original models. The first time player 1 opens the case, its pieces, joints, lights and camera are written down (and kept in `re4coop_models.json`); a small copy is then placed close to camera 2, on the output of camera 2 only, with the models the game makes for each thing. Names, amounts and the cursor go on top. The drawn case stays as the way out: before that first look, if a model does not load, or if the game closed while it was being tried

@@ -53,7 +53,7 @@ TYPES["via.GameObject"] = { get_Transform = function(g) return g.t end, get_Name
     getComponent = function(g, t) for _, c in ipairs(g.list) do if c.type == t then return c end end end }
 local function joint(n, q) return obj("via.Joint", { get_LocalPosition = function(j) return j.p end, get_LocalRotation = function(j) return j.q end, get_LocalScale = function(j) return j.s end,
     set_LocalPosition = function(j, v) j.p = v end, set_LocalRotation = function(j, v) j.q = v end, set_LocalScale = function(j, v) j.s = v end }) end
-local function give(go, type) local c = obj(type) c.go = go go.list[#go.list + 1] = c c.parts = { true, true, true } return c end
+local function give(go, type) local c = obj(type) c.go = go go.list[#go.list + 1] = c c.parts, c.mats = {}, { true, true } for i = 1, 256 do c.parts[i] = true end return c end
 local function thing(name, up, p, q, s)
     local g, t = obj("via.GameObject"), obj("via.Transform")
     g.name, g.t, g.draw, g.list = name, t, true, { t }
@@ -61,12 +61,12 @@ local function thing(name, up, p, q, s)
     if up then t:call("set_Parent", up.t) end
     return g
 end
-local JOINTS = { ["case.mesh"] = 4, ["gun.mesh"] = 3 }
+local JOINTS = { ["case.mesh"] = 197, ["gun.mesh"] = 3 }
 local function joined(t, path) local n = JOINTS[path] if n and not t.joints then t.joints = {} for i = 1, n do local j = joint() j.p, j.q, j.s = V(0, 0, 0), ONE, V(1, 1, 1) t.joints[i] = j end end end
 local function holder(p, type) return p and obj(type, { get_ResourcePath = p }) end
 TYPES["via.render.Mesh"] = { getMesh = function(m) return holder(m.mesh, "via.render.MeshResourceHolder") end, get_Material = function(m) return holder(m.mat, "via.render.MeshMaterialResourceHolder") end,
     setMesh = function(m, h) m.mesh = h:call("get_ResourcePath") joined(m.go.t, m.mesh) end, set_Material = function(m, h) m.mat = h:call("get_ResourcePath") end,
-    getPartsEnableCount = 3, getPartsEnable = function(m, i) return m.parts[i + 1] end, setPartsEnable = function(m, i, on) m.parts[i + 1] = on end, get_DrawDefault = true,
+    getPartsEnableCount = 256, getMaterialsEnableCount = 2, getMaterialsEnable = function(m, i) return m.mats[i + 1] end, setMaterialsEnable = function(m, i, on) m.mats[i + 1] = on end, getPartsEnable = function(m, i) return m.parts[i + 1] end, setPartsEnable = function(m, i, on) m.parts[i + 1] = on end, get_DrawDefault = true,
     get_MeshReady = function(m) return m.mesh ~= nil end, get_MaterialReady = true, set_RenderOutputID = function(m, i) m.out = i end, get_RenderOutputID = function(m) return m.out end, set_DrawShadowCast = function() end }
 for _, n in ipairs({ "SpotLight", "PointLight" }) do TYPES["via.render." .. n] = { get_Enabled = true, set_RenderOutputID = function(m, i) m.out = i end } end
 ---- the case of player 1, in front of its camera
@@ -75,7 +75,8 @@ local ahead = select(2, world(eye.t))
 local CASE_Q = qmul(ahead, axis(1, 0, 0, 25))
 local root = thing("case", nil, eye.t.p + qv(ahead, V(0, -0.25, -1.1)), CASE_Q)
 local cm = give(root, "via.render.Mesh")
-cm.mesh, cm.mat, cm.parts = "case.mesh", "case.mdf2", { true, false, true }
+cm.mesh, cm.mat = "case.mesh", "case.mdf2"
+cm.parts[2], cm.parts[200], cm.mats[2] = false, false, false
 joined(root.t, "case.mesh")
 root.t.joints[3].q = axis(1, 0, 0, 100)
 local grid = thing("grid", root, V(0, 0.01, 0)) local gm = give(grid, "via.render.Mesh") gm.mesh, gm.mat = "grid.mesh", "grid.mdf2"
@@ -97,13 +98,14 @@ local MESHES = { [1] = "gun.mesh", [2] = "herb.mesh", [3] = "ammo.mesh" }
 local function model_of(x)                       -- as the game leaves it: put away, and not yet as it is in the case
     local own = thing("owner", nil)
     local ctl = thing("control", own)
-    local g = thing("model", ctl, V(9, 9, 9), axis(1, 0, 0, 33), V(3, 3, 3))
-    local m = give(g, "via.render.Mesh") m.mesh, m.mat, m.parts = MESHES[x.e.id], "x.mdf2", { true, true, false } joined(g.t, m.mesh)
+    local post = thing("posture", ctl, nil, axis(0, 0, 1, 20))
+    local g = thing("model", post, V(9, 9, 9), nil, V(3, 3, 3))
+    local m = give(g, "via.render.Mesh") m.mesh, m.mat = MESHES[x.e.id], "x.mdf2" joined(g.t, m.mesh)
     own.draw = false
     local sm, sp = obj(), obj()
     sm.m[0x20], sm.m[0x24], sm.m[0x28], sm.m[0x30], sm.m[0x34], sm.m[0x38] = 0.5, 0.5, 0.5, 0.01, 0.02, 0.03
     sp.m[0x20], sp.m[0x24], sp.m[0x28], sp.m[0x2C] = 0, math.sin(math.pi / 4), 0, math.cos(math.pi / 4)
-    local mc, pc = obj("mc"), obj("pc") mc.m[0xE0], pc.m[0x50] = array({ sm }).a, array({ sp }).a
+    local mc, pc = obj("mc"), obj("pc", { get_GameObject = post }) mc.m[0xE0], pc.m[0x50] = array({ sm }).a, array({ sp }).a
     local c = obj("chainsaw.AcItemModelController", { get_GameObject = own, get_MeshController = mc, get_PostureController = pc, get_IsSetupCompleted = true })
     c.m[0xB8] = ctl.a
     own.list[#own.list + 1] = c
@@ -113,7 +115,7 @@ items1 = { item(1, 0, 0, 3, 2), item(2, 0, 4, 1, 2) }
 for _, x in ipairs(items1) do
     model_of(x)
     local t = controllers[x.item.m[0x18]].calls.get_GameObject.t
-    if x.e.id == 1 then t.p, t.q = root.t.p + qv(CASE_Q, cell(0.5, 1)), CASE_Q end        -- the other one was left somewhere else
+    if x.e.id == 1 then t.p = cell(0.5, 1) t:call("set_Parent", root.t) t.go.draw = true end        -- the other one was left somewhere else
 end
 items2 = { item(1, 5, 6, 3, 2), item(2, 0, 7, 2, 1, true), item(3, 1, 4, 2, 1) }
 local function player(list) local body = obj("body", { get_CurrRowSize = ROWS, get_CurrColumnSize = COLS }) body.of = list local case = obj("inventory") case.m[0xA0] = body.a return obj("player", { get_HeadUpdater = function() return obj("head", { get_InventoryController = case }) end }) end
@@ -126,6 +128,7 @@ manager.m[0x38] = lights.a
 ---- camera 2 and what the block takes from the rest of the script
 local eye2 = thing("camera 2", nil, V(-20, 1.7, 8), axis(0.1, 1, 0, -130))
 local FOV = 37.6929
+local blur = obj("via.render.DepthOfField", { get_Enabled = function(o) return o.on end, set_Enabled = function(o, v) o.on = v end, get_Valid = true }) blur.on = true
 local env = { min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, addr = function(o) return o and o.a or 0 end,
     C = { n = 0, BODY = 0xA0, slots = function(b) local t = {} for i, x in ipairs(b.of) do t[i] = x.slot end return t end, p1 = player(items1), p2 = player(items2), armed = true, play = true, back = 2,
         settings = function(d)
@@ -135,7 +138,7 @@ local env = { min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, 
             end end
             return out
         end },
-    cam = { on = true, fov = FOV, go = eye2, tr = eye2.t, tone = { { call = function() return 3.5 end }, { call = function() return 4.5 end } } },
+    cam = { on = true, blur = { blur }, fov = FOV, go = eye2, tr = eye2.t, tone = { { call = function() return 3.5 end }, { call = function() return 4.5 end } } },
     node = function(o, i) return mem[o:read_qword(i)] end, comp = function(g, t) return g:call("getComponent", t) end, single = function() return manager end,
     log = { info = function(s) logs[#logs + 1] = s if os.getenv("SHOW") then print("     " .. s) end end },
     json = { load_file = function(f) return files[f] end, dump_file = function(f, v) files[f] = v end },
@@ -162,7 +165,7 @@ env.C.menu, phase = nil, 0 frames(400)
 check(#asked == 1 and asked[1] == 3 and model.data.items["3"], "the game makes the model that was missing, once")
 bag.on = true frames(80)
 if not model.ready() then for _, l in ipairs(logs) do print(l) end end
-check(model.ready(), "the case of player 2 is in place")
+check(model.ready(), "the case of player 2 is in place") check(blur.on == false, "and in focus")
 ---- does it look as it should?
 local rig = model.rig
 local function screen(p)
@@ -184,14 +187,14 @@ for _, e in ipairs(bag.list) do
     local x2, y2 = model.spot(e.r + e.h / 2, e.c + e.w / 2)
     local wp, wq, ws = world(t.list[1].t)
     local dir = e.turned and Quaternion.new(math.sqrt(0.5), 0, -math.sqrt(0.5), 0) or ONE
-    local want = mid + qv(qmul(q, dir), V(0.01 * s.x, 0.02 * s.x, 0.03 * s.x))
+    local want = mid + qv(qmul(qmul(q, dir), axis(0, 1, 0, 90)), V(0.01 * s.x, 0.02 * s.x, 0.03 * s.x))
     local wantq = qmul(qmul(q, dir), axis(0, 1, 0, 90))
     local off = want - wp
     check(near(x1, x2, 0.3) and near(y1, y2, 0.3), "the cells of item " .. e.id .. " are where they are drawn")
     check(math.abs(off.x) + math.abs(off.y) + math.abs(off.z) < 1e-4 and near(math.abs(wq.x * wantq.x + wq.y * wantq.y + wq.z * wantq.z + wq.w * wantq.w), 1, 1e-4) and near(ws.x, 0.5 * s.x, 1e-5), "and its model stands on them, turned as it should")
 end
 local c = rig.pieces[1]
-check(c.m.out == 2 and not c.m.parts[2] and near(c.t.joints[3].q.x, math.sin(math.rad(50)), 1e-4), "only for camera 2, with its parts and with the lid open")
+check(c.m.out == 2 and not c.m.parts[2] and not c.m.parts[200] and c.m.parts[3] and not c.m.mats[2] and near(c.t.joints[3].q.x, math.sin(math.rad(50)), 1e-4), "only for camera 2, with its parts and with the lid open")
 local l = rig.lights[1].go.list[2]
 check(l.out == 2 and near(l.values.Intensity, 200 * s.x * s.x * 2, 1e-3) and near(l.values.ReferenceEffectiveRange, 3 * s.x, 1e-4) and l.values.ShadowEnable == false, "the lights shrink with it")
 eye2.t.p, eye2.t.q = V(5, 2, 5), axis(0, 1, 0.1, 15) frames(1)
@@ -200,7 +203,7 @@ bag.r, bag.c, bag.move = 3, 3, { key = bag.list[1].key, w = 3, h = 2, turned = f
 check(select(3, screen(world(rig.things[bag.list[1].key].list[1].t))) < 0.35 - 0.01, "what is moved is lifted") bag.move = nil
 local gone = table.remove(bag.list) frames(1) check(not rig.things[gone.key], "what is used up goes away")
 c.t.joints[3].q = ONE frames(30) check(near(c.t.joints[3].q.x, math.sin(math.rad(50)), 1e-4), "the lid is kept open")
-bag.on, bag.closed = false, env.C.n frames(10) check(alive == 0 and not model.rig, "nothing is left when it closes")
+bag.on, bag.closed = false, env.C.n frames(10) check(alive == 0 and not model.rig and blur.on, "nothing is left when it closes, and the focus is back")
 ---- another session
 files["re4coop_models.json"] = kept model = start() env.C.menu = nil
 bag.on = true frames(120) check(model.ready(), "the next session does not need to look at it again") env.C.menu = true frames(2) check(alive == 0, "a menu puts it away") env.C.menu = nil

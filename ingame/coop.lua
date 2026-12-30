@@ -711,6 +711,7 @@ local n = 0
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("execSwitchWeaponShortcut"), function(args)
     local st, who = thread.get_hook_storage(), sdk.to_int64(args[2])
     st.h = nil
+    if C.head and who == C.head then C.twin.flick = { dir = sdk.to_int64(args[3]) & 0xFF, at = C.n } end
     if not C.head or n >= 60 then return end
     n = n + 1
     st.h, st.dir, st.who = sdk.to_managed_object(args[2]), sdk.to_int64(args[3]) & 0xFF, who == C.head and 2 or who == C.head1 and 1 or 0
@@ -1131,7 +1132,7 @@ local function build(mgo, mcam)
     cam.ro = ro:add_ref()
     ro:call("set_RenderOutputID", 2)            -- output 1 is the main camera for the game: it has to stay with player 1
     ro:call("set_Region", rect(0.5, 0, 1, 1))
-    cam.same = {}
+    cam.same, cam.blur = {}, {}
     local all, names = mgo:call("get_Components"), {}
     for _, x in ipairs(all and all:get_elements() or {}) do
         local n = x:get_type_definition():get_full_name()
@@ -1141,6 +1142,7 @@ local function build(mgo, mcam)
             try("camera 2, " .. s, function()
                 local y = go:call("createComponent(System.Type)", sdk.typeof(n))
                 if y then log.info(string.format("camera 2: %s, %d settings, %d failed", s, copy(x, y))) end
+                if y and (s == "DepthOfField" or s == "MotionBlur") then cam.blur[#cam.blur + 1] = y:add_ref() end
                 if y and s ~= "DepthOfField" and s ~= "MotionBlur" then cam.same[#cam.same + 1] = { x:add_ref(), y:add_ref() } end
                 if y and s == "VolumetricFogControl" then fog.added(cam.same[#cam.same][1], cam.same[#cam.same][2]) end
                 if y and s == "ToneMapping" then cam.tone = { x:add_ref(), y:add_ref() } end
@@ -2098,8 +2100,7 @@ function C.arsenal_watch()
         C.arsenal_n = nil
         if now ~= ARMS[1][2] and now ~= ARMS[2][2] then
             log.info("test weapons: asking for it again")
-            local eq = h:call("get_Equipment")
-            if eq then eq:call("requestEquipGun") end
+            h:call("requestEquipInventory")     -- what the slot has; the other request keeps the one in hand
         end
     end
 end
@@ -2944,7 +2945,7 @@ twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x
 twin.OPEN, twin.PLACE = 0x1E8, 0x20             -- FloatIconGuiBehavior._OpenParam, its WorldPos
 twin.CAMERA_OBJECT = 0x208                      -- StealthKillIconGuiBehavior._CameraGameObject
 twin.NEAR, twin.FAR = 0x20C, 0x208              -- ItemNoticeGuiBehavior._MinDistance, _MaxDistance
-twin.FILE, twin.VERSION = "re4coop_interface.json", 28
+twin.FILE, twin.VERSION = "re4coop_interface.json", 29
 twin.DICT = "System.Collections.Generic.Dictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>"
 do                                              -- if the game closed by itself while this was being set up, leave it out the next time
     local k = json.load_file(twin.FILE)
@@ -3202,7 +3203,7 @@ function twin.step()                            -- every frame, before the camer
         try("log", keep_log)
     end
     for _, t in pairs(twin.list) do if t.ready then try("panels", attend, t) end end
-    if alive() then twin.reticle() twin.tell() else twin.told = {} end
+    if alive() then twin.reticle() twin.tell() try("weapon shortcuts", twin.open_shortcuts) try("weapon shortcuts", twin.after_shortcuts) else twin.told, twin.flick = {}, nil end
     for _, t in pairs(twin.list) do             -- the manager only updates the controllers of its own table
         if t.ready then twin.with("updating", t.c.call, t.c, "updateProcess()") end
     end
@@ -3290,6 +3291,48 @@ function twin.tell()
         twin.telling = nil
         twin.tells = (twin.tells or 0) + 1
         if twin.tells <= 12 then say(string.format("told %s %s %s %s %s %s", x.m, tostring(x[1]), tostring(x[2]), tostring(x[3]), tostring(x[4]), tostring(x[5]))) end
+    end
+end
+-- The watcher of player 2 may never get to hear about its D-pad, so its panel is opened here, the way the watcher does it:
+-- which case, which direction, and nothing to register.
+twin.PARAM, twin.PANEL_HEAD = "chainsaw.WeaponShortcut2GuiBehavior.OpenParam", "_HeadUpdater"
+twin.W_PHASE, twin.W_CASE, twin.W_PANEL = 0x14, 0x38, 0x40      -- WeaponShortcutGuiObserver
+twin.A_TYPE, twin.A_DIR = 0x18, 0x20            -- InventoryActiveShortcutInfo: ShortcutType, ShortcutDirection
+function twin.open_shortcuts()
+    local f = twin.flick
+    if not f or C.n - f.at < 2 then return end  -- the change of weapon comes first
+    twin.flick = nil
+    twin.flicks = (twin.flicks or 0) + 1
+    local t, o = twin.list[98], twin.watchers and select(2, next(twin.watchers))
+    local told = twin.flicks <= 8
+    if not o or not twin.usable(98) then if told then say("weapon shortcuts: the D-pad was used and there is no panel, " .. twin.state) end return end
+    local case, h = loot.case(), C.p2:call("get_HeadUpdater")
+    twin.with("weapon shortcuts", function()
+        local now = case:call("getActiveShortcutInfo(chainsaw.EquipType)", 0)
+        local kind, dir = now and now:read_dword(twin.A_TYPE) or 0, now and now:read_dword(twin.A_DIR) or f.dir
+        if dir > 3 then dir = f.dir end
+        if dir > 3 then return end
+        for _, b in pairs(t.bodies or {}) do b.b:set_field(twin.PANEL_HEAD, h) end          -- it would follow player 1
+        local p = twin.param or sdk.create_instance(twin.PARAM):add_ref()
+        twin.param = p
+        p:set_field("InventoryController", case)
+        p:set_field("FocusDirection", dir) p:set_field("FocusSlotIndex", kind == 2 and 1 or 0)
+        p:set_field("DisplayType", 0) p:set_field("RegistDirection", -1)
+        o:call("openShortcutGui(chainsaw.WeaponShortcut2GuiBehavior.OpenParam)", p)
+        if told then
+            say(string.format("weapon shortcuts: opened for direction %d, asked %d, slot %d; watcher in phase %d, case %s, panel %s; interface hidden %s", dir, f.dir, kind, o:read_dword(twin.W_PHASE),
+                o:read_qword(twin.W_CASE) ~= 0 and "yes" or "no", o:read_qword(twin.W_PANEL) ~= 0 and "yes" or "no", tostring(manager_of():call("get_IsHudOff"))))
+        end
+    end)
+    twin.flick_n = told and C.n + 20 or nil
+end
+function twin.after_shortcuts()                 -- for the report: did it come up?
+    if not twin.flick_n or C.n < twin.flick_n then return end
+    twin.flick_n = nil
+    local t = twin.list[98]
+    for _, b in pairs(t and t.bodies or {}) do
+        local go = b.g:call("get_GameObject")
+        say(string.format("weapon shortcuts: 20 frames later phase %d, step %d, time left %.2f, drawn %s, output %s", b.b:read_dword(twin.PHASE), b.b:read_dword(0x1E8), b.b:read_float(0x1EC), tostring(go:call("get_DrawSelf")), tostring(b.g:call("get_RenderOutputID"))))
     end
 end
 function twin.reticle()
@@ -3441,7 +3484,7 @@ end)()
 -- open everything is written down once: what there is, where, how it is lit. Nothing is changed. The one of player 2 will
 -- be put together with it.
 ;(function()
-local study = { n = 0, lines = 0, FILE = "re4coop_study.json", VERSION = 28 }
+local study = { n = 0, lines = 0, FILE = "re4coop_study.json", VERSION = 29 }
 C.study = study
 local OPEN = 7                                  -- AttacheCaseSetupController.Phase: SetupCompleted
 local function out(s) if study.lines < 420 then study.lines = study.lines + 1 log.info("case of the game: " .. s) end end
@@ -3581,7 +3624,7 @@ end)()
 -- camera are written down. With that another one is built for the half of player 2 alone, small and close to its camera
 -- so that it does not go through walls. The things in it are the models the game makes for the case.
 ;(function()
-local model = { FILE = "re4coop_models.json", TRY = "re4coop_models_try.json", VERSION = 1, BUILD = 28, told = 0, state = "off" }
+local model = { FILE = "re4coop_models.json", TRY = "re4coop_models_try.json", VERSION = 2, BUILD = 29, told = 0, state = "off" }
 C.model = model
 local OPEN, REST = 7, 40                        -- AttacheCaseSetupController.Phase: SetupCompleted; frames for it to settle
 local LIGHTS, ITEM = 0x38, 0x18                 -- AttacheCaseManager._LightControllerList; Item.ID
@@ -3666,7 +3709,7 @@ local function joints(t)
     local all = t:call("get_Joints")
     local out = {}
     for i, j in ipairs(all and all:get_elements() or {}) do
-        if i > 120 then break end
+        if i > 400 then break end
         out[i] = { v3(j:call("get_LocalPosition")), v4(j:call("get_LocalRotation")), v3(j:call("get_LocalScale")) }
     end
     return out
@@ -3683,14 +3726,23 @@ local function mesh_of(m, go)
     held["via.render.MeshResource" .. path(h)] = h:add_ref()       -- already loaded
     if w then held["via.render.MeshMaterialResource" .. path(w)] = w:add_ref() end
     local p = { kind = "mesh", name = tostring(go:call("get_Name")), mesh = path(h), mat = path(w), set = values(m), parts = {}, joints = joints(go:call("get_Transform")) }
-    for i = 0, min(tonumber(m:call("getPartsEnableCount")) or 0, 64) - 1 do p.parts[i + 1] = m:call("getPartsEnable(System.UInt64)", i) == true end
+    for i = 0, min(tonumber(m:call("getPartsEnableCount")) or 0, 512) - 1 do p.parts[i + 1] = m:call("getPartsEnable(System.UInt64)", i) == true end
+    p.mats = {}                                 -- the sizes of the case are all in one model: those not in use are turned off
+    for i = 0, min(tonumber(m:call("getMaterialsEnableCount")) or 0, 128) - 1 do p.mats[i + 1] = m:call("getMaterialsEnable(System.UInt64)", i) == true end
     return p
 end
-local function each(t, f, left, deep)           -- an object and everything that hangs from it
+local function off(l)                           -- which ones are turned off
+    local out, a = {}, nil
+    for i = 1, #l + 1 do
+        if l[i] == false then a = a or i - 1 elseif a then out[#out + 1] = a == i - 2 and tostring(a) or a .. "-" .. i - 2 a = nil end
+    end
+    return #out == 0 and "none" or table.concat(out, ",")
+end
+local function each(t, f, left, deep)           -- an object and everything that hangs from it, unless it says false
     left, deep = left or { n = 400 }, deep or 0
     if not t or left.n <= 0 or deep > 12 then return end
     left.n = left.n - 1
-    f(t:call("get_GameObject"), t)
+    if f(t:call("get_GameObject"), t) == false then return end
     local c = t:call("get_Child")
     while c and left.n > 0 do each(c, f, left, deep + 1) c = c:call("get_Next") end
 end
@@ -3709,6 +3761,8 @@ local function thing(id, c, live)
     local ctl = node(c, OWN)
     local base = ctl and ctl:call("get_Transform") or own
     local out, from = {}, addr(base)
+    local ph = c:call("get_PostureController")
+    local post = ph and addr(ph:call("get_GameObject"))         -- the turn is not on the model but on the object that holds it
     each(own, function(go, t)
         local m = comp(go, "via.render.Mesh")
         if not m or #out >= 12 then return end
@@ -3719,13 +3773,16 @@ local function thing(id, c, live)
         while a and addr(a) ~= from do
             local lp, lq, ls = v3(a:call("get_LocalPosition")), v4(a:call("get_LocalRotation")), v3(a:call("get_LocalScale"))
             if first then                       -- the game puts these in place when the case is opened
-                local mc, pc = setting(c:call("get_MeshController"), SETTINGS), setting(c:call("get_PostureController"), POSTURES)
+                local mc = setting(c:call("get_MeshController"), SETTINGS)
                 local was = show(lp) .. " | " .. show(lq) .. " | " .. show(ls)
                 if mc then ls, lp = float(mc, 0x20), float(mc, 0x30) end
-                if pc then lq = { pc:read_float(0x20), pc:read_float(0x24), pc:read_float(0x28), pc:read_float(0x2C) } end
                 model.compared = (model.compared or 0) + 1
                 if model.compared <= 14 then say(string.format("item %d, %s%s: it is at %s; for the case %s | %s | %s", id, p.name, live and " in the case" or "", was, show(lp), show(lq), show(ls))) end
                 first = false
+            elseif addr(a:call("get_GameObject")) == post then
+                local pc, was = setting(ph, POSTURES), show(lq)
+                if pc then lq = { pc:read_float(0x20), pc:read_float(0x24), pc:read_float(0x28), pc:read_float(0x2C) } end
+                if model.compared <= 14 then say(string.format("item %d is held turned %s; for the case %s", id, was, show(lq))) end
             end
             pos = add(lp, turn(lq, { pos[1] * ls[1], pos[2] * ls[2], pos[3] * ls[3] }))
             rot = mul(lq, rot)
@@ -3754,8 +3811,8 @@ local function held_by(who)                     -- what somebody carries, and in
     for _, slot in ipairs(body and C.slots(body) or {}) do local i = node(slot, 0x10) if i and slot:read_dword(0x30) == 0 then out[#out + 1] = i end end
     return out, case, body
 end
-local function exposure(i)
-    local ok, v = pcall(function() return cam.tone[i]:call("get_SnappedRealEV") end)
+local function exposure(i, go)
+    local ok, v = pcall(function() return (go and comp(go, "via.render.ToneMapping") or cam.tone[i]):call("get_SnappedRealEV") end)
     return ok and type(v) == "number" and fine(v) and v or nil
 end
 ---- looking at the case of player 1
@@ -3781,7 +3838,7 @@ local function collect(t, meshes)               -- the pieces from here down, on
         local all = go:call("get_Components")
         for _, o in ipairs(all and all:get_elements() or {}) do
             local n = o:get_type_definition():get_full_name()
-            if n == "chainsaw.AcItemModelController" then return end
+            if n == "chainsaw.AcItemModelController" then return false end      -- a thing of player 1
             if n == "via.render.Mesh" and meshes and o:call("get_DrawDefault") ~= false and shown(go) then look.found[#look.found + 1] = { o, go, x }
             elseif n:find("^via%.render%.%a*Light$") then light_of(o, go, x, n) end
         end
@@ -3794,7 +3851,7 @@ local function watch(k)                         -- one step for each frame; true
         local c = sdk.get_primary_camera()
         local t = c:call("get_GameObject"):call("get_Transform")
         look.p, look.q = v3(t:call("get_Position")), v4(t:call("get_Rotation"))
-        look.case = { fov = c:call("get_FOV"), aspect = c:call("get_AspectRatio"), ev = exposure(1), pieces = {}, lights = {} }
+        look.case = { fov = c:call("get_FOV"), aspect = c:call("get_AspectRatio"), ev = exposure(1, c:call("get_GameObject")), pieces = {}, lights = {} }
         look.seen, look.found = {}, {}
         say(string.format("camera at %s, turned %s, field %.2f, shape %.3f, exposure %s", show(look.p), show(look.q), look.case.fov, look.case.aspect, tostring(look.case.ev)))
     elseif k == 2 then
@@ -3859,7 +3916,7 @@ local function watch(k)                         -- one step for each frame; true
         p.p, p.q = relative(f[3])
         p.s = scale(f[3])
         look.case.pieces[#look.case.pieces + 1] = p
-        if #look.case.pieces <= 40 then say(string.format("%s: %s, material %s, at %s, scale %s, %d parts, %d joints", p.name, tostring(p.mesh), tostring(p.mat), show(p.p), show(p.s), #p.parts, #p.joints)) end
+        if #look.case.pieces <= 40 then say(string.format("%s: %s, material %s, at %s, scale %s, %d parts, off %s, %d materials, off %s, %d joints", p.name, tostring(p.mesh), tostring(p.mat), show(p.p), show(p.s), #p.parts, off(p.parts), #p.mats, off(p.mats), #p.joints)) end
     else
         local i = k - 4 - #PIECES - #look.found
         local items = held_by(C.p1)
@@ -4011,6 +4068,8 @@ local function settle(x)                        -- once its model is loaded: whi
     local p = x.p
     local n = tonumber(x.m:call("getPartsEnableCount")) or 0
     for i, on in ipairs(p.parts) do if i <= n then x.m:call("setPartsEnable(System.UInt64, System.Boolean)", i - 1, on) end end
+    local k = tonumber(x.m:call("getMaterialsEnableCount")) or 0
+    for i, on in ipairs(p.mats) do if i <= k and not on then x.m:call("setMaterialsEnable(System.UInt64, System.Boolean)", i - 1, false) end end
     x.set = true
     if #p.joints > 0 then
         local all = x.t:call("get_Joints")
@@ -4048,7 +4107,22 @@ local function destroy(x)
     x.gone = true
     pcall(function() if x.go:call("get_Valid") == true then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, x.go) end end)
 end
+local function sharp(on)                         -- so close to the camera everything is out of focus: nothing of this half is blurred meanwhile
+    if on == (model.clear ~= nil) then return end
+    if on then
+        model.clear = {}
+        for _, o in ipairs(cam.blur or {}) do
+            pcall(function() if o:call("get_Enabled") == true then o:call("set_Enabled", false) model.clear[#model.clear + 1] = o end end)
+        end
+        if not model.focused then model.focused = true say("effects that blur turned off: " .. #model.clear) end
+        return
+    end
+    local l = model.clear
+    model.clear = nil
+    for _, o in ipairs(l) do pcall(function() if o:call("get_Valid") ~= false then o:call("set_Enabled", true) end end) end
+end
 function model.drop(why)
+    sharp(false)
     local r = model.rig
     if not r then return end
     model.rig, model.state = nil, "off"
@@ -4101,6 +4175,9 @@ local function lay(t, mid, q)
 end
 function model.usable() return not model.off and data.case ~= nil and (model.fails or 0) < 3 end
 function model.ready() return model.state == "on" end
+function model.soon()                           -- about to be there: the drawn one does not need to show up for a moment
+    return model.usable() and model.state ~= "on" and C.n - (model.rig and model.rig.at or model.asked_at or 0) < 60
+end
 function model.has(key)                         -- is the model of this thing in place?
     local t = model.rig and model.rig.things[key]
     return t ~= nil and #t.list > 0 and t.list[1].set == true
@@ -4124,6 +4201,7 @@ function model.aim()                            -- after camera 2 has been place
     local p, q = v3(t:call("get_Position")), v4(t:call("get_Rotation"))
     local rise = max(0, 1 - (C.n - (r.on or C.n)) / 10)
     local base = add(w.to, turn(w.q, w.g), -w.s)                -- where the camera of player 1 would be
+    sharp(model.state == "on")
     if model.state ~= "on" then base[2] = base[2] - 100 else base[2] = base[2] - 0.05 * rise * rise end        -- out of sight until it is whole
     r.root.t:call("set_Position", vec3(add(p, turn(q, base))))
     r.root.t:call("set_Rotation", quat(mul(q, w.q)))
@@ -4256,6 +4334,8 @@ local function index(r, c)
     return v
 end
 ---- what is in it
+function bag.in_hand() return C.p2:call("get_HeadUpdater"):call("get_Equipment"):call("get_EquipWeaponID") end
+function bag.weapon(id) return DEFINE:get_method("getWeaponID(chainsaw.ItemID)"):call(nil, id) end
 function bag.read()
     local case = loot.case()
     local body = case and contents(case)
@@ -4263,7 +4343,7 @@ function bag.read()
     bag.case, bag.body = case, body
     bag.rows, bag.cols = body:call("get_CurrRowSize") or 0, body:call("get_CurrColumnSize") or 0
     if bag.rows < 1 or bag.cols < 1 or bag.rows > 30 or bag.cols > 30 then return false end
-    local out, at, held = {}, {}, {}
+    local out, at, held, hand = {}, {}, {}, bag.in_hand()
     for i = 0, 1 do local e = entry(body, IN_HAND, i) if e and (e:read_qword(0x10) ~= 0 or e:read_qword(0x18) ~= 0) then held[e:read_qword(0x10) .. " " .. e:read_qword(0x18)] = true end end
     for _, slot in ipairs(C.slots(body)) do
         local item, cells = node(slot, 0x10), node(slot, CELLS)
@@ -4278,7 +4358,8 @@ function bag.read()
             local e = { item = item, id = id, q1 = item:read_qword(GUID), q2 = item:read_qword(GUID + 8), r = r0, c = c0, h = r1 - r0 + 1, w = c1 - c0 + 1, turned = slot:read_dword(TURNED) == 1,
                 kind = loot.KIND:call(nil, id), n = item:call("get_CurrentItemCount") or 1, most = item:call("get_StackMax") or 1 }
             e.key = e.q1 .. " " .. e.q2
-            e.held = held[e.key]
+            e.slot = held[e.key]                -- the slot of its player has it; a gun may be there and not in its hands
+            e.held = e.slot and (e.kind ~= GUN or bag.weapon(id) == hand)
             if e.kind == GUN then e.ammo, e.full = item:call("get_CurrentAmmoCount") or 0, item:call("get_CurrentAmmoMax") or 0 end
             if e.kind == KNIFE or e.kind == MELEE then e.edge = item:call("get_CurrentDurabilityProportion") end
             out[#out + 1] = e
@@ -4301,10 +4382,11 @@ function bag.open()
     if bag.on or not able() or C.aim then return end
     if not bag.read() then return say("it cannot be read") end
     bag.on, bag.mute, bag.n = true, true, bag.n + 1
+    C.model.asked_at = C.n
     bag.menu, bag.move, bag.recipes, bag.ask, bag.hint = nil, nil, nil, nil, nil
     bag.hp = C.two.hp and C.two.hp:call("get_CurrentHitPoint")
     if bag.n <= 12 then say(string.format("open, %d x %d, %d things", bag.cols, bag.rows, #bag.list)) end
-    if bag.n == 1 then for _, e in ipairs(bag.list) do say(string.format("item %d (%s), kind %d, %d x %d at %d %d, turned %s, %d%s", e.id, name(e.id), e.kind, e.w, e.h, e.c, e.r, tostring(e.turned), e.n, e.held and ", in use" or "")) end end
+    if bag.n == 1 then for _, e in ipairs(bag.list) do say(string.format("item %d (%s), kind %d, %d x %d at %d %d, turned %s, %d%s", e.id, name(e.id), e.kind, e.w, e.h, e.c, e.r, tostring(e.turned), e.n, e.held and ", in use" or e.slot and ", in its slot" or "")) end end
 end
 function bag.close(why)
     if not bag.on then return end
@@ -4327,13 +4409,13 @@ local function hint(s) bag.hint, bag.hint_t = s, os.clock() + 2 end
 -- The game puts it in the slot, and then its player is asked to take in hand what the slot has, which is what it does
 -- when the case of player 1 is closed. If the hand still has something else after a moment, it is asked in other ways.
 local WAYS = { "requestEquipInventory()", "requestWeaponEquip(chainsaw.EquipType)", "requestEquipGun()" }
-local function in_hand() return C.p2:call("get_HeadUpdater"):call("get_Equipment"):call("get_EquipWeaponID") end
+local in_hand = bag.in_hand
 local function equip(e)
     bag.case:call("equip(System.Guid)", guid(e.q1, e.q2))
     C.found = true
     if e.kind == KNIFE or e.kind == MELEE then return say(string.format("item %d (%s) is the one for close combat", e.id, name(e.id))) end
-    bag.hand = { id = e.id, weapon = DEFINE:get_method("getWeaponID(chainsaw.ItemID)"):call(nil, e.id), i = 1, at = C.n + 1 }
-    say(string.format("item %d (%s) asked for; weapon %s, in hand %s", e.id, name(e.id), tostring(bag.hand.weapon), tostring(in_hand())))
+    bag.hand = { id = e.id, weapon = bag.weapon(e.id), i = 1, at = C.n + 1 }
+    say(string.format("item %d (%s) asked for; weapon %s, in hand %s%s", e.id, name(e.id), tostring(bag.hand.weapon), tostring(in_hand()), e.slot and ", its slot had it already" or ""))
 end
 function bag.take()                             -- until it is in hand
     local h = bag.hand
@@ -4402,7 +4484,7 @@ local function options(e)
         local ok, list = pcall(recipes, e)
         if not ok then say("recipes: " .. tostring(list)) elseif #list > 0 then out[#out + 1] = { "Craft", function() bag.recipes, bag.pick = list, 1 end } end
     end
-    if not e.held then out[#out + 1] = { "Discard", function() bag.ask = e end } end
+    if not e.held and not e.slot then out[#out + 1] = { "Discard", function() bag.ask = e end } end
     return out
 end
 local function free(e, r, c, w, h)              -- what is in the way of it there: nothing, one thing, or false
@@ -4625,6 +4707,7 @@ function bag.draw()
     if not bag.at then return end
     local rows, cols = bag.rows, bag.cols
     local real = C.model.ready()                -- the models of the game are there: only what is written goes on top
+    if not real and C.model.soon() then return end
     local s = math.floor(min(48, 560 / cols, 380 / rows))
     local gx, gy = math.floor(1440 - s * cols / 2), 330
     local gw, gh = s * cols, s * rows
@@ -4703,7 +4786,7 @@ function bag.draw()
         imgui.pop_font_size()
     end
     if bag.hint and os.clock() < bag.hint_t then
-        imgui.push_font_size(22) centered(bag.hint, 1440, 976) imgui.pop_font_size()
+        imgui.push_font_size(22) centered(bag.hint, 1440, real and 838 or 976) imgui.pop_font_size()
     end
     if bag.menu then
         local a, w, h = bag.menu, 170, 12 + #bag.menu * 38
@@ -4843,7 +4926,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("fog", C.fog.step)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 28" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 29" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

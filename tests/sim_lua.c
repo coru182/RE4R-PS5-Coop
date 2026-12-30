@@ -489,6 +489,10 @@ static void saw(uint64_t head, uint64_t foe, uint64_t info, void (*hit)(void *, 
     ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x1d177d0))(ctx, unit, A(&r[0]), A(&r[1]));
     if (r[0] < 0 || r[0] > 1 || r[1] < -1.1f || r[1] > 1 || (r[1] != 0) != (r[0] != 0)) { printf("WRONG STANCE %f %f\n", r[0], r[1]); bad++; }
 }
+static void f_shortcuts(void *c, uint64_t x, uint64_t p) {     /* the panel of the D-pad is asked for: with the second table, and for whom? */
+    (void)c; (void)x; if (*(uint64_t *)(uintptr_t)(guim + 0x70) == first_table) { puts("WRONG TABLE FOR THE D-PAD"); bad++; }
+    printf("the panel of the D-pad is asked for, case %s, direction %d, square %d, kind %d, to register %d\n", *(uint64_t *)(uintptr_t)(p + 0x10) ? "there" : "MISSING", *(int *)(uintptr_t)(p + 0x18), *(int *)(uintptr_t)(p + 0x1C), *(int *)(uintptr_t)(p + 0x20), *(int *)(uintptr_t)(p + 0x24));
+}
 static void enemies(uint64_t head) {
     static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "mortal")) step = 8; if (!step && !strcmp(mode, "sawn")) step = 12; if (casting()) { static int n; if (n++ == 100) { ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x874910))(ctx, cmgr, obj(T_SAVED, 0x40)); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x2111ba0))(ctx, cmgr, obj(T_LOADED, 0x40)); } return; } if (!step && !strcmp(mode, "first")) step = 20;
     if (arming()) { arms(); return; }
@@ -497,6 +501,7 @@ static void enemies(uint64_t head) {
         static uint64_t o, icon; if (!o) { o = obj(T_OBSERVER, 0x100); sighter = obj(T_AIMUNIT, 0x100); }
         w64(sighter + 0x18, head); w64(shared(T_P2) + 0x270, 0x105); ((void (*)(void *, uint64_t))(void *)(g + 0x1d972c0))((void *)(uintptr_t)o, sighter); w64(shared(T_P2) + 0x270, 1);
         ((void (*)(void *, uint64_t, float))(void *)(g + 0x4f57df0))(ctx, o, 0.016f);
+        static int flicked; if (++flicked == 900) ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x3aa91b0))(ctx, head, 1);
         if (*(uint64_t *)(uintptr_t)(guim + 0x70) != first_table) { puts("WRONG TABLE LEFT IN PLACE"); bad++; }
         if (!icon && panel_icon) { icon = panel_icon; uint64_t q = obj(T_ICONP, 0x60); float *p = (float *)(uintptr_t)(q + 0x20); p[0] = 2.15f; p[1] = -1.4f; p[2] = 23; w64(icon + 0x1E8, q); *(uint32_t *)(uintptr_t)(icon + 0x8C) = 2; w64(icon + 0xB0, obj(T_PLATE, 0x200)); }
         if (icon) { ((void (*)(void *, uint64_t))(void *)(g + 0x2a8ffc0))(ctx, icon); float *p = (float *)(uintptr_t)(*(uint64_t *)(uintptr_t)(icon + 0x1E8) + 0x20); if (p[0] != 2.15f || p[1] != -1.4f || p[2] != 23) { puts("WRONG PLACE LEFT IN THE ICON"); bad++; } }
@@ -618,7 +623,7 @@ static void redirect(uint8_t *mt) {
     }
     w64(A(g) + 0xc70f938, A(memcpy));                        /* the game's import, used by the wrappers that return a structure */
     if (the_go) {                                            /* the ones the script hooks and that need more of the game than there is here */
-        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}};
+        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}, {0x3aa91b0, f_nothing}, {0x1e1a510, f_shortcuts}};
         for (unsigned i = 0; i < sizeof own / sizeof *own; i++) {
             uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
             memcpy(code + 10, &own[i].to, 8); memcpy(g + own[i].at, code, sizeof code);
