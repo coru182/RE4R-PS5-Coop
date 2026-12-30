@@ -2,13 +2,22 @@
 -- and driven by the second controller; the script adds a camera, splits the screen and keeps both apart.
 -- Lines starting with @ are shown as console notifications.
 local max, min, abs, sin, cos, sqrt, pi = math.max, math.min, math.abs, math.sin, math.cos, math.sqrt, math.pi
-local PAD = { L2 = 512, R2 = 2048, STICKS = 4096 | 8192, TRIANGLE = 16 }  -- both sticks pressed: bring player 2 back
+local PAD = { L2 = 512, R2 = 2048, TRIANGLE = 16, OPTIONS = 32768, TOUCH = 65536 }
 local GROUP, INDEX = 2, 9                       -- context id of player 2; player 1 uses 2/0, and 2/4 and 2/5 are taken
 local PURPOSE, SLOT = 2, 1                      -- use purpose "game", and the control slot of the second player
 local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
+C.VERSION = "Co-op 0.1 alpha"
+-- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none.
+C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = false, damage = 2, auto = false }, {}
+do
+    local k = json.load_file("coop_settings.json") or {}
+    for n, v in pairs(C.USUAL) do if type(k[n]) == type(v) then C.set[n] = k[n] else C.set[n] = v end end
+end
+function C.save_set() json.dump_file("coop_settings.json", C.set) end
+C.wanted = C.set.auto                           -- is player 2 in? It joins and leaves with the touchpad and Options
 
 ---------------------------------------------------------------- helpers
 local told = {}
@@ -100,7 +109,7 @@ local function pads()
     end
     C.pad = two and hold(two.pad) or nil
     C.pad1 = one and hold(one.pad) or nil
-    if not two then return end
+    if not two or not C.wanted then return end  -- alone, the game is left as it is
     C.id2 = two.id
     if (C.links or 0) >= 6 then return end
     if n2 == 0 then
@@ -133,8 +142,8 @@ local function bring()
     C.two.place = nil
 end
 -- Who player 2 looks like. It is always the character of player 1, with its moves, weapons and case, but the meshes
--- come from the costume of another one: the campaign has those of its companions at hand. Both sticks held for two
--- seconds go to the next one there is; by default it looks the same as player 1.
+-- come from the costume of another one: the campaign has those of its companions at hand. It is chosen in the menu of
+-- the co-op; by default it looks the same as player 1.
 local cast = { list = {}, all = { { "Ada", 380000, 200032 }, { "Ashley", 110000, 200030 }, { "Luis", 200031 } } }      -- playable first, then the companion
 cast.FIRST = 160198385                          -- CostumeID.Costume00, the same name for all of them
 cast.NODES, cast.NEXT, cast.SETS, cast.PARTS = 0x10, 0x20, 0x10, 0x18  -- ConcurrentDictionary._tables and Tables._buckets, Node._next, Preset.DataList, Datas.Prefabs
@@ -204,19 +213,27 @@ function cast.busy()                           -- while it changes, player 1 is 
     for _, me in ipairs({ C.one, C.two }) do if me.down or me.held or me.by_n and C.n - me.by_n < 480 then return true end end
     return false
 end
-function cast.next()
-    if cast.busy() then return cast.say("Not now: wait until nobody is down or under attack") end
-    cast.look()
-    local at = 0
-    for i, c in ipairs(cast.list) do if cast.name == c.name then at = i end end
-    if #cast.list == 0 then return cast.say("No other character is loaded in this part of the game") end
-    cast.name = cast.list[at + 1] and cast.list[at + 1].name
-    cast.say("Player 2 will look like " .. (cast.name or "player 1"))
+function cast.pick(name)                         -- from the menu; it changes once the menu is closed
+    cast.name = name
+    cast.changed = true
+end
+function cast.settle()
+    if not cast.changed then return end
+    cast.changed = nil
+    if not C.p2 then return C.keep() end        -- for when it joins
+    if cast.shown == cast.name then return end
+    if cast.busy() then                         -- as soon as it can be
+        cast.changed = true
+        if not cast.waits then cast.waits = true log.info("the look of player 2 waits until nobody is in trouble") end
+        return
+    end
+    cast.waits = nil
+    log.info("player 2 will look like " .. (cast.name or "player 1"))
     C.recast = true
 end
-function cast.say(t) cast.text, cast.till = t, os.clock() + 5 log.info(t) end
+function cast.say(en, es) log.info(en) C.board.say({ en = en, es = es }, 5, 2) end
 function cast.choose()                          -- when player 2 is asked for; the costume loads in the background
-    cast.now = nil
+    cast.now, cast.shown = nil, cast.name
     if not cast.name then return end
     cast.look()
     for _, c in ipairs(cast.list) do if c.name == cast.name then cast.now = c end end
@@ -239,7 +256,7 @@ function cast.watch()                           -- once it is there: did the cos
     elseif waited > 25 then
         cast.since = nil
         if cast.now and not cast.busy() then
-            cast.say(cast.now.name .. " could not be loaded here")
+            cast.say(cast.now.name .. " could not be loaded here", "Acá no se pudo cargar a " .. cast.now.name)
             cast.name, C.recast = nil, true
         else log.info("the costume of player 2 did not arrive") end
     end
@@ -252,7 +269,9 @@ local function request()
         log.info("player 2 id: " .. tostring(S.id:call("get_String")))
     end
     if cm:call("getContextRef(chainsaw.ContextID)", S.id) then
-        log.info("@Player 2 could not be created: its id is already in use.")
+        log.info("player 2 could not be created: its id is still in use")
+        S.taken = (S.taken or 0) + 1
+        if S.taken < 6 then return go_to("gone") end      -- the last one may not be gone yet
         return go_to("failed")
     end
     S.kind, S.costume = C.p1:call("get_KindID"), C.p1:call("get_CostumePresetID")
@@ -332,12 +351,49 @@ local function adopt(c)
     try("place", bring)
     C.yaw, C.dist, C.free, S.asks, cast.since, cast.from = nil, nil, nil, 0, os.clock(), C.n
     C.see_yaw, C.see_pitch, C.kick.now, C.kick.shaking = nil, nil, nil, nil
-    log.info("@Player 2 is here. Move with the second controller.")
+    log.info("player 2 is here: " .. (C.joins or 0))
+    C.board.say(nil)
+    S.taken = nil
     go_to("ready")
 end
+-- Player 2 joins and leaves when it wants to. Until it joins, the game is the one of always.
+local function leave(why)                       -- in order, and while it is still there
+    C.wanted, C.recast = false, nil
+    try("case", C.bag.close, "player 2 leaves")
+    try("second interface", C.twin.drop, "player 2 leaves")
+    try("triggers", C.feel.loosen)
+    remove(why)
+end
+function C.toggle()
+    local now = os.clock()
+    if now - (S.asked or -9) < 1 then return end
+    S.asked = now
+    if C.wanted then
+        if C.one.down or C.one.held or C.two.down or C.two.held then
+            log.info("player 2 wants to leave, but somebody is down or held")
+            return C.board.say({ en = "Not now: somebody is down or held by an enemy", es = "Ahora no: hay alguien caído o agarrado por un enemigo" }, 4)
+        end
+        log.info("player 2 leaves")
+        if S.stage == "ready" or S.stage == "waiting" then leave("it left") else C.wanted = false end
+        C.board.say({ en = "Player 2 left", es = "Salió el jugador 2" }, 3)
+        return
+    end
+    if not C.pad then return C.board.say({ en = "There is no second controller", es = "No hay un segundo control" }, 4) end
+    C.joins = (C.joins or 0) + 1
+    log.info("player 2 joins: " .. C.joins)
+    C.wanted, C.links, C.arms, C.twin.tries, S.tries, S.taken = true, 0, 0, 0, 0, nil
+    if S.stage == "failed" then go_to("idle") end
+    C.board.say({ en = "Player 2 is joining...", es = "Entrando el jugador 2..." }, 60)
+end
 local function spawn_step()
+    if not C.wanted then return end
     if C.recast and S.stage == "ready" then C.recast, S.tries = nil, 0 return remove("another character") end
     if S.stage == "idle" then return request() end
+    if S.stage == "failed" then
+        C.wanted = false
+        return C.board.say({ en = "Player 2 could not join. Go on a little and try again.", es = "El jugador 2 no pudo entrar. Avancen un poco y prueben de nuevo." }, 6)
+    end
+    if S.stage == "ready" and S.tries > 0 and os.clock() - S.t > 60 then S.tries = 0 end
     if S.stage == "gone" and os.clock() - S.t > 5 then
         S.tries = S.tries + 1
         if S.tries <= 10 then go_to("idle") else go_to("failed") end
@@ -346,8 +402,7 @@ local function spawn_step()
         if c and not S.told then S.told = true log.info("context: " .. describe(c)) end
         if c and c:call("get_Valid") == true and c:call("get_HeadUpdater") and c:call("get_BodyUpdater") and c:call("get_BodyGameObject") then return adopt(c) end
         if os.clock() - S.t > 45 then
-            log.info("@Player 2 did not appear. Only the split screen will be tested.")
-            if c then log.info("last state: " .. describe(c)) end
+            log.info("player 2 did not appear" .. (c and ", last state: " .. describe(c) or ""))
             remove("timeout") go_to("failed")
         end
     elseif S.stage == "ready" then              -- the game ignores this while the head is still changing mode, so ask again
@@ -395,10 +450,10 @@ sdk.hook(sdk.find_type_definition("share.hid.Command"):get_method("updateKeyAssi
         if not pressed then C.let = true end                       -- not with the press that picked it up
         if pressed and C.let then st.keys, st.cmd = sdk.to_managed_object(args[3]), sdk.to_managed_object(args[2]) end
     elseif C.let and C.kind ~= 14 then C.let = nil end
-    if user == 0 and C.one.down and not C.one.held and C.n - C.one.down < 3 then return sdk.PreHookResult.SKIP_ORIGINAL end
+    if user == 0 and (C.one.down and not C.one.held and C.n - C.one.down < 3 or C.board.holds(1)) then return sdk.PreHookResult.SKIP_ORIGINAL end
     if user ~= SLOT then return end
     local keys = sdk.to_managed_object(args[3])
-    if C.dev and keys and (not C.two.down or C.two.held) and not C.bag.mute then
+    if C.dev and keys and (not C.two.down or C.two.held) and not C.bag.mute and not C.board.holds(2) then
         try("commands", keys.call, keys, FEED, C.dev, sdk.to_managed_object(args[2]), false)
         C.fed = C.fed + 1
     end
@@ -776,10 +831,16 @@ end
 -- Triggers: the game works them out for the first player of its list only. The same step, for player 2 and its controller.
 local PARAMS, MODE, OPTION = 0x30, 0x28, 0x45   -- PlayerManager.AdaptiveTriggerFeedbackParams, AdaptiveFeedBackControlMode; the option of the game
 local PULL = { [0] = 0x78, [1] = 0x80 }         -- share.hid.Device: left and right trigger, value at 0x14
+feel.TRIGGER = "setAdaptiveTriggerFeedback(via.hid.AdaptiveTriggerMotor, System.Single, System.Single, System.Single, System.Single)"
+function feel.loosen()                          -- as if there was nothing in its hands
+    if not feel.stiff or not C.dev then return end
+    feel.stiff = nil
+    for i = 0, 1 do C.dev:call(feel.TRIGGER, i, 0, 0, 0, 1) end
+end
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerManager"):get_method("updateAdaptiveFeedBack"), function(args)
     thread.get_hook_storage().pm = args[2]
 end, function(ret)
-    if not C.p2 or not C.armed or not C.dev or not C.play or C.two.down then return ret end
+    if not C.p2 or not C.armed or not C.dev or not C.play or C.two.down or not C.set.triggers then return ret end
     try("triggers", function()
         local pm = sdk.to_managed_object(thread.get_hook_storage().pm)
         local opt = single("chainsaw.OptionManager")
@@ -794,7 +855,8 @@ end, function(ret)
                 local power, rate, from, to = p:read_float(0x10), p:read_float(0x14), p:read_float(0x18), p:read_float(0x1C)
                 local v = C.dev:read_qword(PULL[i])
                 v = v ~= 0 and sdk.to_managed_object(sdk.to_ptr(v)):read_float(0x14) or 0
-                C.dev:call("setAdaptiveTriggerFeedback(via.hid.AdaptiveTriggerMotor, System.Single, System.Single, System.Single, System.Single)", i, power, v < from and 0 or rate, from, to)
+                C.dev:call(feel.TRIGGER, i, power, v < from and 0 or rate, from, to)
+                feel.stiff = true
                 local s = string.format("%d: power %.2f, rate %.2f, from %.2f to %.2f", i, power, rate, from, to)
                 if s ~= feel[i] and (feel.told or 0) < 30 then feel[i], feel.told = s, (feel.told or 0) + 1 log.info("trigger of player 2, " .. s) end
             end
@@ -986,7 +1048,7 @@ local function ask(at)                          -- nothing: not yet. A text: it 
 end
 function mouth.step()                           -- every frame
     if mouth.since and C.n - mouth.since > 600 then mouth.since = nil json.dump_file(mouth.FILE, { version = mouth.VERSION }) end
-    if mouth.off or not C.pad or not C.p2 or not C.play then return end
+    if mouth.off or not C.pad or not C.p2 or not C.play or not C.set.speaker then return end
     if C.n % 30 == 0 then
         local at = records()
         if at and not mouth.n then mouth.off = ask(at) end
@@ -1020,8 +1082,9 @@ sdk.hook(sdk.find_type_definition("soundlib.SoundManager"):get_method("postReque
         return
     end
     if m & SPEAKER ~= 0 then
-        i:write_byte(EARS, m & ~SPEAKER | mouth.bit)
-        if mouth.bit ~= 0 then mouth.given = mouth.given + 1 else feel.quiet = (feel.quiet or 0) + 1 end
+        local bit = C.set.speaker and mouth.bit or 0
+        i:write_byte(EARS, m & ~SPEAKER | bit)
+        if bit ~= 0 then mouth.given = mouth.given + 1 else feel.quiet = (feel.quiet or 0) + 1 end
     end
     try("loudness of player 2", function()
         give_back(i)
@@ -1075,7 +1138,7 @@ function feel.buzz()                            -- every frame
     local life = hp and hp:read_dword(0x14)
     if C.n % 60 == 0 or feel.wanted == nil then
         local om = single("chainsaw.OptionManager")
-        feel.wanted = om ~= nil and om:call("getCurrentOptionValue(chainsaw.option.OptionID)", VIBRATION) ~= 0
+        feel.wanted = C.set.vibration and om ~= nil and om:call("getCurrentOptionValue(chainsaw.option.OptionID)", VIBRATION) ~= 0
     end
     local function ask(k, frames, why)
         feel.two = C.n
@@ -1105,7 +1168,12 @@ local function control()
     local b, l, r = C.pad:call("get_Button") or 0, C.pad:call("get_AxisL"), C.pad:call("get_AxisR")
     local down = b & ~prev
     prev = b
+    if b & PAD.TOUCH ~= 0 and down & PAD.OPTIONS ~= 0 then return try("join or leave", C.toggle) end
     local use = C.use_bit or CROSS
+    if not C.p2 and down & 0xFFFF ~= 0 and not C.wanted and C.play and not C.menu and os.clock() - (C.told or -99) > 45 then     -- somebody has picked it up
+        C.told = os.clock()
+        C.board.say({ en = "Player 2: hold the touchpad and press Options to join", es = "Jugador 2: mantené el panel táctil y apretá Options para entrar" }, 6)
+    end
     if down & use ~= 0 then C.press, C.press_t = C.n, os.clock() end
     C.using = b & use ~= 0
     if b ~= 0 and b ~= C.b_seen and (C.nb or 0) < 40 then C.b_seen, C.nb = b, (C.nb or 0) + 1 log.info("player 2 button: " .. b) end
@@ -1114,27 +1182,20 @@ local function control()
     C.x, C.y = dead(l.x), dead(l.y)
     C.m = min(1, sqrt(C.x * C.x + C.y * C.y))
     C.aim = b & PAD.L2 ~= 0
-    if C.yaw and not C.bag.look then            -- while something of its case is being examined, the stick turns that
-        local k = C.aim and 1.3 or 2.6
+    local held = C.board.holds(2)               -- the menu of the co-op is for its buttons too
+    if C.yaw and not C.bag.look and not held then           -- while something of its case is being examined, the stick turns that
+        local k = C.aim and 1.3 * C.set.aim / 100 or 2.6 * C.set.camera / 100
         C.yaw = (C.yaw - dead(r.x) * k * dt) % (2 * pi)
-        C.pitch = max(C.low, min(C.high, C.pitch + dead(r.y) * k * 0.7 * dt))
+        C.pitch = max(C.low, min(C.high, C.pitch + dead(r.y) * k * (C.set.invert and -0.7 or 0.7) * dt))
     end
     C.turning = dead(r.x) ~= 0 or dead(r.y) ~= 0
-    if C.two.down then C.x, C.y, C.m, C.aim, C.using, C.press, C.pull = 0, 0, 0, false, false, nil, nil return end
+    if C.two.down or held then C.x, C.y, C.m, C.aim, C.using, C.press, C.pull, C.cure = 0, 0, 0, false, false, nil, nil, nil return end
     if C.bag.mute then                          -- its case is open: the buttons are for it
         local x, y = C.x, C.y
         C.x, C.y, C.m, C.aim, C.using, C.press, C.pull, C.cure = 0, 0, 0, false, false, nil, nil, nil
         try("inventory of player 2", C.bag.input, b, down, x, y, dead(r.x), dead(r.y))
         return
     end
-    if down & PAD.STICKS ~= 0 and b & PAD.STICKS == PAD.STICKS and C.p2 then
-        try("bring", bring) log.info("player 2 brought back")
-        if C.armed and not C.found then C.arms, C.armt = 0, C.n + 30 end        -- and its case is filled again, unless it found something
-    end
-    if b & PAD.STICKS == PAD.STICKS and C.p2 then
-        C.both = C.both or os.clock()
-        if C.both > 0 and os.clock() - C.both > 2 then C.both = -1 try("next character", cast.next) end
-    elseif (C.both or 0) ~= 0 then C.both = nil end
     if b & PAD.TRIANGLE ~= 0 and C.p2 and C.armed and C.play and not C.menu then       -- half a second, so that it is never by accident
         C.cure = C.cure or os.clock()
         if C.cure > 0 and os.clock() - C.cure > 0.5 then C.cure = -1 try("healing", C.heal) end
@@ -1335,6 +1396,7 @@ local function rays_off()                       -- true once ray tracing is off 
     local v = om:call("getCurrentOptionValue(chainsaw.option.OptionID)", RAYTRACE)
     if rays.v ~= v then rays.v = v log.info("ray tracing option: " .. tostring(v)) end
     if v ~= 0 and C.n - rays.t > 60 then
+        rays.was = rays.was or v
         if rays.n < 4 then
             rays.t, rays.n = C.n, rays.n + 1
             local how = rays.n <= 2 and "requestSetCurrentOptionValue" or "setCurrentOptionValue"
@@ -1342,10 +1404,20 @@ local function rays_off()                       -- true once ray tracing is off 
             om:call(how .. "(chainsaw.option.OptionID, System.Int32)", RAYTRACE, 0)
         elseif not rays.told then
             rays.told = true
-            log.info("@Turn ray tracing off in the game's options. The screen will not be split until then.")
+            log.info("ray tracing does not go off")
+            C.board.say({ en = "Turn ray tracing off in the options of the game: the screen can not be split with it", es = "Apaguen el trazado de rayos en las opciones del juego: con él no se puede dividir la pantalla" }, 12)
         end
     end
     return v == 0 and (rays.n == 0 or C.n - rays.t > 45)
+end
+local function rays_back()                      -- player 2 is not there any more
+    local om = rays.was and single("chainsaw.OptionManager")
+    if not om then return end
+    if om:call("getCurrentOptionValue(chainsaw.option.OptionID)", RAYTRACE) == 0 then
+        log.info("ray tracing as it was: " .. tostring(rays.was))
+        om:call("requestSetCurrentOptionValue(chainsaw.option.OptionID, System.Int32)", RAYTRACE, rays.was)
+    end
+    rays = { t = 0, n = 0 }
 end
 local function outputs()                        -- for the report: which output each interface uses (31 = both halves)
     local sc = native("get_CurrentScene")
@@ -1681,7 +1753,7 @@ local function split(on)
             if not ok then
                 cam.fail = true
                 log.info("ERROR camera 2: " .. tostring(e))
-                log.info("@The second camera could not be built. You can keep playing in full screen.")
+                log.info("@The camera of player 2 could not be made. The details are in /data/re4core/re4coop.txt.")
                 if cam.go then cam.go:call("set_DrawSelf", false) end
                 return
             end
@@ -1707,6 +1779,9 @@ local function split(on)
         cam = {}
         C.wait = C.n + 30
     end
+    if on or C.wanted then return end
+    if cam.fail then cam = {} end               -- the next time somebody joins it is tried again
+    if rays.was then try("ray tracing", rays_back) end
 end
 -- The inventory and the map take several frames to appear, and before that the inventory measures the field of view to
 -- place the case. Waiting for the menu to be open is too late, so player 1 gets the whole screen when it is asked for.
@@ -2326,6 +2401,7 @@ function C.remember()                           -- player 2 leaves for a moment:
     if loot.fresh then return end               -- a load has just said what it carries
     loot.now = { items = loot.count(loot.case()), found = C.found }
 end
+function C.forget() loot.now, loot.fresh, C.found = nil, nil, nil end      -- and the next time it gets what player 1 has
 function loot.give(case, id, n)
     while n > 0 do
         local item = sdk.create_instance("chainsaw.Item"):add_ref()
@@ -2413,10 +2489,10 @@ function loot.eat(id, gain, which)              -- which: that one and not any o
     log.info(string.format("player 2 heals with item %d: +%d, health %d", id, gain, now))
 end
 C.heal = loot.heal
--- Only in the test build (make re4coop_test.elf): player 2 gets a shotgun and a submachine gun and never runs out of
--- ammunition. Its case is not in the saves of the game, and this build does not write it to our file either.
-if __arsenal then
-local ARMS = { { 274995456, 4100, "shotgun" }, { 275155456, 4200, "submachine gun" } }     -- item, weapon
+-- Endless ammunition for player 2: an option of the menu. What its weapons have loaded is filled again and again, and the
+-- game is told that they never run out, which is one of its own upgrades.
+do
+local ARMS = { { 274995456, 4100, "shotgun" }, { 275155456, 4200, "submachine gun" } }     -- item, weapon: of the test build
 local WEAPON, GUID = 5, 0x18                    -- ItemType, Item.ID
 local mine, names, held = {}, {}, nil
 local function room(case)                       -- with endless ammunition, spare rounds and resources only take space
@@ -2449,6 +2525,14 @@ local function know(case)                       -- the weapons that never run ou
     end
     mine = out
 end
+function C.endless_step()                       -- twice a second
+    if C.arsenal then return C.arsenal_watch() end
+    if C.set.endless then return know(C.armed and loot.case()) end
+    if next(mine) then mine = {} end
+end
+-- Only in the test build (make re4coop_test.elf): player 2 gets a shotgun and a submachine gun too. Its case is not in the
+-- saves of the game, and this build does not write it to our file either.
+if __arsenal then
 function C.arsenal(case)
     for _, a in ipairs(ARMS) do
         for try_n = 1, 2 do
@@ -2486,13 +2570,14 @@ function C.arsenal_watch()
         end
     end
 end
+end
 -- The game has weapons that never run out, as an upgrade: this is where it asks, for shooting, reloading and the counter.
 sdk.hook(sdk.find_type_definition("chainsaw.WeaponItem"):get_method("get_IsBulletFull"), function(args)
     local a = sdk.to_int64(args[2])
     local o = not mine[a] and next(names) and sdk.to_managed_object(args[2])
     thread.get_hook_storage().mine = mine[a] or o and names[o:read_qword(GUID)]
 end, function(ret)
-    if thread.get_hook_storage().mine then C.endless = (C.endless or 0) + 1 if C.endless == 1 then log.info("test weapons: the game sees endless ammunition") end return sdk.to_ptr(1) end
+    if thread.get_hook_storage().mine then C.endless = (C.endless or 0) + 1 if C.endless == 1 then log.info("endless ammunition: the game asks, and is told so") end return sdk.to_ptr(1) end
     return ret
 end)
 end
@@ -3030,6 +3115,13 @@ end
 local function track(me, c, dt)                 -- hits, falls and the moment of protection; returns the health
     local h = me.hp
     local hp = h:call("get_CurrentHitPoint")
+    if me == C.two and me.last and not me.down and C.set.damage < 2 then       -- as chosen in the menu; a hit that leaves nothing is not halved
+        if C.set.damage == 0 then me.fatal = nil end
+        if hp < me.last and (hp > 1 or C.set.damage == 0) then
+            hp = hp + math.ceil((me.last - hp) * (C.set.damage == 0 and 1 or 0.5))
+            h:write_dword(HP, hp)
+        end
+    end
     if me.last and hp < me.last then
         hurt.hits, me.flash = hurt.hits + 1, 0.4
         local tick = me.held and me.last - hp < 50              -- a grab hurts little by little
@@ -3327,7 +3419,7 @@ twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x
 twin.OPEN, twin.PLACE = 0x1E8, 0x20             -- FloatIconGuiBehavior._OpenParam, its WorldPos
 twin.CAMERA_OBJECT = 0x208                      -- StealthKillIconGuiBehavior._CameraGameObject
 twin.NEAR, twin.FAR = 0x20C, 0x208              -- ItemNoticeGuiBehavior._MinDistance, _MaxDistance
-twin.FILE, twin.VERSION = "re4coop_interface.json", 32
+twin.FILE, twin.VERSION = "re4coop_interface.json", 33
 twin.DICT = "System.Collections.Generic.Dictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>"
 do                                              -- if the game closed by itself while this was being set up, leave it out the next time
     local k = json.load_file(twin.FILE)
@@ -3499,7 +3591,7 @@ local function attend(t)                        -- finds the new panels and keep
         if phase ~= b.phase then
             b.phase = phase
             if t.k == 80 and phase == 5 then twin.gone = (twin.gone or 0) + 1 end
-            say(string.format("%s: phase %d, drawn %s", twin.NAMES[t.k], phase, tostring(go:call("get_DrawSelf"))))
+            if t.k ~= 64 then say(string.format("%s: phase %d, drawn %s", twin.NAMES[t.k], phase, tostring(go:call("get_DrawSelf")))) end
         end
         if phase == 2 and b.g:call("get_Ready") == true and not twin.seen[t.k] then twin.seen[t.k] = true say(twin.NAMES[t.k] .. " of the game in use for player 2") end
     end)
@@ -3585,6 +3677,8 @@ function twin.step()                            -- every frame, before the camer
         try("log", keep_log)
     end
     for _, t in pairs(twin.list) do if t.ready then try("panels", attend, t) end end
+    try("interface under the case", twin.dim)
+    try("weapon shortcuts", twin.overdue)
     if alive() then twin.reticle() twin.tell() try("weapon shortcuts", twin.open_shortcuts) try("weapon shortcuts", twin.after_shortcuts) else twin.told, twin.flick = {}, nil end
     for _, t in pairs(twin.list) do             -- the manager only updates the controllers of its own table
         if t.ready then twin.with("updating", t.c.call, t.c, "updateProcess()") end
@@ -3612,6 +3706,46 @@ function twin.wrap(type, method, mine, k)       -- runs the original with the se
         if st.wrapped then st.wrapped = nil twin.leave() end
         return ret
     end)
+end
+-- The panel of the D-pad counts its own time and then asks its manager to close it. Without the second table in place, the
+-- one that closed was the one of player 1, and this one stayed on the screen for good.
+twin.STEP, twin.WAITING = 0x1E8, 4              -- WeaponShortcut2GuiBehavior.CurrStep: it has asked to be closed
+sdk.hook(sdk.find_type_definition("chainsaw.WeaponShortcut2GuiBehavior"):get_method("lateUpdate"), function(args)
+    local st = thread.get_hook_storage()
+    st.own = twin.bodies[sdk.to_int64(args[2])] ~= nil and twin.enter(sdk.to_int64(args[1])) or nil
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if st.own then st.own = nil twin.leave() end
+    return ret
+end)
+function twin.overdue()                         -- in case it is asked for from a thread that may not use the table
+    for _, b in pairs(twin.list[98] and twin.list[98].bodies or {}) do
+        local late = b.phase and b.phase <= 2 and b.b:read_dword(twin.STEP) == twin.WAITING
+        b.late = late and (b.late or 0) + 1 or 0
+        if b.late == 40 then
+            twin.overdues = (twin.overdues or 0) + 1
+            if twin.overdues <= 5 then say("weapon shortcuts: still there, closed from here") end
+            twin.with("weapon shortcuts", b.b.call, b.b, "close(System.Boolean)", false)
+        end
+    end
+end
+-- With its case open, what the game shows during play gives way, as it does for player 1. The log on the side stays.
+function twin.dim()
+    local on = C.bag.on == true
+    for _, b in pairs(twin.bodies) do
+        if on and not b.hid and b.k ~= 21 and b.phase and b.phase < 5 and b.g:call("get_Ready") == true then
+            local v = b.g:call("get_View")
+            local c = v and v:call("get_Child")
+            b.hid = {}
+            while c and #b.hid < 40 do
+                if c:call("get_ForceInvisible") ~= true then c:call("set_ForceInvisible", true) b.hid[#b.hid + 1] = hold(c) end
+                c = c:call("get_Next")
+            end
+        elseif b.hid and not on then
+            if b.g:call("get_Valid") == true then for _, c in ipairs(b.hid) do c:call("set_ForceInvisible", false) end end
+            b.hid = nil
+        end
+    end
 end
 twin.INPUT_HEAD, twin.STATE = 0x18, 0x270       -- PlayerActionUpdaterInputUnit.PlayerHeadUpdater; PlayerBaseContext.State
 twin.HOLD = 0x100                               -- PlayerDefine.State: aiming
@@ -3657,7 +3791,7 @@ function twin.tell()
     local list = twin.told
     if #list == 0 then return end
     twin.told = {}
-    if not twin.usable(98) then return end
+    if not twin.usable(98) or C.bag.on then return end      -- with a case open the game does not show it to player 1 either
     for _, x in ipairs(list) do
         twin.telling = true
         twin.with("weapon shortcuts", function()
@@ -3865,7 +3999,7 @@ end)()
 -- The plates under the things, their numbers and the cursor are interfaces of the game that stand in the case like one
 -- more model. The first time player 1 opens it, what they are made of is written down for the report. Nothing is changed.
 ;(function()
-local study = { lines = 0, FILE = "re4coop_study.json", VERSION = 32 }
+local study = { lines = 0, FILE = "re4coop_study.json", VERSION = 33 }
 C.study = study
 local OPEN, PIECES = 7, { 6, 7, 8, 11 }         -- AttacheCaseSetupController.Phase: SetupCompleted; AcBehaviorType: plates, numbers, cursor, cells
 local function out(s) if study.lines < 200 then study.lines = study.lines + 1 log.info("case of the game: " .. s) end end
@@ -4280,7 +4414,7 @@ local function watch(k)                         -- one step for each frame; true
         save()
         model.drop("a new look at it")
         say(string.format("done: %d pieces, %d lights, %d things", #data.case.pieces, #data.case.lights, model.learned or 0))
-        log.info("@The case of player 1 was copied: the one of player 2 now has the original models.")
+        log.info("the case of player 1 was copied: the one of player 2 now has the original models.")
         return true
     end
 end
@@ -5126,7 +5260,8 @@ function bag.step()
 end
 ---- what can be done
 local function hint(s) bag.hint, bag.hint_t = s, os.clock() + 2 end
-local SOUNDS = { yes = 0x536a8a26, back = 0x68bc365, hold = 0x5185729b, slide = 0xb1642c09, equip = 0xa855669a, off = 0x1b6aa7b2, no = 0x46934523, bad = 0xd35bf328, put = 0x788e0080, join = 0xdfd5b77b }      -- GuiSoundType
+local SOUNDS = { yes = 0x536a8a26, back = 0x68bc365, hold = 0x5185729b, slide = 0xb1642c09, equip = 0xa855669a, off = 0x1b6aa7b2, no = 0x46934523, bad = 0xd35bf328, put = 0x788e0080, join = 0xdfd5b77b,
+    m_open = 0xef5d99d0, m_close = 0x5d95fcc3, m_move = 0x37fc9a21, m_page = 0x39d3f28b, m_ok = 0x54f4d19b, m_no = 0xe69c3db7 }       -- GuiSoundType: its case and, for our menu, its options
 local function sound(k)                         -- the ones the game has for its case
     if (bag.mutes or 0) >= 2 then return end
     local ok, e = pcall(function()
@@ -5136,6 +5271,7 @@ local function sound(k)                         -- the ones the game has for its
     end)
     if not ok then bag.mutes = (bag.mutes or 0) + 1 say("sound " .. k .. ": " .. tostring(e)) end
 end
+bag.sound = sound
 local function quiet(f)                         -- what the game does with it must not shake controller 1, and what it shows is for player 2
     local ok, r
     local function go() ok, r = pcall(f) end
@@ -5947,6 +6083,116 @@ local function light()                          -- for the report: do both camer
     end
     log.info("light, camera 1/camera 2: " .. table.concat(out, ", "))
 end
+---------------------------------------------------------------- the menu of the co-op
+-- What it says and what each option does here. How it works and how it looks is in menu.lua, the same for other games.
+;(function()
+local GUI, SPANISH = sdk.find_type_definition("via.gui.GUISystem"), { [5] = true, [32] = true }       -- via.Language
+local tongue
+local function lang()                           -- the one of the texts of the game
+    if not tongue or C.n - tongue.n > 120 then tongue = { n = C.n, v = SPANISH[sdk.call_native_func(nil, GUI, "get_MessageLanguage")] and "es" or "en" } end
+    return tongue.v
+end
+local function kept(name, label, help, more)    -- an option that is only a number or a word in our file
+    local x = { label = label, help = help, get = function() return C.set[name] end, set = function(v) C.set[name] = v end }
+    for k, v in pairs(more) do x[k] = v end
+    return x
+end
+local function here() return C.p2 ~= nil and S.stage == "ready" end
+local ALONE = { en = "Player 2 is not playing.", es = "El jugador 2 no está jugando." }
+local function fetch()                          -- player 2 next to player 1
+    if not here() or not C.play or C.two.down or C.two.held then return end
+    try("bring", bring)
+    log.info("player 2 brought back")
+end
+local function looks()
+    local out, known = { { "", { en = "Like player 1", es = "Igual al jugador 1" } } }, cast.name == nil
+    for _, c in ipairs(cast.list) do
+        out[#out + 1] = { c.name, c.name }
+        known = known or c.name == cast.name
+    end
+    if not known then out[#out + 1] = { cast.name, cast.name } end
+    return out
+end
+local PERCENT = { min = 40, max = 250, step = 10, unit = " %" }
+C.board = coop_menu({
+    game = "RESIDENT EVIL 4", version = C.VERSION:gsub("^%S+ ", ""), lang = lang,
+    area = function(p)
+        if not cam.on or p == 0 then return 0, 0, 1920, 1080 end
+        return (p - 1) * 960, 0, 960, 1080
+    end,
+    ready = function(p) return C.p1 ~= nil and C.play == true and not C.menu and not (p == 2 and C.bag.on) end,
+    opened = function(p)
+        try("other looks", cast.look)
+        log.info("menu of the co-op opened by player " .. p)
+    end,
+    tap = function(p) if p == 2 then fetch() end end,
+    changed = C.save_set,
+    sound = function(what) C.bag.sound("m_" .. (what == "change" and "move" or what)) end,
+    pages = {
+        { title = { en = "PLAY", es = "JUGAR" },
+            { label = { en = "Resume", es = "Continuar" }, help = { en = "Close this menu and carry on playing.", es = "Cierra este menú y sigue la partida." }, action = function() end, close = true },
+            { label = function() return C.wanted and { en = "Player 2 leaves", es = "Sale el jugador 2" } or { en = "Player 2 joins", es = "Entra el jugador 2" } end,
+                help = { en = "The same as holding the touchpad and pressing Options on the second controller.", es = "Lo mismo que mantener el panel táctil y apretar Options en el segundo control." },
+                enabled = function() return C.wanted or C.pad ~= nil, { en = "There is no second controller.", es = "No hay un segundo control." } end, action = C.toggle, close = true },
+            { label = { en = "Bring player 2 to player 1", es = "Traer al jugador 2 con el 1" }, help = { en = "The same as pressing L3 and R3 for a moment on the second controller.", es = "Lo mismo que apretar L3 y R3 un momento en el segundo control." },
+                enabled = function() return here(), ALONE end, action = fetch, close = true } },
+        { title = { en = "PLAYER 2", es = "JUGADOR 2" },
+            { label = { en = "Look", es = "Aspecto" }, get = function() return cast.name or "" end, set = function(v) cast.pick(v ~= "" and v or nil) end, values = looks,
+                help = { en = "Experimental. Only the characters that are loaded in this part of the game. It changes when this menu closes.", es = "Experimental. Solo los personajes cargados en esta parte del juego. Cambia al cerrar este menú." },
+                enabled = function() return #cast.list > 0 or cast.name ~= nil, { en = "No other character is loaded in this part of the game.", es = "En esta parte del juego no hay otro personaje cargado." } end },
+            kept("endless", { en = "Endless ammunition", es = "Balas infinitas" }, { en = "The weapons of player 2 are always loaded.", es = "Las armas del jugador 2 están siempre cargadas." }, { values = "switch" }),
+            kept("damage", { en = "Damage taken", es = "Daño que recibe" }, { en = "How much the hits take from player 2.", es = "Cuánta vida le sacan los golpes al jugador 2." },
+                { values = { { 2, { en = "Normal", es = "Normal" } }, { 1, { en = "Half", es = "La mitad" } }, { 0, { en = "None", es = "Nada" } } } }),
+            { label = { en = "Copy the case of player 1", es = "Copiar el maletín del jugador 1" }, enabled = function() return here() and C.armed ~= nil, ALONE end, close = true,
+                help = { en = "Player 2 gets a copy of everything player 1 carries now, new weapons too, and loses what it had.", es = "El jugador 2 recibe una copia de todo lo que lleva ahora el jugador 1, también las armas nuevas, y pierde lo que tenía." },
+                action = function() C.refill() end },
+            kept("auto", { en = "Joins by itself", es = "Entra solo" }, { en = "Player 2 joins as soon as the game loads, without pressing anything.", es = "El jugador 2 entra apenas carga la partida, sin apretar nada." }, { values = "switch" }) },
+        { title = { en = "CONTROLS", es = "CONTROLES" },
+            { head = { en = "CAMERA OF PLAYER 2", es = "CÁMARA DEL JUGADOR 2" } },
+            kept("camera", { en = "Camera speed", es = "Velocidad de cámara" }, { en = "How fast the camera of player 2 turns.", es = "Qué tan rápido gira la cámara del jugador 2." }, PERCENT),
+            kept("aim", { en = "Speed while aiming", es = "Velocidad al apuntar" }, { en = "How fast it turns while player 2 aims.", es = "Qué tan rápido gira mientras el jugador 2 apunta." }, PERCENT),
+            kept("invert", { en = "Invert up and down", es = "Invertir arriba y abajo" }, { en = "Up on the right stick looks down.", es = "Arriba en el stick derecho mira hacia abajo." }, { values = "switch" }),
+            { head = { en = "SECOND CONTROLLER", es = "SEGUNDO CONTROL" } },
+            kept("vibration", { en = "Vibration", es = "Vibración" }, { en = "With the shots and the wounds of player 2.", es = "Con los disparos y las heridas del jugador 2." }, { values = "switch" }),
+            kept("triggers", { en = "Trigger effect", es = "Efecto de los gatillos" }, { en = "L2 and R2 are as hard as the weapon of player 2.", es = "L2 y R2 se endurecen según el arma del jugador 2." }, { values = "switch" }),
+            kept("speaker", { en = "Speaker", es = "Parlante" }, { en = "The shots of player 2 come out of its controller too.", es = "Los disparos del jugador 2 también salen por su control." }, { values = "switch" }),
+            { label = { en = "Back to the usual", es = "Volver a lo de fábrica" }, help = { en = "Every option of this menu as it was at first.", es = "Todas las opciones de este menú como estaban al principio." },
+                action = function()
+                    for n, v in pairs(C.USUAL) do C.set[n] = v end
+                    C.save_set()
+                    if cast.name then cast.pick(nil) end
+                end } },
+    },
+})
+function C.refill()                             -- the case of player 2, copied again from the one of player 1
+    if not here() or C.menu then return end
+    try("case", C.bag.close, "it is filled again")
+    C.forget()
+    C.arms, C.armt = 0, C.n + 5
+    C.board.say({ en = "Player 2 has a copy of the case of player 1", es = "El jugador 2 tiene una copia del maletín del jugador 1" }, 4, 2)
+end
+function C.board_step()                         -- every frame, before the buttons do anything else
+    local m, pads = C.board, {}
+    for i, p in ipairs({ C.pad1 or false, C.pad or false }) do
+        local l = p and p:call("get_AxisL")
+        pads[i] = p and { buttons = p:call("get_Button") or 0, x = l.x, y = l.y }
+    end
+    if m.open and (not C.play or C.menu or not C.p1) then m.shut() end
+    m.step(pads)
+    if not m.open then
+        cast.settle()
+        if C.set.triggers ~= true then C.feel.loosen() end
+    end
+    if __draw.raise then __draw.raise(m.open ~= nil) end
+    -- without its controller player 2 stands still: better to say why
+    local gone = C.p2 ~= nil and not C.pad
+    if gone ~= (C.gone == true) then
+        C.gone = gone
+        m.say(gone and { en = "The second controller is missing", es = "Falta el segundo control" } or nil, 1e6, 2)
+    end
+end
+end)()
+
 local function report()
     try("second interface", C.twin.report)
     try("light", light)
@@ -6002,8 +6248,9 @@ re.on_pre_application_entry("UpdateBehavior", function()
         if C.p1 and C.p2 then try("weapons", arm) end
         if not C.armed then C.arms = (C.arms or 0) + 1 end
     end
-    if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on and C.n % 30 == 0 then try("stray", stray) if not C.two.down then try("rearm", rearm) end if C.arsenal then try("test weapons", C.arsenal_watch) end end
+    if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on and C.n % 30 == 0 then try("stray", stray) if not C.two.down then try("rearm", rearm) end try("endless ammunition", C.endless_step) end
     if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on then try("health", health) else hurt.clock = nil end
+    try("menu of the co-op", C.board_step)
     try("control", control)
     try("vibration", C.feel.step)
     try("vibration", C.feel.buzz)
@@ -6015,7 +6262,7 @@ re.on_application_entry("LateUpdateBehavior", function()
         elseif C.ask and C.n - C.ask < 60 then C.menu = true end
         if cam.go and (cam.on or cam.whole) then try("full screen", whole, C.menu == true) end
     end
-    if C.n % 5 == 0 then try("screen", split, C.play == true and C.p1 ~= nil and (S.stage == "ready" or S.stage == "failed")) end
+    if C.n % 5 == 0 then try("screen", split, C.play == true and C.p1 ~= nil and S.stage == "ready") end
     if cam.on and cam.same and #cam.same > 0 and C.n % 3 == 0 then
         local p = cam.same[C.n // 3 % #cam.same + 1]
         if p and cam.go:call("get_Valid") == true and cam.mgo and cam.mgo:call("get_Valid") == true then try("colors", follow, p[1], p[2]) end
@@ -6030,22 +6277,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("inventory of player 2", C.bag.step)
     try("fog", C.fog.step)
 end)
-re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 32" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
-    if C.n % 1800 == 0 and C.n > 0 then
-        local h, m, k, a, x = __stats()
-        log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
-    end
-    if not cam.on then return end
-    imgui.push_font_size(26)
-    draw.text("P1", 24, 24, 0xFFFFFFFF)
-    draw.text("P2" .. (C.pad and "" or "   (second controller missing)") .. (C.p2 and "" or "   (no character)"), 984, 24, 0xFF60FF60)
-    imgui.pop_font_size()
-    if cast.text and os.clock() < cast.till then
-        imgui.push_font_size(24)
-        draw.text(cast.text, 1440 - imgui.calc_text_size(cast.text).x / 2, 200, 0xFFFFFFFF)
-        imgui.pop_font_size()
-    end
+local function half_two()                      -- what is drawn for player 2
     if not C.two.down and not C.bag.on then try("door icon", door_icon) try("melee prompt", melee.draw) try("warning", C.sign.draw) end
     if C.bag.on then try("inventory of player 2", C.bag.draw) end
     if C.p2 then try("health bar", health_bar) try("items", loot.draw) end
@@ -6060,4 +6292,13 @@ re.on_frame(function()
             draw.filled_rect(x - w / 2, y - h / 2, w, h, 0xE0FFFFFF)
         end
     end
+end
+re.on_frame(function()
+    if C.n == 1 then log.info("@" .. C.VERSION .. (__arsenal and " with test weapons" or "") .. " is ready. Load your game. Player 2 joins with its touchpad held and Options.") end
+    if C.n % 1800 == 0 and C.n > 0 then
+        local h, m, k, a, x = __stats()
+        log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
+    end
+    if cam.on then try("half of player 2", half_two) end
+    try("menu of the co-op", C.board.draw)      -- on top of everything else
 end)

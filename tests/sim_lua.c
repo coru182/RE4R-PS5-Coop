@@ -173,7 +173,9 @@ static uint64_t shared(uint32_t t) {                         /* always the same 
     if (!same[t]) { same[t] = obj(t, 0x1000); if (t == T_P2) memcpy((void *)(uintptr_t)(same[t] + 0x10), (void *)(uintptr_t)(cond + 0x10), 0xff0); if (t == T_P2) { hpp2 = obj(T_HPC, 0x200); *(int *)(uintptr_t)(hpp2 + 0x10) = 1000; *(int *)(uintptr_t)(hpp2 + 0x14) = 1000; w64(same[t] + 0x148, hpp2); } }
     return same[t];
 }
+static uint64_t given_to[2]; static unsigned long in_since;
 static uint64_t f_ask(void) {
+    if (!given_to[1] || (!strcmp(mode, "join") && in_since && calls - in_since > 510 && calls - in_since <= 700)) { puts("WRONG: NOBODY ASKED FOR PLAYER 2"); bad++; }
     asked = 1; if (casting()) ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))(void *)(g + 0x2e5e7e0))(ctx, f_costumes(), obj(T_GO, 0x100), 0, 0, 0);      /* the body asks for its costume */
     uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10);
     w64(arr + 0x20, shared(T_P2)); w64(arr + 0x28, cond); *cm_count = 2; return 0;
@@ -192,9 +194,10 @@ static uint64_t sighter; static int sights;      /* the reticle: asked from anot
 static uint64_t f_sighted(void *c, uint64_t o) { if (c != ctx || o != sighter || *(uint64_t *)(uintptr_t)(guim + 0x70) == first_table || *(uint64_t *)(uintptr_t)(shared(T_P2) + 0x270) != 0x105) { puts("WRONG RETICLE"); bad++; } if (++sights == 5) puts("reticle asked for on the main thread"); return 0; }
 static uint64_t f_iconset(void *c, uint64_t o, uint64_t id) { (void)c; if (!o || (uint32_t)id != 800) { puts("WRONG PICTURE"); bad++; } return 0; }
 static uint64_t f_comp(void *c, uint64_t go, uint64_t t) { (void)c; (void)go; uint64_t i; memcpy(&i, (void *)(uintptr_t)(t + 0xF0), 8); if (i >= N_TYPES) return 0; if (!comps[i]) { comps[i] = obj((uint32_t)i, 0x1000); if (i == T_CTL1 || i == T_CTL2 || i == T_CTL3) { w64(comps[i] + 0x88, pooled()); *(uint8_t *)(uintptr_t)(comps[i] + 0x50) = 1; } } return comps[i]; }
-static uint64_t f_vec(float *o, void *c, uint64_t t) { (void)c; (void)t; o[0] = .3f; o[1] = .9f; return A(o); }
+static bool menuing(void);
+static uint64_t f_vec(float *o, void *c, uint64_t t) { (void)c; (void)t; o[0] = menuing() ? 0 : .3f; o[1] = menuing() ? 0 : .9f; return A(o); }
 /* two controllers, 28 and 29; the game gives the first one to user 0 and nothing to user 1 */
-static uint64_t pad[2], dlist[2], devs[2], given_to[2];
+static uint64_t pad[2], dlist[2], devs[2];
 static uint64_t f_padat(void *c, uint64_t l, uint64_t i) { (void)c; (void)l; return i < 2 ? pad[i] : 0; }
 static uint64_t f_uid(void *c, uint64_t p) { (void)c; return p == pad[1] ? 29 : 28; }
 static uint64_t f_userof(void *c, uint64_t p) { (void)c; return p == pad[1]; }
@@ -203,7 +206,21 @@ static uint64_t f_dev(void *c, uint64_t l) { (void)c; return devs[l == dlist[1]]
 static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == devs[1]]; }
 static uint64_t f_link(void *c, uint64_t s, uint64_t u, uint64_t p) { (void)c; (void)s; given_to[u & 1] = p; return 1; }
 static uint64_t hpp2;
-static uint64_t f_button(void) { int down = hp[1] == 1 || (hpp2 && ((int *)(uintptr_t)hpp2)[5] == 1), k = down && strcmp(mode, "grab") ? 32 : 0; if (casting() && calls > 2600 && calls < 3400) return 4096 | 8192; if (!strcmp(mode, "twin")) return calls % 300 > 285 ? 16 : 0; if (!strcmp(mode, "melee") && hpp2 && ((int *)(uintptr_t)hpp2)[5] == 500) return 16; return k ? k : down ? 0 : calls % 250 > 200 ? 8 | 32 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
+/* what the second controller does with the menu and to join: by default, that as soon as it can */
+static bool menuing(void) { return casting() && calls > 2600 && calls < 3400; }
+static unsigned long in_since;                                  /* it was seen: the controller is given to the second user */
+static bool coming(void) {
+    if (!given_to[1]) return calls % 100 < 5 && (strcmp(mode, "join") || calls > 400);
+    if (!in_since) in_since = calls;
+    unsigned long n = calls - in_since;
+    return !strcmp(mode, "join") && ((n > 500 && n < 510) || (n > 700 && n < 710));       /* it leaves, and joins again */
+}
+static uint64_t f_button(void *c, uint64_t p) {
+    (void)c;
+    if (p == pad[1] && coming()) return 65536 | 32768;
+    if (menuing() && p != pad[1]) return 0;
+    if (menuing()) return calls < 3050 ? 4096 | 8192 : calls > 3080 && calls < 3090 ? 1024 : calls > 3110 && calls < 3120 ? 8 : calls > 3140 && calls < 3150 ? 128 : 0;
+    int down = hp[1] == 1 || (hpp2 && ((int *)(uintptr_t)hpp2)[5] == 1), k = down && strcmp(mode, "grab") ? 32 : 0; if (!strcmp(mode, "twin")) return calls % 300 > 285 ? 16 : 0; if (!strcmp(mode, "melee") && hpp2 && ((int *)(uintptr_t)hpp2)[5] == 500) return 16; return k ? k : down ? 0 : calls % 250 > 200 ? 8 | 32 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
 static uint64_t cmd[2], keys;
 static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t last) { (void)c; if (k != keys || d != devs[1] || given_to[1] != pad[1] || to != cmd[1] || (last & 1)) { puts("WRONG CONTROLLER"); bad++; } return 0; }
 /* menus: interface 9 is always open, 53 (pause) from time to time */
@@ -284,7 +301,7 @@ static uint64_t f_measure(void) { if (calling == 3) { measured = fov[0]; if (mea
 static void camera(void) {                                   /* one frame of the game: the case is asked for, set up and measured */
     static float seen = 1; static uint64_t me, arg;
     if (!me) me = obj(T_SETUP, 0x200), arg = obj(T_CASE, 0x200);
-    if (calls > 1600 && calls % 700 == 0) calling = 1; else if (calling && ++calling > 100) calling = 0;
+    if (calls > 1600 && calls % 700 == 0 && !casting()) calling = 1; else if (calling && ++calling > 100) calling = 0;
     if (calling == 1) ((uint64_t (*)(void *, uint64_t, uint64_t))(void *)(g + 0x57e3fc0))(ctx, me, arg);
     if (calling == 2) ((uint64_t (*)(void *, uint64_t, uint64_t))(void *)(g + 0x3fbf060))(ctx, me, arg);
     if (calling) ((uint64_t (*)(void *, uint64_t))(void *)update_at)(ctx, me);

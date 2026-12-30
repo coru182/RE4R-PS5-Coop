@@ -276,10 +276,12 @@ local function build(i, out)
     local gui = go:call("createComponent(System.Type)", sdk.typeof(GUI))
     if not gui then return nil end
     gui = gui:add_ref()
-    gui:call("set_Segment", M(GUI, "get_Segment"):call(sgui) or 0)
+    local seg = M(GUI, "get_Segment"):call(sgui) or 0
+    gui:call("set_Segment", seg)
     gui:call("set_RenderOutputID", out)
     gui:call("set_Asset", M(GUI, "get_Asset"):call(sgui))
-    return { go = go, gui = gui, r = {}, c = {}, t = {}, g = {}, f = {}, i = {}, src = UI.donor, age = 0 }
+    log.info(string.format("[draw] output %d: segment %d", out, seg))
+    return { go = go, gui = gui, r = {}, c = {}, t = {}, g = {}, f = {}, i = {}, src = UI.donor, age = 0, seg = seg, own = seg }
 end
 local function prepare(h)                                -- once loaded: hide its original content, leaving an empty view
     if h.view then return true end
@@ -344,6 +346,8 @@ local function flush(list)
         end
     end
 end
+local ABOVE = 49                                          -- GuiSegmentOrder.MENU_HIGHEST: over what the game shows while playing
+function UI.raise(on) if (UI.above or false) ~= on then UI.above, UI.ready = on, false end end      -- for a menu of ours
 local function layers()
     local out, r, b = main_out()
     if not out then return false end
@@ -362,6 +366,8 @@ local function layers()
             h.sx, h.sy = 1 / (w[4] - w[2]), 1 / (w[5] - w[3])
             h.use, h.out = true, w[1]
             if h.gui:call("get_RenderOutputID") ~= w[1] then h.gui:call("set_RenderOutputID", w[1]) end
+            local seg = UI.above and max(h.own, ABOVE) or h.own
+            if h.seg ~= seg then h.seg = seg h.gui:call("set_Segment", seg) end
             prepare(h)
             if h.view and h.shown ~= true then h.go:call("set_DrawSelf", true) h.shown = true end
         elseif h then
