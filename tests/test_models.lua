@@ -294,6 +294,23 @@ for _, e in ipairs(bag.list) do
     check(near(x1, x2, 0.3) and near(y1, y2, 0.3), "the cells of item " .. e.id .. " are where they are drawn")
     check(math.abs(off.x) + math.abs(off.y) + math.abs(off.z) < 1e-4 and near(math.abs(wq.x * wantq.x + wq.y * wantq.y + wq.z * wantq.z + wq.w * wantq.w), 1, 1e-4) and near(ws.x, 0.5 * s.x, 1e-5), "and its model stands on them, turned as it should")
 end
+local usual, places = FOV, {}
+for _, e in ipairs(bag.list) do places[e.key] = { screen((world(rig.things[e.key].list[1].t))) } end
+for _, f in ipairs({ FOV * 0.6, FOV * 1.3, FOV }) do           -- its camera comes closer, sees more, and goes back
+    FOV, env.cam.fov = f, f
+    frames(1)
+    p, q, s = world(rig.pieces[1].t)
+    local x3, y3, d3 = screen(p + qv(q, V(0, 0.02 * s.x, 0)))
+    check(near(x3, 1440, 0.5) and near(y3, 432, 0.5) and near(d3, 0.35, 0.001) and near(select(1, model.spot(ROWS / 2, COLS)) - select(1, model.spot(ROWS / 2, 0)), 620, 1),
+        string.format("with a field of view of %.1f the case is as big and in the same place", f))
+    for _, e in ipairs(bag.list) do
+        local x4, y4 = screen((world(rig.things[e.key].list[1].t)))
+        check(near(x4, places[e.key][1], 9) and near(y4, places[e.key][2], 9), "and item " .. e.id .. " as well")
+    end
+end
+FOV, env.cam.fov = usual, usual
+frames(1)
+p, q, s = world(rig.pieces[1].t)
 local c = rig.pieces[1]
 local function opened(j, deg) return near(j.q.x, -math.sin(math.rad(deg / 2)), 1e-4) and near(j.q.w, math.cos(math.rad(deg / 2)), 1e-4) and near(j.p.z, HINGE.z, 1e-6) end
 check(c.m.out == 2 and not c.m.parts[2] and not c.m.parts[200] and c.m.parts[3] and not c.m.mats[2], "only for camera 2, and with its parts")
