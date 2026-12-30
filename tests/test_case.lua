@@ -133,6 +133,18 @@ for i = 1, 200 do env.C.n = env.C.n + 1 bag.step() end check(hand == 4008, "and 
 bag.r, bag.c = 0, 0 press(X, DOWN, X) check(bag.ask, "it asks before throwing something away") show("5_ask")
 local n = #slots press(O_) check(#slots == n and not bag.ask, "no is no") press(X, DOWN, X, X) check(#slots == n - 1, "yes is yes")
 press(L3) check(case.sorted, "sorted by the game")
+---- with the models and the interfaces of the game in place, only what those do not have is drawn
+local drawn, none = false, false
+env.draw.line = function(...) shape("l", ...) end
+env.C.model = { soon = function() return false end, ready = function() return true end, spot = function(r, c) return 1130 + c * 62, 400 + r * 50 end, has = function(k) return not none end,
+    faces = { shown = function() return not drawn end, flip = function() drawn = not drawn return drawn and "Drawn plates" or "Original plates" end } }
+local function count(...) local n = 0 for _, l in ipairs(shapes) do for _, k in ipairs { ... } do if l:sub(1, #k) == k then n = n + 1 end end end return n end
+local function numbers() local n = 0 for _, l in ipairs(shapes) do if l:match("^t\t.*\t%d+$") then n = n + 1 end end return n end
+bag.read() local pile for _, e in ipairs(bag.list) do if e.most > 1 then pile = e end end bag.r, bag.c = pile.r, pile.c show("6_original")
+check(pile and count("l", "p", "q", "c") == 0 and numbers() == 0, "with the interfaces of the game there are no drawn plates, numbers or cursor")
+none = true show("7_flat") check(count("p") == #bag.list and count("l", "c") == 0, "what has no model still has its picture") none = false
+press(SQ) show("8_carry") check(bag.move and count("l", "q") == 0 and bag.fits(), "nor while something is moved") press(O_)
+press(8192) show("9_drawn") check(drawn and count("l") > 0 and numbers() > 2 and bag.hint == "Drawn plates", "R3 brings the drawn ones back") press(8192) check(not drawn and bag.on, "and takes them away")
 press(O_) check(not bag.on, "closes") env.C.n = env.C.n + 1 bag.step() check(not bag.mute, "and gives the buttons back")
 hp.v = 1100 bag.open() check(bag.on, "opens again") hp.v = 900 bag.step() check(not bag.on, "a wound closes it")
 env.C.two.down = 5 env.C.n = env.C.n + 99 bag.step() bag.open() check(not bag.on, "not while down")

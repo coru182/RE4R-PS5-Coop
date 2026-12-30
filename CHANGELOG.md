@@ -2,6 +2,13 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 31
+
+- The plates under the things, the amounts and marks on them, and the cursor of the case of player 2 are the ones of the game. They are interfaces that stand in the case like one more object, each with a component that fills it in. The first time player 1 opens its case, what they are and where the squares are for them is written down with the rest (a copy made by an earlier version does not have them, so it has to be opened again). The same three are then made for player 2, on the output of its camera, and told what is in its case and where. The game keeps one component of each kind, and goes on keeping the ones of player 1
+- As in the case of player 1, the cursor goes from one thing to the next, changes while there is a menu or something is being moved, and is red where it does not fit. The plate and the amount go with what is moved
+- R3 in the case of player 2 goes from the original plates, numbers and cursor to the drawn ones, and back
+- If the game closes while they are being used, only they are left out the next time: the models stay
+
 ## 30
 
 - The weapons of player 2 have recoil. With every shot the game asks the camera of whoever fired for a kick and a shake, and player 2 has no such camera, so its view never moved. Camera 2 now does both, with the numbers the game keeps for each weapon, its upgrades and its parts, and with the same steps: the view goes up along the curve of the weapon, what the curve does not undo stays in the aim, one shot after another climbs, and the stick can end it. The arms and the shots of player 2 follow the view as it is shown

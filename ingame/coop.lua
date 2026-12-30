@@ -3159,7 +3159,7 @@ twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x
 twin.OPEN, twin.PLACE = 0x1E8, 0x20             -- FloatIconGuiBehavior._OpenParam, its WorldPos
 twin.CAMERA_OBJECT = 0x208                      -- StealthKillIconGuiBehavior._CameraGameObject
 twin.NEAR, twin.FAR = 0x20C, 0x208              -- ItemNoticeGuiBehavior._MinDistance, _MaxDistance
-twin.FILE, twin.VERSION = "re4coop_interface.json", 30
+twin.FILE, twin.VERSION = "re4coop_interface.json", 31
 twin.DICT = "System.Collections.Generic.Dictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>"
 do                                              -- if the game closed by itself while this was being set up, leave it out the next time
     local k = json.load_file(twin.FILE)
@@ -3697,7 +3697,7 @@ end)()
 -- The plates under the things, their numbers and the cursor are interfaces of the game that stand in the case like one
 -- more model. The first time player 1 opens it, what they are made of is written down for the report. Nothing is changed.
 ;(function()
-local study = { lines = 0, FILE = "re4coop_study.json", VERSION = 30 }
+local study = { lines = 0, FILE = "re4coop_study.json", VERSION = 31 }
 C.study = study
 local OPEN, PIECES = 7, { 6, 7, 8, 11 }         -- AttacheCaseSetupController.Phase: SetupCompleted; AcBehaviorType: plates, numbers, cursor, cells
 local function out(s) if study.lines < 200 then study.lines = study.lines + 1 log.info("case of the game: " .. s) end end
@@ -3754,8 +3754,10 @@ end)()
 -- camera are written down. With that another one is built for the half of player 2 alone, small and close to its camera
 -- so that it does not go through walls. The things in it are the models the game makes for the case.
 ;(function()
-local model = { FILE = "re4coop_models.json", TRY = "re4coop_models_try.json", VERSION = 3, BUILD = 30, told = 0, state = "off" }
+local model = { FILE = "re4coop_models.json", TRY = "re4coop_models_try.json", VERSION = 3, BUILD = 31, told = 0, state = "off" }
 C.model = model
+local faces = { mine = {}, fails = 0 }          -- the interfaces of the game that stand in the case: plates, numbers and cursor
+model.faces = faces
 local OPEN, REST = 7, 40                        -- AttacheCaseSetupController.Phase: SetupCompleted; frames for it to settle
 local LIGHTS, ITEM = 0x38, 0x18                 -- AttacheCaseManager._LightControllerList; Item.ID
 local OWN, SETTINGS, POSTURES = 0xB8, 0xE0, 0x50        -- AcItemModelController._ModelControlObject; the settings of its two helpers
@@ -3801,9 +3803,15 @@ model.data = data
 do
     local t = json.load_file(model.TRY)
     if t and t.build == model.BUILD then
-        model.strikes = (t.strikes or 0) + (t.trying and 1 or 0)        -- one is forgiven after a session without it
-        if t.trying then json.dump_file(model.TRY, { build = model.BUILD, strikes = model.strikes }) end
-        if t.trying or model.strikes >= 2 then
+        local own = t.trying == "interfaces"                            -- those can be left out on their own
+        model.strikes = (t.strikes or 0) + (t.trying and not own and 1 or 0)        -- one is forgiven after a session without it
+        faces.strikes = (t.faces or 0) + (own and 1 or 0)
+        if t.trying then json.dump_file(model.TRY, { build = model.BUILD, strikes = model.strikes, faces = faces.strikes }) end
+        if own or faces.strikes >= 2 then
+            faces.off = true
+            log.info("@The original plates, numbers and cursor of the case are left out" .. (faces.strikes < 2 and " this time" or "") .. ": the game closed while they were being used. The drawn ones are used.")
+        end
+        if t.trying and not own or model.strikes >= 2 then
             model.off = true
             log.info("@The original case for player 2 is left out" .. (model.strikes < 2 and " this time" or "") .. ": the game closed while it was being used. The drawn one is used.")
             say("closed while: " .. tostring(t.trying))
@@ -3813,11 +3821,15 @@ do
 end
 local function risky(what)                      -- true once it is safe to go on: the note is out of the console's memory
     if model.risk then return C.n >= model.risk end
-    json.dump_file(model.TRY, { build = model.BUILD, trying = what, strikes = model.strikes })
-    model.risk = C.n + 45
-    return false
+    json.dump_file(model.TRY, { build = model.BUILD, trying = what, strikes = model.strikes, faces = faces.strikes })
+    model.risk = C.n + (model.proven and 0 or 45)              -- once it has worked there is no need to wait each time
+    return model.proven == true
 end
-local function safe() if model.risk then model.risk = nil json.dump_file(model.TRY, { build = model.BUILD, strikes = model.strikes }) end end
+local function safe()
+    if not model.risk then return end
+    model.risk, faces.note = nil, nil
+    json.dump_file(model.TRY, { build = model.BUILD, strikes = model.strikes, faces = faces.strikes })
+end
 local function save() json.dump_file(model.FILE, data) end
 ---- writing down a piece
 local NEVER = { RenderOutputID = true, DrawDefault = true, Enabled = true, Mesh = true, Material = true, SharedSkeleton = true, StaticMesh = true }
@@ -4071,8 +4083,11 @@ local function watch(k)                         -- one step for each frame; true
         for i, x in ipairs(look.case.lights) do
             if i <= 12 then say(string.format("light %s, %s, at %s: intensity %s, range %s, color %s", x.name, x.type, show(x.p), tostring(x.set.Intensity), tostring(x.set.ReferenceEffectiveRange), x.set.Color and show(x.set.Color) or "-")) end
         end
-    elseif k <= 4 + #PIECES + #look.found then
-        local f = look.found[k - 4 - #PIECES]
+    elseif k == 5 + #PIECES then
+        local ok, e = pcall(faces.look, m, look.case)       -- without them there are the drawn ones
+        if not ok then look.case.faces = nil say("interfaces: " .. tostring(e)) end
+    elseif k <= 5 + #PIECES + #look.found then
+        local f = look.found[k - 5 - #PIECES]
         if #look.case.pieces >= 60 then return end
         local p = mesh_of(f[1], f[2])
         if not p then return end
@@ -4081,7 +4096,7 @@ local function watch(k)                         -- one step for each frame; true
         look.case.pieces[#look.case.pieces + 1] = p
         if #look.case.pieces <= 40 then say(string.format("%s: %s, material %s, at %s, scale %s, %d parts, off %s, %d materials, off %s, %d joints", p.name, tostring(p.mesh), tostring(p.mat), show(p.p), show(p.s), #p.parts, off(p.parts), #p.mats, off(p.mats), p.n)) end
     else
-        local i = k - 4 - #PIECES - #look.found
+        local i = k - 5 - #PIECES - #look.found
         local items = held_by(C.p1)
         local item = items[i]
         if item then
@@ -4313,6 +4328,7 @@ function model.drop(why)
     model.rig, model.state = nil, "off"
     for _, l in ipairs({ r.pieces, r.lights }) do for _, x in ipairs(l) do destroy(x) end end
     for _, t in pairs(r.things) do for _, x in ipairs(t.list) do destroy(x) end end
+    faces.drop(r)
     destroy(r.root)
     model.drops = (model.drops or 0) + 1
     if model.drops <= 10 then say("put away: " .. why) end
@@ -4358,6 +4374,324 @@ local function lay(t, mid, q)
     local k = data.case.k or 1
     for _, x in ipairs(t.list) do place(x.t, add(mid, turn(q, x.p.p), k), mul(q, x.p.q), { x.p.s[1] * k, x.p.s[2] * k, x.p.s[3] * k }) end
 end
+---- the interfaces of the game that stand in the case: the plates under the things, their numbers and the cursor
+-- Each one is an interface with a component of the game that fills it in. The same are made for player 2, on the output
+-- of its camera and as small as the rest; they are told what is in its case and where, the way the game does it.
+;(function()
+local KINDS = { [6] = "plates", [7] = "numbers", [8] = "cursor" }       -- AcBehaviorType
+local GUI, ASSET = "via.gui.GUI", "via.gui.GUIResource"
+local PHASE, LERP, TURN = 0x58, 0x68, 0x28      -- of the components: CurrPhase, _LerpTime; CsInventoryItem.CurrDirection
+local FLAGS, OWN_CAMERA = 0x1D1, 0x400          -- of via.gui.View: how it is drawn; with a camera only for interfaces
+local NEW, OLD, MOVED, FROM = 0, 1, 2, 3        -- CursorGuiType
+local HIDE = 1                                  -- AcSlotInfoGui.CoverPanelState
+local BASE = "(chainsaw.AttacheCaseControlBehaviorBase)"
+for _, m in ipairs({ "register", "unregister" }) do             -- the game keeps one of each kind, and it has to be the one of player 1
+    sdk.hook(sdk.find_type_definition("chainsaw.AttacheCaseManager"):get_method(m .. BASE), function(args)
+        local a = sdk.to_int64(args[3])
+        local x = faces.mine[a]
+        if not faces.making and (not x or x.till and C.n > x.till) then return end
+        if m == "unregister" then faces.mine[a] = nil end
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end, nil)
+end
+local function index(r, c)
+    local i = ValueType.new(sdk.find_type_definition("chainsaw.CsSlotIndex"))
+    i:write_dword(0, r) i:write_dword(4, c)
+    return i
+end
+function faces.look(m, n)                       -- those of player 1, and where the cells are for them
+    local b = m:call("findBehavior(chainsaw.AcBehaviorType)", 1)
+    local h, root = b:get_field("_JointHolder"), b:call("getRootAcJoint(chainsaw.InventorySlotType)", 0)
+    local from = root and v3(root:call("get_LocalPos")) or { 0, 0, 0 }
+    local function at(r, c) return add(from, v3(h:call("getJointLocalPos(chainsaw.InventorySlotType, chainsaw.CsSlotIndex)", 0, index(r, c)))) end
+    local o, x, y = at(0, 0), at(0, n.cols - 1), at(n.rows - 1, 0)
+    local grid = { o = o, x = add({ 0, 0, 0 }, add(x, o, -1), 1 / (n.cols - 1)), y = add({ 0, 0, 0 }, add(y, o, -1), 1 / (n.rows - 1)) }
+    say(string.format("for the interfaces the first cell is at %s, to the right %s, down %s", show(grid.o), show(grid.x), show(grid.y)))
+    if size(grid.x) < 0.0001 or size(grid.y) < 0.0001 then error("the cells are all in the same place", 0) end
+    local list = {}
+    for _, kind in ipairs({ 6, 7, 8 }) do
+        local f = m:call("findBehavior(chainsaw.AcBehaviorType)", kind)
+        local go = f and f:call("get_GameObject")
+        local g = go and comp(go, GUI)
+        local a = g and g:call("get_Asset")
+        if not a then error(KINDS[kind] .. ": not there", 0) end
+        held[ASSET .. path(a)] = a:add_ref()
+        local t, v = go:call("get_Transform"), g:call("get_View")
+        local p, q = relative(t)
+        local e = { kind = kind, type = f:get_type_definition():get_full_name(), name = tostring(go:call("get_Name")), asset = path(a), p = p, q = q, s = scale(t), set = values(g),
+            lerp = kind ~= 8 and f:read_float(LERP) or nil, flags = v and v:read_dword(FLAGS) & 0xFFFFFF or 0 }
+        if e.lerp and not (fine(e.lerp) and e.lerp >= 0 and e.lerp < 5) then e.lerp = nil end
+        list[#list + 1] = e
+        say(string.format("%s: %s, %s, at %s turned %s, scale %s, type %s, flags %x, camera %s, segment %s, steps %s, soft %s %s, corrected to %s", KINDS[kind], e.name, e.asset, show(p), show(q), show(e.s), v and tostring(v:call("get_ViewType")) or "-", e.flags,
+            tostring(e.set.GUICameraTargetID), tostring(e.set.Segment), tostring(e.lerp), tostring(e.set.SoftParticleDistType), tostring(e.set.SoftParticleDist), e.set.CoordCorrectionTargetPos and show(e.set.CoordCorrectionTargetPos) or "-"))
+    end
+    n.grid, n.faces = grid, list
+end
+---- building them
+local function face(p, parent, s)
+    local go = object("re4coop_" .. p.name, parent)
+    local x = { go = go, t = go:call("get_Transform"), p = p, step = 0, at = C.n }
+    x.g = go:call("createComponent(System.Type)", sdk.typeof(GUI)):add_ref()
+    x.g:call("set_RenderOutputID", 2)
+    place(x.t, p.p, p.q, p.s)
+    local a = resource(p.asset, ASSET, ASSET .. "Holder")
+    if not a then error("without " .. tostring(p.asset), 0) end
+    local set = {}
+    for k, v in pairs(p.set) do set[k] = v end
+    if type(set.SoftParticleDist) == "number" then set.SoftParticleDist = set.SoftParticleDist * s end
+    put(x.g, set, { Asset = true, GUISound = true, RenderTarget = true, VirtualMouseIndex = true })
+    x.g:call("set_Asset", a)
+    x.g:call("set_RenderOutputID", 2)
+    return x
+end
+local function awake(x)                         -- true once its component is working
+    if x.step == 0 then
+        if x.g:call("get_Ready") ~= true then return false end
+        local v = x.g:call("get_View")
+        local flags = v and v:read_dword(FLAGS) or 0
+        if flags & OWN_CAMERA ~= 0 then v:write_dword(FLAGS, flags & ~OWN_CAMERA) end      -- there is none for this half
+        faces.making = true                     -- it introduces itself to the game now or in the next frame
+        local ok, b = pcall(function() return x.go:call("createComponent(System.Type)", sdk.typeof(x.p.type)):add_ref() end)
+        faces.making = nil
+        if not ok then error(KINDS[x.p.kind] .. ": " .. tostring(b), 0) end
+        x.b, x.a, x.step, x.at = b, addr(b), 1, C.n
+        faces.mine[x.a] = {}
+    elseif x.step == 1 and C.n - x.at >= 4 then
+        if not x.b:get_field("_GuiController") then
+            if C.n - x.at > 90 then error(KINDS[x.p.kind] .. ": it does not wake up", 0) end
+            return false
+        end
+        if x.p.lerp then x.b:write_float(LERP, x.p.lerp) end
+        x.b:call("setup(chainsaw.AttacheCaseControlBehaviorSetupParamBase)", nil)
+        if x.p.kind == 7 then x.b:call("setVisible(System.Boolean)", true) end
+        x.step = 2
+    elseif x.step == 2 and x.b:read_dword(PHASE) ~= 1 then
+        x.b:call("setup(chainsaw.AttacheCaseControlBehaviorSetupParamBase)", nil)
+    end
+    return x.step == 2
+end
+---- what they are told
+local function holder(r, c, w, h)               -- the middle of some cells
+    if not faces.holder then
+        local j = sdk.create_instance("chainsaw.AcJoint"):add_ref()
+        faces.holder = sdk.create_instance("chainsaw.AcTargetJointHolder"):add_ref()
+        faces.holder:call(".ctor(chainsaw.AcJoint, chainsaw.AcJoint, via.vec3)", j, j, vec3({ 0, 0, 0 }))
+    end
+    local g = data.case.grid
+    local p = add(add(g.o, g.x, c + (w - 1) / 2), g.y, r + (h - 1) / 2)
+    for i = 1, 3 do faces.holder:write_float(0x1C + i * 4, p[i]) end      -- _Center
+    return faces.holder
+end
+local function turned(s, on, f)                 -- the game asks the thing how it is turned: while it is moved, it is as in the hand
+    local was, now = s:read_dword(TURN), on and 1 or 0
+    if was ~= now then s:write_dword(TURN, now) end
+    local ok, e = pcall(f)
+    if was ~= now then s:write_dword(TURN, was) end
+    if not ok then error(e, 0) end
+end
+local function param(bag, e, g, moving)
+    local d = faces.param
+    if not d then
+        d = sdk.create_instance("chainsaw.AcSlotInfoGui.DrawParam"):add_ref()
+        d:call(".ctor()")
+        faces.param = d
+    end
+    local held = e.held
+    if e.kind == 3 then held = bag.body:call("isEquippedParts(System.Guid)", g) == true end
+    d:set_field("InventoryItem", e.s)
+    d:set_field("Target", faces.holder)
+    d:write_byte(0x18, held and 1 or 0)
+    d:write_dword(0x1C, bag.case:call("getRegisteredEquipType(System.Guid)", g) or -1)
+    d:write_dword(0x20, bag.case:call("getRegisteredShortcutDirection(System.Guid)", g) or -1)
+    d:write_dword(0x24, bag.case:call("getRegisteredShortcutType(System.Guid)", g) or -1)
+    d:write_dword(0x30, HIDE)
+    d:write_byte(0x34, moving and 1 or 0)
+    d:write_float(0x38, 0.0)
+    return d
+end
+local ITEM = "(chainsaw.CsInventoryItem, chainsaw.AcTargetJointHolder)"
+local CURSOR = "updateCursor(chainsaw.gui.CursorGuiType, chainsaw.CsInventoryItem, chainsaw.AcTargetJointHolder, System.Boolean, System.Boolean)"
+local ID, KIND = "(System.Guid)", "(chainsaw.gui.CursorGuiType)"
+local function things(f, bag)                   -- the plates and the numbers
+    local m = bag.move
+    if f.seen ~= bag.list then                  -- it has been read again: is anything gone, or not the same object?
+        f.seen = bag.list
+        local now, gone = {}, false
+        for _, e in ipairs(bag.list) do now[e.key] = addr(e.s) end
+        for k, x in pairs(f.have) do if now[k] ~= x.s then gone = true end end
+        if gone then                            -- the game does not take out one either
+            f.plates:call("removeAll()") f.numbers:call("removeAll()")
+            f.have, f.focus, f.mode, f.wiped = {}, nil, nil, (f.wiped or 0) + 1
+            f.cursor:call("hideAll()")
+        end
+    end
+    local left = 0
+    for _, e in ipairs(bag.list) do
+        local r, c, w, h, on, moving = e.r, e.c, e.w, e.h, e.turned, m ~= nil and m.key == e.key
+        if moving then r, c, w, h, on = bag.r, bag.c, m.w, m.h, m.turned end
+        local x = f.have[e.key]
+        local sign = string.format("%d %d %d %d %s %d %s %s %s %.2f", r, c, w, h, tostring(on), e.n, tostring(e.ammo), tostring(e.held), tostring(moving), e.edge or 0)
+        if not x and left >= 6 then f.busy = true return end            -- some for each frame
+        if not x or x.sign ~= sign or C.n - x.at > 60 and e.kind >= 5 and e.kind <= 8 then      -- the D-pad may have changed as well
+            local g, at = guid(e.item), holder(r, c, w, h)
+            turned(e.s, on, function()
+                if not x then
+                    left = left + 1
+                    f.plates:call("generate" .. ITEM, e.s, at)
+                    f.numbers:call("generate(chainsaw.AcSlotInfoGui.DrawParam)", param(bag, e, g, moving))
+                else
+                    f.plates:call("draw" .. ITEM, e.s, at)
+                    f.numbers:call("draw(chainsaw.AcSlotInfoGui.DrawParam)", param(bag, e, g, moving))
+                    if x.on ~= on then f.numbers:call("rotate(System.Guid, chainsaw.ItemDirection)", g, on and 1 or 0) end
+                end
+            end)
+            f.have[e.key] = { sign = sign, s = addr(e.s), o = x and x.o or hold(e.s), on = on, at = C.n, g = g }
+            faces.told = (faces.told or 0) + 1
+        end
+    end
+    f.busy = nil
+end
+local function point(f, bag, kind, e, now, at)  -- the cursor on a thing, or on an empty cell
+    local r, c, w, h = at.r, at.c, at.w, at.h
+    local function go() f.cursor:call(CURSOR, kind, e and e.s or nil, holder(r, c, w, h), now, false) end
+    if e then turned(e.s, at.on, go) else go() end
+end
+local function pointer(f, bag)
+    local k, m = f.cursor, bag.move
+    local mode = m and m.key or "look"
+    if f.mode ~= mode then
+        if f.mode and f.mode ~= "look" then     -- it was let go
+            local x = f.have[f.mode]
+            if x then f.numbers:call("showGuide(System.Guid, System.Boolean)", x.g, false) f.plates:call("resetBg" .. ID, x.g) end
+            k:call("setEnabledCursor(System.Boolean)", true)
+        end
+        k:call("hideAll()")
+        if m and f.have[m.key] then
+            local x = f.have[m.key]
+            f.plates:call("move" .. ID, x.g) f.numbers:call("showGuide(System.Guid, System.Boolean)", x.g, true)
+        end
+        f.mode, f.cell, f.last, f.menu, f.good, f.focus = mode, nil, nil, nil, nil, nil
+    end
+    local e = m and m.e or not m and bag.under() or nil
+    local at = m and { r = bag.r, c = bag.c, w = m.w, h = m.h, on = m.turned } or e and { r = e.r, c = e.c, w = e.w, h = e.h, on = e.turned } or { r = bag.r, c = bag.c, w = 1, h = 1 }
+    local cell = string.format("%d %d %d %d %s %s", at.r, at.c, at.w, at.h, tostring(at.on), e and e.key or "")
+    if f.cell ~= cell then
+        local first = not f.cell
+        point(f, bag, m and MOVED or NEW, e, first, at)
+        if first then k:call("focus" .. KIND, m and MOVED or NEW)
+        elseif f.last then point(f, bag, m and FROM or OLD, f.last.e, true, f.last.at) end
+        f.cell, f.last = cell, { e = e, at = at }
+        f.menu = nil
+    end
+    if m then
+        local good = bag.fits()
+        if f.good ~= good then f.good = good k:call("setEnabledCursor(System.Boolean)", good) end
+        return
+    end
+    local menu = (bag.menu or bag.recipes or bag.ask) and true or false
+    if f.menu ~= menu then
+        if menu or f.menu ~= nil then k:call((menu and "select" or "focus") .. KIND, NEW) end
+        f.menu = menu
+    end
+    local on = e and f.have[e.key] and e.key or nil
+    if f.focus ~= on then
+        local x = f.focus and f.have[f.focus]
+        if x then f.plates:call("unfocus" .. ID, x.g) end
+        if on then f.plates:call("focus" .. ID, f.have[on].g) end
+        f.focus = on
+    end
+end
+---- every frame
+function faces.usable() return not faces.off and faces.fails < 2 and data.case and data.case.grid and #(data.case.faces or {}) == 3 or false end
+function faces.shown() local f = model.rig and model.rig.faces return f ~= nil and f.on ~= nil and not faces.hidden end
+function faces.drop(r)
+    local f = r.faces
+    if not f then return end
+    r.faces = nil
+    for _, x in ipairs(f.list) do
+        if x.a and faces.mine[x.a] then faces.mine[x.a].till = C.n + 120 end
+        destroy(x)
+    end
+    if faces.param then pcall(function() faces.param:set_field("InventoryItem", nil) end) end
+end
+local function details(f)                       -- for the report: if they are not seen, why
+    for _, x in ipairs(f.list) do
+        local v = x.g:call("get_View")
+        say(string.format("%s: at %s turned %s, scale %s, output %s, camera %s, type %s, flags %x, drawn %s, enabled %s, phase %d", KINDS[x.p.kind], show(v3(x.t:call("get_Position"))), show(v4(x.t:call("get_Rotation"))), show(scale(x.t)), tostring(x.g:call("get_RenderOutputID")),
+            tostring(x.g:call("get_GUICameraTargetID")), v and tostring(v:call("get_ViewType")) or "-", v and v:read_dword(FLAGS) & 0xFFFFFF or 0, tostring(x.go:call("get_DrawSelf")), tostring(x.g:call("get_Enabled")), x.b:read_dword(PHASE)))
+        local all = x.p.kind ~= 8 and x.b:get_field("_SlotAllPanel") or x.b:get_field("_RootPanel")
+        local c, n, first = all and all:call("get_Child"), 0, nil
+        while c and n < 60 do
+            n = n + 1
+            if n <= 4 then local p = c:call("get_Position") first = (first and first .. "; " or "") .. string.format("%s %.0f %.0f %.0f%s", tostring(c:call("get_Name")), p.x, p.y, p.z, c:call("get_Visible") == false and " hidden" or "") end
+            c = c:call("get_Next")
+        end
+        say(string.format("  %d inside: %s", n, first or "-"))
+    end
+end
+local function run(bag, r)
+    local f = r.faces
+    if not f then
+        if not faces.proven then                -- the first time, once the case itself is in place and with a note of its own
+            if model.state ~= "on" or C.n - r.on < 20 then return true end
+            if not faces.note then
+                json.dump_file(model.TRY, { build = model.BUILD, trying = "interfaces", strikes = model.strikes, faces = faces.strikes })
+                faces.note, model.risk = C.n + 45, C.n + 45
+            end
+            if C.n < faces.note then return true end
+        end
+        f = { list = {}, have = {}, at = C.n }
+        r.faces = f
+        for i, p in ipairs(data.case.faces) do f.list[i] = face(p, r.root.t, model.fit.s) end
+        f.plates, f.numbers, f.cursor = nil, nil, nil
+        return false
+    end
+    local all = true
+    for _, x in ipairs(f.list) do if not awake(x) then all = false end end
+    if not all then
+        if C.n - f.at > 300 then error("they are not ready", 0) end
+        return false
+    end
+    if not f.plates then f.plates, f.numbers, f.cursor = f.list[1].b, f.list[2].b, f.list[3].b end
+    things(f, bag)
+    if f.busy then return false end
+    pointer(f, bag)
+    if not f.on then
+        f.on = C.n
+        faces.shows = (faces.shows or 0) + 1
+        if faces.hidden then for _, x in ipairs(f.list) do x.go:call("set_DrawSelf", false) end end
+        if faces.shows <= 6 then say(string.format("plates, numbers and cursor in place after %d frames", C.n - f.at)) end
+    end
+    if C.n - f.on > 60 and model.state == "on" then
+        if not faces.proven then faces.proven = true say("plates, numbers and cursor work") end
+        if not faces.checked then faces.checked = true details(f) end
+    end
+    return true
+end
+function faces.step(bag, r)                     -- true when they are in place, or will not be
+    if not faces.usable() then return true end
+    local ok, e = pcall(run, bag, r)
+    if ok then return e end
+    faces.fails = faces.fails + 1
+    say("interfaces: " .. tostring(e))
+    faces.drop(r)
+    return true
+end
+function faces.flip()                           -- R3: the original ones or the drawn ones
+    local f = model.rig and model.rig.faces
+    if not f or not f.on then return end
+    faces.hidden = not faces.hidden
+    for _, x in ipairs(f.list) do x.go:call("set_DrawSelf", not faces.hidden) end
+    log.info("@R3 in the case of player 2: now with the " .. (faces.hidden and "drawn" or "original") .. " plates, numbers and cursor.")
+    return faces.hidden and "Drawn plates" or "Original plates"
+end
+function faces.report()
+    local f = model.rig and model.rig.faces
+    local n = 0
+    for _ in pairs(f and f.have or {}) do n = n + 1 end
+    return string.format("plates, numbers and cursor %s, shown %d times, %d things, told %d times, failed %d", faces.off and "left out" or not faces.usable() and "not copied" or f and f.on and (faces.hidden and "hidden" or "on") or "off", faces.shows or 0, n, faces.told or 0, faces.fails)
+end
+end)()
 function model.usable() return not model.off and data.case ~= nil and (model.fails or 0) < 3 end
 function model.ready() return model.state == "on" end
 function model.soon()                           -- about to be there: the drawn one does not need to show up for a moment
@@ -4442,6 +4776,8 @@ function model.step(bag)                        -- every frame, before the camer
         for _, x in ipairs(r.pieces) do if settle(x) then pose(x, x.p.lid and open * open * (3 - 2 * open) or 1) else whole = false end end
         for _, t in pairs(r.things) do for _, x in ipairs(t.list) do if settle(x) then pose(x, 1) end end end
         for _, e in ipairs(whole and bag.list or {}) do if data.items[tostring(e.id)] and not r.things[e.key] then whole = false end end
+        local set = not built or faces.step(bag, r)
+        if faces.proven and not set and C.n - r.at < 90 then whole = false end          -- they show up at the same time, if they do not take long
         if whole and model.state ~= "on" then
             model.state, r.on = "on", C.n
             model.shows = (model.shows or 0) + 1
@@ -4453,7 +4789,8 @@ function model.step(bag)                        -- every frame, before the camer
             for _, x in ipairs(r.pieces) do if not x.set then k = k + 1 end end
             error(string.format("%d models are not ready", k), 0)
         end
-        if r.on and C.n - r.on > 240 then safe() end
+        if r.on and C.n - r.on > 60 then model.proven = true end
+        if r.on and C.n - r.on > 240 and (not faces.usable() or r.faces and r.faces.on and C.n - r.faces.on > 240) then safe() end
         if r.on and C.n - r.on == 60 and not model.checked then
             model.checked = true
             for i, x in ipairs(r.pieces) do
@@ -4476,6 +4813,7 @@ function model.report()
     for _ in pairs(data.items) do n = n + 1 end
     for _ in pairs(model.none or {}) do k = k + 1 end
     log.info(string.format("models of the case: %s, copied %s, %d things known, %d without model, asked %d, shown %d times, failed %d", model.off and "left out" or model.state, data.case and #data.case.pieces .. " pieces" or "not yet", n, k, model.asked or 0, model.shows or 0, model.fails or 0))
+    log.info("interfaces of the case: " .. faces.report())
 end
 end)()
 
@@ -4486,7 +4824,7 @@ end)()
 local bag = { n = 0, r = 0, c = 0, list = {}, names = {}, texts = {}, bad = {}, told = 0 }
 C.bag = bag
 local CELLS, TURNED, PLACE, GUID, ID = 0x20, 0x28, 0x30, 0x18, 0x28     -- CsInventoryItem: ConnectedSlotIndexes, CurrDirection, CurrSlotType; Item: ID, ItemID
-local UP, DOWN, LEFT, RIGHT, TRI, X, SQ, O, L1, R1, L3 = 1, 2, 4, 8, 16, 32, 64, 128, 256, 1024, 4096
+local UP, DOWN, LEFT, RIGHT, TRI, X, SQ, O, L1, R1, L3, R3 = 1, 2, 4, 8, 16, 32, 64, 128, 256, 1024, 4096, 8192
 local GUN, MELEE, THROWN, KNIFE = 5, 6, 7, 8    -- ItemType
 local DEFINE = sdk.find_type_definition("chainsaw.ItemIDDefine")
 local ICONS = sdk.find_type_definition("chainsaw.gui.GuiPlayObjectExtension")
@@ -4540,7 +4878,7 @@ function bag.read()
                 r0, c0, r1, c1 = min(r0, r), min(c0, c), max(r1, r), max(c1, c)
             end
             local id = item:call("get_ItemId")
-            local e = { item = item, id = id, q1 = item:read_qword(GUID), q2 = item:read_qword(GUID + 8), r = r0, c = c0, h = r1 - r0 + 1, w = c1 - c0 + 1, turned = slot:read_dword(TURNED) == 1,
+            local e = { item = item, s = slot, id = id, q1 = item:read_qword(GUID), q2 = item:read_qword(GUID + 8), r = r0, c = c0, h = r1 - r0 + 1, w = c1 - c0 + 1, turned = slot:read_dword(TURNED) == 1,
                 kind = loot.KIND:call(nil, id), n = item:call("get_CurrentItemCount") or 1, most = item:call("get_StackMax") or 1 }
             e.key = e.q1 .. " " .. e.q2
             e.slot = held[e.key]                -- the slot of its player has it; a gun may be there and not in its hands
@@ -4561,6 +4899,7 @@ function bag.read()
     return true
 end
 local function under() return bag.at and bag.at[bag.r * 100 + bag.c] end
+bag.under = under
 ---- open and close
 local function able() return C.p2 and C.armed and C.play and not C.menu and not C.two.down and not C.twohands and cam.on and not cam.whole end
 function bag.open()
@@ -4681,6 +5020,11 @@ local function free(e, r, c, w, h)              -- what is in the way of it ther
     end end
     return true, one
 end
+function bag.fits()                             -- can what is being moved be put here?
+    local m = bag.move
+    local ok, other = free(m.e, bag.r, bag.c, m.w, m.h)
+    return ok and (not other or other.id == m.e.id) or false
+end
 local function put(m)
     local e = m.e
     local ok, other = free(e, bag.r, bag.c, m.w, m.h)
@@ -4732,6 +5076,7 @@ function bag.input(b, down, x, y)
     end
     bag.dir = d
     local yes, no = down & X ~= 0, down & O ~= 0
+    if down & R3 ~= 0 then local s = C.model.faces.flip() if s then hint(s) end end
     if down ~= 0 then                           -- what is in the case may have changed since: never act on what was there before
         if not bag.read() then return bag.close("it cannot be read") end
         for _, k in ipairs({ "menu", "ask" }) do
@@ -4892,6 +5237,7 @@ function bag.draw()
     if not bag.at then return end
     local rows, cols = bag.rows, bag.cols
     local real = C.model.ready()                -- the models of the game are there: only what is written goes on top
+    local faces = real and C.model.faces.shown()        -- and those of its interface: plates, numbers and cursor
     if not real and C.model.soon() then return end
     local s = math.floor(min(48, 560 / cols, 380 / rows))
     local gx, gy = math.floor(1440 - s * cols / 2), 330
@@ -4931,7 +5277,7 @@ function bag.draw()
         local x, y = gx + c * s, gy + r * s
         local lx, ly, rx, ry, tx, ty = x, y + h * s, x + w * s, y + h * s, x + w * s, y
         local flat = not real or not C.model.has(e.key)
-        if real then lx, ly, rx, ry, tx, ty = frame(r, c, h, w, on and 0x28FFFFFF or nil, on and WHITE or nil)
+        if real then lx, ly, rx, ry, tx, ty = frame(r, c, h, w, on and not faces and 0x28FFFFFF or nil, on and not faces and WHITE or nil)
         else
             draw.filled_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and 0xE0646668 or 0xD8141516)
             draw.outline_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and WHITE or 0xFF4A4C4E)
@@ -4943,6 +5289,7 @@ function bag.draw()
             if bag.bad[e.id] then draw.text(name(e.id):sub(1, math.max(3, w * 6)), x0 + 6, y0 + 6, GREY) end
             imgui.pop_font_size()
         end
+        if faces then return end
         imgui.push_font_size(real and 17 or 14)
         local k = e.kind == GUN and e.ammo or e.most > 1 and e.n or nil
         if k then
@@ -4958,11 +5305,9 @@ function bag.draw()
     end
     for _, e in ipairs(bag.list) do if not (real and m and e.key == m.key) then tile(e, e.r, e.c, e.w, e.h, e == sel, m and e.key == m.key) end end
     if m then
-        local ok, other = free(m.e, bag.r, bag.c, m.w, m.h)
         tile(m.e, bag.r, bag.c, m.w, m.h, true)
-        local good = ok and (not other or other.id == m.e.id)
-        frame(bag.r, bag.c, m.h, m.w, good and 0x4060C060 or 0x603030D0)
-    elseif not sel then if real then frame(bag.r, bag.c, 1, 1, 0x20FFFFFF, WHITE) else draw.outline_rect(gx + bag.c * s + 1, gy + bag.r * s + 1, s - 1, s - 1, WHITE) end end
+        if not faces then frame(bag.r, bag.c, m.h, m.w, bag.fits() and 0x4060C060 or 0x603030D0) end
+    elseif not sel and not faces then if real then frame(bag.r, bag.c, 1, 1, 0x20FFFFFF, WHITE) else draw.outline_rect(gx + bag.c * s + 1, gy + bag.r * s + 1, s - 1, s - 1, WHITE) end end
     local e, y = m and m.e or sel, real and 872 or gy + gh + 72
     if e then
         imgui.push_font_size(26) centered(name(e.id), 1440, y) imgui.pop_font_size()
@@ -5112,7 +5457,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("fog", C.fog.step)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 30" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 31" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

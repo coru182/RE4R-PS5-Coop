@@ -85,6 +85,7 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Interface of the game on the half of player 2 | Works on console |
 | Case of player 2 in its own half, without stopping the game | Works on console: moving, options, equipping. A gun already in the slot but not in hand can be equipped from version 29 |
 | Case of player 2 with the original models | Shown and in focus on console with version 29, with the lid closed. It opens from version 30, not yet tested on console; player 1 has to open its case once |
+| Plates, numbers and cursor of the game in the case of player 2 | From version 31, not yet tested on console; player 1 has to open its case once |
 | Panel of the D-pad for player 2 | Works on console |
 | Recoil and shake of the weapons of player 2 | From version 30, not yet tested on console |
 | Fog on the half of player 2 | Works on console |
@@ -136,7 +137,7 @@ Player 2 uses the game's own controls, plus:
 | Change how player 2 looks | Player 2 | Hold **L3 + R3** for 2 seconds |
 | Heal | Player 2 | Hold **Triangle** |
 | Open or close its case | Player 2 | Press **Triangle** |
-| In the case | Player 2 | **Cross** options, **Square** move, **L1 / R1** rotate, **L3** sort, **Circle** close |
+| In the case | Player 2 | **Cross** options, **Square** move, **L1 / R1** rotate, **L3** sort, **R3** original or drawn numbers and cursor, **Circle** close |
 | Lift the other player | Either | Hold **Cross** next to it |
 
 ## Troubleshooting

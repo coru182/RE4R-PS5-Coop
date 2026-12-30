@@ -1,7 +1,7 @@
 -- The original models of the case for player 2, on their own: a made-up scene with a case, its lights and its things.
 local src = io.open("ingame/coop.lua"):read("a")
 local from = src:find(";(function()\nlocal model = {", 1, true)
-local block = src:sub(from, src:find("\nend)()", from, true) + 6)
+local block = src:sub(from, src:find("\nend)()\n\n", from, true) + 6)
 local function check(ok, what) if not ok then print("FAIL " .. what) os.exit(1) end print("ok   " .. what) end
 local mem, files, logs, alive, TYPES = {}, {}, {}, 0, {}
 local at = 0x1000
@@ -11,13 +11,17 @@ local function obj(type, calls) at = at + 0x1000 local o = setmetatable({ a = at
 function O:read_qword(i) local v = self.m[i] or 0 return v end
 O.read_dword, O.read_float, O.read_byte = O.read_qword, O.read_qword, O.read_qword
 function O:write_qword(i, v) self.m[i] = v end
-O.write_dword = O.write_qword
+O.write_dword, O.write_float, O.write_byte = O.write_qword, O.write_qword, O.write_qword
+function O:get_field(n) return self.set[n] end
+function O:set_field(n, v) self.set[n] = v end
 function O:add_ref() return self end
 function O:get_elements() return self.list end
 function O:get_type_definition() return { get_full_name = function() return self.type end } end
 function O:call(n, ...)
-    local k = n:match("^[%w_]+")
+    local k = n:match("^%.?[%w_]+")
+    if self.dead or self.go and self.go.dead then error("already destroyed: " .. tostring(self.type) .. "." .. n) end
     local f = self.calls[k] or (TYPES[self.type] or {})[k]
+    if f == nil and k == "get_GameObject" and self.go then return self.go end
     if f == nil then error("not in the made-up game: " .. tostring(self.type) .. "." .. n) end
     if type(f) == "function" then return f(self, ...) end
     return f
@@ -49,7 +53,7 @@ TYPES["via.Transform"] = { get_LocalPosition = function(t) return t.p end, get_L
     get_Next = function(t) for i, x in ipairs(t.up and t.up.down or {}) do if x == t then return t.up.down[i + 1] end end end,
     set_Parent = function(t, u) t.up = u u.down[#u.down + 1] = t end, get_Joints = function(t) return t.joints and { get_elements = function() return t.joints end } or false end,
     getJointByName = function(t, n) for _, j in ipairs(t.joints or {}) do if j.name == n then return j end end return false end }
-TYPES["via.GameObject"] = { get_Transform = function(g) return g.t end, get_Name = function(g) return g.name end, get_Draw = function(g) return g.draw end, get_DrawSelf = function(g) return g.draw end,
+TYPES["via.GameObject"] = { get_Transform = function(g) return g.t end, get_Name = function(g) return g.name end, get_Draw = function(g) return g.draw end, get_DrawSelf = function(g) return g.draw end, set_DrawSelf = function(g, v) g.draw = v end,
     get_Components = function(g) return { get_elements = function() return g.list end } end, get_Folder = "folder", get_Valid = function(g) return not g.dead end,
     getComponent = function(g, t) for _, c in ipairs(g.list) do if c.type == t then return c end end end }
 local function seen(j)                           -- as the game does it: a joint that follows another one is wherever that one is
@@ -85,11 +89,53 @@ local function joined(t, path, more)
     end
 end
 local function holder(p, type) return p and obj(type, { get_ResourcePath = p }) end
+local function holder_of(p) return holder(p, "via.gui.GUIResourceHolder") end
 TYPES["via.render.Mesh"] = { getMesh = function(m) return holder(m.mesh, "via.render.MeshResourceHolder") end, get_Material = function(m) return holder(m.mat, "via.render.MeshMaterialResourceHolder") end,
     setMesh = function(m, h) m.mesh = h:call("get_ResourcePath") joined(m.go.t, m.mesh) end, set_Material = function(m, h) m.mat = h:call("get_ResourcePath") end,
     getPartsEnableCount = 256, getMaterialsEnableCount = 2, getMaterialsEnable = function(m, i) return m.mats[i + 1] end, setMaterialsEnable = function(m, i, on) m.mats[i + 1] = on end, getPartsEnable = function(m, i) return m.parts[i + 1] end, setPartsEnable = function(m, i, on) m.parts[i + 1] = on end, get_DrawDefault = true,
     get_MeshReady = function(m) return m.mesh ~= nil end, get_MaterialReady = true, get_SharedSkeleton = false, set_RenderOutputID = function(m, i) m.out = i end, get_RenderOutputID = function(m) return m.out end, set_DrawShadowCast = function() end }
 for _, n in ipairs({ "SpotLight", "PointLight" }) do TYPES["via.render." .. n] = { get_Enabled = true, set_RenderOutputID = function(m, i) m.out = i end } end
+---- the interfaces that stand in the case, as strict as the game: they answer only once they have started and are set up
+local hooks, registered, starting, calls = {}, {}, {}, {}
+local KIND = { ["chainsaw.AcItemSlotControlBehavior"] = 6, ["chainsaw.AcItemSlotInfoController"] = 7, ["chainsaw.AcCursorController"] = 8 }
+local clock = 0
+local function tell(what, b)                    -- the game writes down which ones it has
+    if hooks[what] and hooks[what]({ 0, 0, b }) == 1 then return end
+    if what == "register" then registered[KIND[b.type]] = b elseif registered[KIND[b.type]] == b then registered[KIND[b.type]] = nil end
+end
+TYPES["via.gui.GUI"] = { get_Asset = function(g) return holder_of(g.asset) end, set_Asset = function(g, h) g.asset, g.since = h:call("get_ResourcePath"), clock end, get_Ready = function(g) return g.asset ~= nil and clock - (g.since or -9) >= 3 end,
+    get_View = function(g) g.view = g.view or obj("via.gui.View", { get_ViewType = 1 }) if not g.view.m[0x1D1] then g.view.m[0x1D1] = 0x24040C end return g.view end,
+    set_RenderOutputID = function(g, i) g.out = i end, get_RenderOutputID = function(g) return g.out end, get_GUICameraTargetID = 0, get_Enabled = true }
+local function ready(b, what) assert(b.m[0x58] == 1, what .. " before it was set up") calls[what] = (calls[what] or 0) + 1 end
+local function of(b, g, what) local x = b.has[g.m[0] .. " " .. g.m[8]] assert(x, what .. " of something it does not have") return x end
+local function center(h) assert(h.type == "chainsaw.AcTargetJointHolder" and h.joined) return V(h.m[0x20], h.m[0x24], h.m[0x28]) end
+local function mark(n, v) return function(b, g, on) ready(b, n) local x = of(b, g, n) if v == nil then x[n] = on else x.look = v end end end
+local function dirty(b) ready(b, "removeAll") b.has = {} end
+local function setup(b, p) assert(p == nil) if b.started then b.m[0x58] = 1 end end
+TYPES["chainsaw.AcItemSlotControlBehavior"] = { setup = setup, removeAll = dirty, focus = mark("focus", "focus"), unfocus = mark("unfocus", "plain"), move = mark("move", "move"), resetBg = mark("resetBg", "plain"),
+    generate = function(b, s, h) ready(b, "plate") local i = mem[s.m[0x10]] local k = i.m[0x18] .. " " .. i.m[0x20] assert(not b.has[k], "twice the same plate") b.has[k] = { p = center(h), dir = s.m[0x28], look = "plain" } end,
+    draw = function(b, s, h) ready(b, "plate again") local i = mem[s.m[0x10]] local x = b.has[i.m[0x18] .. " " .. i.m[0x20]] assert(x) x.p, x.dir = center(h), s.m[0x28] end }
+local function number(b, d, new)
+    local s = d.set.InventoryItem
+    local i = mem[s.m[0x10]]
+    local k = i.m[0x18] .. " " .. i.m[0x20]
+    assert((b.has[k] == nil) == new, "a number twice, or never made")
+    local x = b.has[k] or { dir = s.m[0x28] }
+    b.has[k] = x
+    x.p, x.held, x.equip, x.way, x.kind, x.cover, x.moving = center(d.set.Target), d.m[0x18], d.m[0x1C], d.m[0x20], d.m[0x24], d.m[0x30], d.m[0x34]
+end
+TYPES["chainsaw.AcItemSlotInfoController"] = { setup = setup, removeAll = dirty, setVisible = function(b, v) b.visible = v end, showGuide = mark("showGuide"), rotate = function(b, g, d) ready(b, "rotate") of(b, g, "rotate").dir = d end,
+    generate = function(b, d) ready(b, "number") number(b, d, true) end, draw = function(b, d) ready(b, "number again") number(b, d, false) end }
+TYPES["chainsaw.AcCursorController"] = { setup = setup, hideAll = function(b) ready(b, "hideAll") b.has = {} end, setEnabledCursor = function(b, v) ready(b, "enable") b.good = v end,
+    focus = function(b, k) ready(b, "cursor") assert(b.has[k]).look = "focus" end, select = function(b, k) ready(b, "cursor") assert(b.has[k]).look = "select" end,
+    updateCursor = function(b, k, s, h, now, flag) ready(b, "cursor") assert(flag == false) b.has[k] = { p = center(h), dir = s and s.m[0x28] or 0, item = s, now = now, look = "focus" } end }
+TYPES["chainsaw.AcJoint"] = {}
+TYPES["chainsaw.AcTargetJointHolder"] = { [".ctor"] = function(h, a, b, v) assert(a.type == "chainsaw.AcJoint" and b.type == a.type and v.x == 0) h.joined = true end }
+TYPES["chainsaw.AcSlotInfoGui.DrawParam"] = { [".ctor"] = function() end }
+local function engine()                         -- what happens once in each frame
+    clock = clock + 1
+    for i = #starting, 1, -1 do local b = starting[i] table.remove(starting, i) if not b.go.dead then b.started = true tell("register", b) b.m[0x58] = 0 end end
+end
 ---- the case of player 1, in front of its camera
 local eye = thing("camera", nil, V(120, 4, -33), axis(0.2, 1, 0.1, 70))
 local ahead = select(2, world(eye.t))
@@ -105,6 +151,14 @@ joined(shell.t, "case.mesh")
 assert(shell.t.joints[LID].q == ONE and shell.t.joints[LID].follows == root.t.joints[LID + 2])
 local grid = thing("grid", root, V(0, 0.01, 0)) local gm = give(grid, "via.render.Mesh") gm.mesh, gm.mat = "grid.mesh", "grid.mdf2"
 local dark = thing("hidden", root) give(dark, "via.render.Mesh").mesh = "no.mesh" dark.draw = false
+local theirs = {}
+for i, x in ipairs({ { "chainsaw.AcItemSlotControlBehavior", "Gui_ui3003", -0.01 }, { "chainsaw.AcItemSlotInfoController", "Gui_ui3002", -0.0111 }, { "chainsaw.AcCursorController", "Gui_ui3001", -0.0112 } }) do
+    local g = thing(x[2], root, V(0, x[3], 0), nil, V(0.1, 0.1, 0.1))
+    local o, b = give(g, "via.gui.GUI"), give(g, x[1])
+    o.asset, o.out, o.values = "cs_" .. x[2] .. ".gui", 1, { SoftParticleDist = 0.5, Segment = 7, RenderTarget = "no" }
+    b.m[0x68] = i == 3 and 12345 or 0.2         -- the cursor has something else there
+    theirs[5 + i], registered[5 + i] = b, b
+end
 local lamps = thing("lamp", nil, eye.t.p + qv(ahead, V(0.3, 1, -1)), ahead)
 local lamp = give(lamps, "via.render.SpotLight")
 lamp.values = { Intensity = 200.0, ReferenceEffectiveRange = 3.0, Color = V(1, 0.5, 0.2), ShadowEnable = true, Cone = 40 }
@@ -115,8 +169,8 @@ local controllers, items1, items2, serial = {}, {}, {}, 10
 local function item(id, r, c, w, h, turned)
     serial = serial + 1
     local i = obj("item", { get_ItemId = id }) i.m[0x18], i.m[0x20] = serial, serial * 3
-    local slot = obj() slot.m[0x10], slot.m[0x30] = i.a, 0
-    return { slot = slot, item = i, e = { id = id, key = serial .. " " .. serial * 3, r = r, c = c, w = w, h = h, turned = turned or false, item = i } }
+    local slot = obj("slot") slot.m[0x10], slot.m[0x28], slot.m[0x30] = i.a, turned and 1 or 0, 0
+    return { slot = slot, item = i, e = { id = id, key = serial .. " " .. serial * 3, r = r, c = c, w = w, h = h, turned = turned or false, item = i, s = slot, n = 1, most = 1, kind = id == 1 and 5 or 2, ammo = id == 1 and 7 or nil } }
 end
 local MESHES = { [1] = "gun.mesh", [2] = "herb.mesh", [3] = "ammo.mesh" }
 local function model_of(x)                       -- as the game leaves it: put away, and not yet as it is in the case
@@ -144,19 +198,24 @@ end
 items2 = { item(1, 5, 6, 3, 2), item(2, 0, 7, 2, 1, true), item(3, 1, 4, 2, 1) }
 local function player(list) local body = obj("body", { get_CurrRowSize = ROWS, get_CurrColumnSize = COLS }) body.of = list local case = obj("inventory") case.m[0xA0] = body.a return obj("player", { get_HeadUpdater = function() return obj("head", { get_InventoryController = case }) end }) end
 local phase, asked = 0, {}
-local behavior = obj("chainsaw.AttacheCaseController", { get_GameObject = root, getRotation = function() return (select(2, world(root.t))) end, get_CurrTargetSkinItemId = 5, getJointCenterPos = function(_, _, i) return world(root.t) + qv(CASE_Q, cell(i.m[0], i.m[4])) end })
+local ROOT = V(-0.3, 0.005, -0.2)               -- the places of the cells are told from a joint of the case
+local behavior = obj("chainsaw.AttacheCaseController", { getRootAcJoint = function() return obj("root joint", { get_LocalPos = ROOT }) end, get_GameObject = root, getRotation = function() return (select(2, world(root.t))) end, get_CurrTargetSkinItemId = 5, getJointCenterPos = function(_, _, i) return world(root.t) + qv(CASE_Q, cell(i.m[0], i.m[4])) end })
+behavior.set._JointHolder = obj("joints", { getJointLocalPos = function(_, _, i) return cell(i.m[0], i.m[4]) - ROOT end })
 local lights = obj("list", { get_Count = 1, get_Item = function() return obj("light", { get_GameObject = lamps }) end })
-local manager = obj("manager", { get_AcSetupController = obj("setup", { get_CurrPhase = function() return phase end }), findBehavior = function(_, k) return k == 1 and behavior or nil end,
+local manager = obj("manager", { get_AcSetupController = obj("setup", { get_CurrPhase = function() return phase end }), findBehavior = function(_, k) return k == 1 and behavior or registered[k] end,
     getItemModelController = function(_, g) return controllers[g.m[0]] end, instantiateItemModel = function(_, g) for _, x in ipairs(items2) do if x.item.m[0x18] == g.m[0] then asked[#asked + 1] = x.e.id model_of(x) end end end })
 manager.m[0x38] = lights.a
 ---- camera 2 and what the block takes from the rest of the script
 local eye2 = thing("camera 2", nil, V(-20, 1.7, 8), axis(0.1, 1, 0, -130))
 local FOV = 37.6929
 local blur = obj("via.render.DepthOfField", { get_Enabled = function(o) return o.on end, set_Enabled = function(o, v) o.on = v end, get_Valid = true }) blur.on = true
-local env = { min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, addr = function(o) return o and o.a or 0 end,
+local env = { min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, addr = function(o) return o and o.a or 0 end, hold = function(o) return o end,
     C = { n = 0, BODY = 0xA0, slots = function(b) local t = {} for i, x in ipairs(b.of) do t[i] = x.slot end return t end, p1 = player(items1), p2 = player(items2), armed = true, play = true, back = 2,
         settings = function(d)
             local out = {}
+            if d:get_full_name() == "via.gui.GUI" then for _, k in ipairs({ "SoftParticleDist", "Segment" }) do
+                out[#out + 1] = { { call = function(_, o) return o.values[k] end }, { call = function(_, o, v) o.values = o.values or {} o.values[k] = v end }, true, k }
+            end end
             if d:get_full_name():find("Light") then for _, k in ipairs({ "Intensity", "ReferenceEffectiveRange", "Color", "ShadowEnable", "Cone", "VolumetricScatteringIntensity" }) do
                 out[#out + 1] = { { call = function(_, o) return o.values[k] end }, { call = function(_, o, v) o.values = o.values or {} o.values[k] = v end }, k == "Color" and "vec" or true, k }
             end end
@@ -167,16 +226,27 @@ local env = { min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, 
     log = { info = function(s) logs[#logs + 1] = s if os.getenv("SHOW") then print("     " .. s) end end },
     json = { load_file = function(f) return files[f] end, dump_file = function(f, v) files[f] = v end },
     ValueType = { new = function() return obj() end },
-    sdk = { typeof = function(n) return n end, get_primary_camera = function() return obj("camera", { get_GameObject = eye, get_FOV = 68.64, get_AspectRatio = 16 / 9 }) end,
-        find_type_definition = function(t) return { get_method = function(_, m) return { call = function(_, _, a) if m == "destroy" then a.dead = true alive = alive - 1 return end alive = alive + 1 return thing(a) end } end } end,
+    sdk = { hook = function(m, pre) hooks[m.name:match("^%w+")] = pre end, to_int64 = function(v) return type(v) == "table" and v.a or v end, PreHookResult = { SKIP_ORIGINAL = 1 }, create_instance = function(t) return obj(t) end,
+        typeof = function(n) return n end, get_primary_camera = function() return obj("camera", { get_GameObject = eye, get_FOV = 68.64, get_AspectRatio = 16 / 9 }) end,
+        find_type_definition = function(t) return { get_method = function(_, m) return { name = m, call = function(_, _, a) if m == "destroy" then for _, c in ipairs(a.list) do if KIND[c.type] then tell("unregister", c) end end a.dead = true alive = alive - 1 return end alive = alive + 1 return thing(a) end } end } end,
         create_resource = function(type, p) return { create_holder = function(_, h) assert(h == type .. "Holder") return holder(p, h) end } end } }
-TYPES["via.GameObject"].createComponent = function(g, t) return give(g, t) end
+TYPES["via.GameObject"].createComponent = function(g, t)
+    local c = give(g, t)
+    if KIND[t] then                             -- it looks for its panels at once, so the interface has to be there
+        assert(g:call("getComponent", "via.gui.GUI"):call("get_Ready"), "too early for " .. t)
+        c.has, c.set._GuiController, starting[#starting + 1] = {}, true, c
+    end
+    return c
+end
 setmetatable(env, { __index = _G })
 local function start() assert(load(block, "models", "t", env))() return env.C.model end
 local model = start()
-local bag = { on = false, rows = ROWS, cols = COLS, list = {}, closed = 0 }
+local bag = { on = false, rows = ROWS, cols = COLS, list = {}, closed = 0, r = 0, c = 0, body = obj("body", { isEquippedParts = false }),
+    case = obj("inventory", { getRegisteredEquipType = 0, getRegisteredShortcutDirection = function(_, g) return g.m[0] == items2[1].item.m[0x18] and 2 or -1 end, getRegisteredShortcutType = 1 }) }
+function bag.under() for _, e in ipairs(bag.list) do if bag.r >= e.r and bag.r < e.r + e.h and bag.c >= e.c and bag.c < e.c + e.w then return e end end end
+function bag.fits() return bag.good ~= false end
 for i, x in ipairs(items2) do bag.list[i] = x.e end
-local function frames(n) for _ = 1, n do env.C.n = env.C.n + 1 model.step(bag) model.aim() end end
+local function frames(n) for _ = 1, n do env.C.n = env.C.n + 1 engine() model.step(bag) model.aim() end end
 local function log(s) for _, l in ipairs(logs) do if l:find(s, 1, true) then return true end end end
 frames(100) check(not model.usable() and alive == 0, "nothing is built before the case of player 1 has been seen")
 bag.on = true frames(30) check(not model.ready() and alive == 0, "and the drawn one stays") bag.on = false
@@ -251,4 +321,86 @@ model = start() env.C.menu, bag.on = nil, true frames(120)
 check(model.ready() and opened(model.rig.pieces[1].t.joints[LID], 110), "with an older copy it is opened as far as the game does")
 env.C.menu, phase = true, 7 frames(200) env.C.menu, phase = nil, 0 frames(120)
 check(model.data.version == model.VERSION and model.ready() and opened(model.rig.pieces[1].t.joints[LID], 100), "until the one of player 1 is seen again")
+---- the interfaces that stand in it: plates, numbers and cursor
+local function same(p, v) return p and near(p.x, v.x, 1e-6) and near(p.y, v.y, 1e-6) and near(p.z, v.z, 1e-6) end
+local function middle(r, c, w, h) return (cell(r, c) + cell(r + h - 1, c + w - 1)) end
+local function half(v) return V(v.x / 2, v.y / 2, v.z / 2) end
+local function own() return registered[6] == theirs[6] and registered[7] == theirs[7] and registered[8] == theirs[8] end
+files["re4coop_models_try.json"] = nil
+bag.on = false frames(10) alive = 0
+model = start()
+local faces = model.faces
+local list = model.data.case.faces
+check(#list == 3 and list[1].asset == "cs_Gui_ui3003.gui" and list[3].type == "chainsaw.AcCursorController" and list[1].lerp == 0.2 and not list[3].lerp and near(list[2].s[1], 0.1, 1e-6), "the interfaces of the case are written down")
+bag.list = {} for i, x in ipairs(items2) do bag.list[i] = x.e end
+bag.on, bag.r, bag.c, bag.move = true, 0, 0, nil
+local up, noted, came
+for i = 1, 240 do
+    frames(1)
+    up = up or model.ready() and i
+    noted = noted or files["re4coop_models_try.json"].trying == "interfaces" and i
+    came = came or faces.shown() and i
+    if came == i then break end
+end
+check(up and noted and came and noted - up >= 15 and came - noted >= 45 and came - noted < 70 and model.ready(), string.format("the first time they come after the case (%s) and with a note of their own (%s, %s)", tostring(up), tostring(noted), tostring(came)))
+local r = model.rig
+local f = r.faces
+local plates, numbers, cursor = f.plates, f.numbers, f.cursor
+check(own() and plates ~= theirs[6], "the game keeps those of player 1 as its own")
+check(f.list[1].g.out == 2 and f.list[1].g.view.m[0x1D1] == 0x24000C and near(f.list[1].g.values.SoftParticleDist, 0.5 * model.fit.s, 1e-6) and f.list[1].g.values.Segment == 7 and near(plates.m[0x68], 0.2, 1e-6), "they are for camera 2 and as small as the case")
+for _, e in ipairs(bag.list) do
+    local p, n = plates.has[e.key], numbers.has[e.key]
+    local want = half(middle(e.r, e.c, e.w, e.h))
+    local wp, wq, ws = world(f.list[1].t)       -- where the interface puts it, and where the model of the thing is
+    local t = r.things[e.key]
+    local at, turned = wp + qv(wq, V(p.p.x * 10 * ws.x, 0.03 * r.root.t.s.x, p.p.z * 10 * ws.z)), e.turned and 1 or 0
+    local cp, cq, cs = world(r.pieces[1].t)
+    local on = cp + qv(cq, V(want.x * cs.x, want.y * cs.y, want.z * cs.z))
+    check(same(p.p, want) and same(n.p, want) and p.dir == turned and n.dir == turned and near(at.x, on.x, 1e-5) and near(at.y, on.y, 1e-5) and near(at.z, on.z, 1e-5), "item " .. e.id .. " has its plate and its number under it")
+end
+local n = numbers.has[bag.list[1].key]
+check(n.equip == 0 and n.way == 2 and n.kind == 1 and n.held == 0 and n.cover == 1 and numbers.has[bag.list[2].key].way == -1, "with the direction of the D-pad it is on")
+check(cursor.has[0] and not cursor.has[0].item and same(cursor.has[0].p, cell(0, 0)) and cursor.has[0].look == "focus", "the cursor is on the empty cell")
+local gun, herb = bag.list[1], bag.list[2]
+bag.r, bag.c = gun.r + 1, gun.c + 1 frames(1)
+check(cursor.has[0].item == gun.s and same(cursor.has[0].p, half(middle(gun.r, gun.c, 3, 2))) and not cursor.has[0].now and plates.has[gun.key].look == "focus" and same(cursor.has[1].p, cell(0, 0)), "it moves to a thing and its plate lights up")
+bag.menu = {} frames(1) check(cursor.has[0].look == "select", "it changes while there is a menu") bag.menu = nil frames(1) check(cursor.has[0].look == "focus", "and back")
+bag.r, bag.c = herb.r, herb.c frames(1) check(plates.has[gun.key].look == "plain" and plates.has[herb.key].look == "focus" and cursor.has[0].dir == 1, "and goes on to the next one")
+---- moving
+bag.r, bag.c = gun.r, gun.c frames(1)
+bag.move = { e = gun, key = gun.key, w = 3, h = 2, turned = false } bag.r, bag.c = 1, 1 frames(1)
+check(plates.has[gun.key].look == "move" and numbers.has[gun.key].showGuide == true and numbers.has[gun.key].moving == 1 and same(plates.has[gun.key].p, half(middle(1, 1, 3, 2))) and same(numbers.has[gun.key].p, half(middle(1, 1, 3, 2))), "plate and number travel with what is moved")
+check(cursor.has[2] and same(cursor.has[2].p, half(middle(1, 1, 3, 2))) and not cursor.has[0] and cursor.good ~= false, "and the cursor for moving goes with it")
+bag.good = false frames(1) check(cursor.good == false, "red where it does not fit") bag.good = nil
+bag.move.w, bag.move.h, bag.move.turned = 2, 3, true frames(1)
+check(plates.has[gun.key].dir == 1 and numbers.has[gun.key].dir == 1 and cursor.has[2].dir == 1 and gun.s.m[0x28] == 0 and same(plates.has[gun.key].p, half(middle(1, 1, 2, 3))), "they turn with it, and the thing itself stays as it was")
+local put = {} for k, v in pairs(gun) do put[k] = v end put.r, put.c, put.w, put.h, put.turned = 1, 1, 2, 3, true gun.s.m[0x28] = 1
+local wiped = calls.removeAll or 0
+bag.list, bag.move = { put, herb, bag.list[3] }, nil frames(1)
+check(plates.has[gun.key].look == "focus" and numbers.has[gun.key].showGuide == false and cursor.good == true and cursor.has[0] and not cursor.has[2] and (calls.removeAll or 0) == wiped, "it is put down")
+---- things that go away or are not the same
+bag.list = { put, bag.list[3] } frames(1)
+local left = 0 for _ in pairs(plates.has) do left = left + 1 end
+check(left == 2 and not numbers.has[herb.key] and plates.has[gun.key].look == "focus", "what is used up has no plate")
+local busy = calls.plate + calls["plate again"] + calls.number + calls["number again"] frames(50) check(calls.plate + calls["plate again"] + calls.number + calls["number again"] == busy, "nothing is told twice")
+put.ammo = 6 frames(1) check(calls["number again"] and calls.plate + calls["plate again"] + calls.number + calls["number again"] == busy + 2, "unless it changes")
+---- the drawn ones instead
+check(faces.flip() == "Drawn plates" and not faces.shown() and f.list[1].go.draw == false and f.list[3].go.draw == false, "R3 goes back to the drawn ones")
+frames(5) check(faces.flip() == "Original plates" and faces.shown() and f.list[2].go.draw == true, "and to these again")
+frames(300) check(not files["re4coop_models_try.json"].trying and faces.proven, "after a while they are taken as good")
+bag.on, bag.closed = false, env.C.n frames(10) check(alive == 0 and own(), "they are put away with the case, and those of player 1 are still there")
+bag.on = true
+for _ = 1, 200 do frames(1) if model.ready() then break end end
+check(model.ready() and faces.shown(), "from then on they come up with the case")
+---- when something goes wrong
+bag.on, bag.closed = false, env.C.n frames(10)
+local good = TYPES["chainsaw.AcItemSlotControlBehavior"].generate
+TYPES["chainsaw.AcItemSlotControlBehavior"].generate = function() error("made-up failure") end
+bag.on = true frames(400) check(model.ready() and not faces.usable() and not faces.shown() and own(), "if they do not work, the case stays with the drawn ones")
+TYPES["chainsaw.AcItemSlotControlBehavior"].generate = good
+files["re4coop_models_try.json"] = { build = model.BUILD, trying = "interfaces" } bag.on = false
+model = start() check(model.faces.off and not model.off, "if the game closed with them, only they are left out")
+bag.on = true frames(200) check(model.ready() and not model.faces.shown(), "and the case comes up without them") bag.on = false frames(10)
+model = start() check(not model.faces.off and not model.off, "they are tried again later")
+files["re4coop_models_try.json"] = { build = model.BUILD, trying = "interfaces", faces = 1 } model = start() model = start() check(model.faces.off and not model.off, "and twice is enough for them too")
 print("RESULT: the models of the case work")
