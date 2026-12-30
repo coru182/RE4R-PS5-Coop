@@ -191,16 +191,16 @@ function coop_menu(o)
         return out
     end
     local function button(k, x, y)              -- centred on that point; gives half its width
+        if k == "<>" then                       -- left and right
+            draw.filled_quad(x - 14, y, x - 4, y - 7, x - 4, y + 7, x - 14, y, WHITE)
+            draw.filled_quad(x + 14, y, x + 4, y - 7, x + 4, y + 7, x + 14, y, WHITE)
+            return 14
+        end
         if #k == 2 then                         -- L1, R1
             draw.filled_rect(x - 10, y - 12, 20, 24, 0xFF5C5C5C)
             draw.filled_circle(x - 10, y, 12, 0xFF5C5C5C) draw.filled_circle(x + 10, y, 12, 0xFF5C5C5C)
             write(k, x, y - 9, 17, WHITE, 0.5)
             return 22
-        end
-        if k == "<>" then
-            draw.filled_quad(x - 14, y, x - 4, y - 7, x - 4, y + 7, x - 14, y, WHITE)
-            draw.filled_quad(x + 14, y, x + 4, y - 7, x + 4, y + 7, x + 14, y, WHITE)
-            return 14
         end
         draw.filled_circle(x, y, 13, 0xFF383838)
         if k == "X" then
@@ -223,7 +223,13 @@ function coop_menu(o)
     local function board(p)
         local ax, ay, aw, ah = safe(o.area, p)
         if not ax then ax, ay, aw, ah = 0, 0, 1920, 1080 end
-        local w, h = min(1060, aw - 40), min(790, ah - 120)
+        local most = 0                          -- as tall as its longest page needs
+        for _, g in ipairs(pages()) do
+            local t = 0
+            for _, e in ipairs(g) do t = t + (e.head and HEAD or ROW) end
+            most = max(most, t)
+        end
+        local w, h = min(1060, aw - 40), min(max(most, 5 * ROW) + 316, ah - 120)
         local x, y = floor(ax + (aw - w) / 2), floor(ay + (ah - h) / 2)
         local list, chosen = here(), M.at[M.page]
         local right, low = x + w - 30, y + h
@@ -265,8 +271,11 @@ function coop_menu(o)
                 local ok = usable(e)
                 local on = i == chosen
                 if on then
-                    local n = 24
-                    for k = 0, n - 1 do draw.filled_rect(x + 22 + k * (w - 44) / n, at + 1, (w - 44) / n + 0.5, ROW - 4, floor(150 * (1 - k / n) + 14) << 24 | 0x9A9A9A) end
+                    local n = 24                -- it fades towards the value
+                    for k = 0, n - 1 do
+                        local a, b = floor(k * (w - 44) / n), floor((k + 1) * (w - 44) / n)
+                        draw.filled_rect(x + 22 + a, at + 1, b - a, ROW - 4, floor(150 * (1 - k / n) + 14) << 24 | 0x9A9A9A)
+                    end
                     draw.filled_rect(x + 22, at + 1, 3, ROW - 4, WHITE)
                 end
                 write(tr(e.label), x + 38, at + 9, 25, not ok and DARK or on and WHITE or SOFT)

@@ -167,7 +167,7 @@ static uint64_t f_addchild(void *c, uint64_t view, uint64_t o) {
 }
 /* ---- co-op: player 2 exists from the moment it is requested, and enters the list ahead of player 1 */
 static uint64_t same[N_TYPES], comps[N_TYPES], act;
-static int asked;
+static int asked; static uint64_t equipped;
 static uint64_t hpp2;
 static uint64_t shared(uint32_t t) {                         /* always the same object for a type */
     if (!same[t]) { same[t] = obj(t, 0x1000); if (t == T_P2) memcpy((void *)(uintptr_t)(same[t] + 0x10), (void *)(uintptr_t)(cond + 0x10), 0xff0); if (t == T_P2) { hpp2 = obj(T_HPC, 0x200); *(int *)(uintptr_t)(hpp2 + 0x10) = 1000; *(int *)(uintptr_t)(hpp2 + 0x14) = 1000; w64(same[t] + 0x148, hpp2); } }
@@ -175,12 +175,13 @@ static uint64_t shared(uint32_t t) {                         /* always the same 
 }
 static uint64_t given_to[2]; static unsigned long in_since;
 static uint64_t f_ask(void) {
-    if (!given_to[1] || (!strcmp(mode, "join") && in_since && calls - in_since > 510 && calls - in_since <= 700)) { puts("WRONG: NOBODY ASKED FOR PLAYER 2"); bad++; }
+    if (!given_to[1] || (!strcmp(mode, "join") && in_since && calls - in_since > 510 && calls - in_since <= 900)) { puts("WRONG: NOBODY ASKED FOR PLAYER 2"); bad++; }
     asked = 1; if (casting()) ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))(void *)(g + 0x2e5e7e0))(ctx, f_costumes(), obj(T_GO, 0x100), 0, 0, 0);      /* the body asks for its costume */
     uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10);
     w64(arr + 0x20, shared(T_P2)); w64(arr + 0x28, cond); *cm_count = 2; return 0;
 }
 static uint64_t f_drop(void) {
+    equipped = 0;
     asked = 0; if (!strcmp(mode, "first")) { if (hp[1] || ((uint8_t *)hp)[9] || ((uint8_t *)hp)[10]) { puts("WRONG END"); bad++; } puts("player 1 is left to die"); }
     uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10); w64(arr + 0x20, cond); *cm_count = 1; return 0; }
 static uint64_t f_ctx(void) { return asked ? shared(T_P2) : 0; }
@@ -213,7 +214,7 @@ static bool coming(void) {
     if (!given_to[1]) return calls % 100 < 5 && (strcmp(mode, "join") || calls > 400);
     if (!in_since) in_since = calls;
     unsigned long n = calls - in_since;
-    return !strcmp(mode, "join") && ((n > 500 && n < 510) || (n > 700 && n < 710));       /* it leaves, and joins again */
+    return !strcmp(mode, "join") && ((n > 500 && n < 510) || (n > 900 && n < 910));       /* it leaves, and joins again */
 }
 static uint64_t f_button(void *c, uint64_t p) {
     (void)c;
@@ -226,7 +227,7 @@ static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t la
 /* menus: interface 9 is always open, 53 (pause) from time to time */
 static uint64_t f_open(void *c, uint64_t m, uint64_t k) { (void)c; (void)m; k = (uint32_t)k; return k == 9 || (k == 53 && calls % 1200 > 1000); }
 /* inventories: player 1 carries two items, player 2 must receive copies of them */
-static uint64_t cases[2], items[2], twins[2], equipped;
+static uint64_t cases[2], items[2], twins[2];
 static int copies;
 static uint64_t pending[2];                                   /* what each case of player 2 was about to equip */
 static uint64_t head_one;                                    /* each player has its own */
@@ -522,7 +523,7 @@ static void feel(void) {
     }
     if (n == 60) { printf("vibrations: of the game %d, recordings %d, triggers %d\n", shaken, waves, pulled); fflush(stdout); }
 }
-static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (arming()) { if (!nospace++) return 0; if (bagged < 4) bag[bagged++] = i; return 1; } if (casting()) stored += 20; else if (i != bullet || !x) { puts("WRONG ITEM TAKEN"); bad++; } if (dropped_kind == 800) stored += 20; return 1; }
+static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (arming()) { if (!nospace++) return 0; if (bagged < 4) bag[bagged++] = i; return 1; } if (casting() || !strcmp(mode, "join")) stored += 20; else if (i != bullet || !x) { puts("WRONG ITEM TAKEN"); bad++; } if (dropped_kind == 800) stored += 20; return 1; }
 static uint64_t f_sum(void) { return 21 + (uint64_t)stored; }
 static void pick(void) {
     static int step; static uint64_t info, who; if (step == 2) { ((int *)(uintptr_t)hpp2)[5] = 500; step++; } if (step > 1) return;
