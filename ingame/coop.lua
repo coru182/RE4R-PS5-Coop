@@ -4031,7 +4031,15 @@ local function say(s) pane.logged = pane.logged + 1 if pane.logged <= 150 then l
 local note = json.load_file(pane.FILE)
 if type(note) ~= "table" or note.version ~= pane.VERSION or type(note.strikes) ~= "table" then note = { version = pane.VERSION, strikes = {} } end
 local function save() json.dump_file(pane.FILE, note) end
-if type(note.trying) == "string" then
+local LISTS = { [2] = "recipes", [3] = "parts" }         -- CommandMenuMode: what the panel of the options shows besides them
+pane.missed, pane.proven, pane.times = {}, {}, {}
+if type(note.list) == "string" then             -- it was showing one of its lists for the first time: that is the one to leave out
+    pane.skip = "list " .. note.list
+    note.strikes[pane.skip] = (note.strikes[pane.skip] or 0) + 1
+    note.list, note.trying = nil, nil
+    save()
+    log.info("@One of the original lists of the case is left out this time: the game closed while it was in use.")
+elseif type(note.trying) == "string" then
     local s = note.trying
     local one = not s:find(" ")
     if one then note.strikes[s] = (note.strikes[s] or 0) + 1 pane.skip = s end
@@ -4081,6 +4089,28 @@ local function noted()                          -- the note of those that have n
         save()
     end
 end
+function pane.can(m)                            -- 1: the options, 2: what can be made, 3: the parts
+    local s = "list " .. m
+    return m == 1 or pane.skip ~= s and (note.strikes[s] or 0) < 2 and (pane.missed[m] or 0) < 3
+end
+function pane.first(m)                          -- one of its lists is about to be shown
+    if m < 2 or pane.proven[m] or note.list == tostring(m) then return end
+    note.list, pane.listed = tostring(m), C.n
+    save()
+end
+function pane.seen(m)                           -- in every frame in which it is on the screen
+    pane.listed = C.n
+    if pane.proven[m] then return end
+    pane.times[m] = (pane.times[m] or 0) + 1
+    if pane.times[m] < 90 then return end
+    pane.proven[m], note.strikes["list " .. m], note.list = true, nil, nil
+    save()
+    say(LISTS[m] .. " of the game in use for player 2")
+end
+function pane.miss(m, e)                        -- that list is drawn here this time, and always after three; the options are not to blame
+    pane.missed[m] = (pane.missed[m] or 0) + 1
+    say(LISTS[m] .. ": " .. tostring(e))
+end
 -- The options of a thing do not hang on the screen like the others: they stand in the world, next to the thing, and look
 -- at the camera of player 1, which is where the game puts them. Here they are put again in every frame, for camera 2: by
 -- the thing, as small as the case, on the side where there is room, and never out of the half.
@@ -4092,7 +4122,11 @@ function stand.ready(t)
     local v, p = t.g:call("get_View"), node(t.b, PARAMS)
     if not v or v:call("get_ViewType") ~= 1 then error("it is not in the world", 0) end
     local bg, at, panel = p and node(p, 0x10), p and node(p, 0x18), node(t.b, MODE_PANEL)
-    local d = bg and bg:call("getData(chainsaw.gui.commandmenu.CommandMenuMode)", 1)
+    local function sizes(m)                     -- how wide it is, and how high without its lines
+        local o = bg:call("getData(chainsaw.gui.commandmenu.CommandMenuMode)", m)
+        return o and { o:read_float(0x14) + o:read_float(0x1C), o:read_float(0x18) }
+    end
+    local d = bg and sizes(1)
     t.root = panel and node(panel, 0x10)
     if not d or not at or not t.root or not node(t.b, PIECES) or not node(t.b, LINES) then error("it is not complete", 0) end      -- the game takes all of it for granted
     local flags = v:read_dword(FLAGS)
@@ -4101,12 +4135,18 @@ function stand.ready(t)
     t.t = hold(t.body:call("get_Transform"))
     t.size = t.t:call("get_LocalScale").x
     t.off = { at:read_float(0x40), at:read_float(0x44) }        -- from the middle of the cell at the corner of the thing
-    t.wide, t.high, t.line = d:read_float(0x14) + d:read_float(0x1C), d:read_float(0x18), bg:read_float(0x14)
+    t.wide, t.high, t.line = d[1], d[2], bg:read_float(0x14)
     say(string.format("options: %.4f of its size, %.4f %.4f from the thing, %.0f wide, %.0f high and %.0f more for each, flags %x", t.size, t.off[1], t.off[2], t.wide, t.high, t.line, flags & 0xFFFFFF))
     if not (t.size > 0.03 and t.size < 0.3) then t.size = 0.082 end                     -- as big as it is seen in the case of player 1
     if not (t.wide > 60 and t.wide < 1200) then t.wide = 360 end
     if not (t.line > 5 and t.line < 200) then t.line = 44 end
     if not (t.high >= 0 and t.high < 600) then t.high = 60 end
+    t.sizes = { { t.wide, t.high } }
+    for m in pairs(LISTS) do                    -- the lists are wider
+        local s = sizes(m) or t.sizes[1]
+        t.sizes[m] = s[1] > 60 and s[1] < 2400 and s[2] >= 0 and s[2] < 900 and s or { 700, 90 }
+    end
+    say(string.format("its lists: recipes %.0f wide and %.0f high, parts %.0f and %.0f", t.sizes[2][1], t.sizes[2][2], t.sizes[3][1], t.sizes[3][2]))
     if not (abs(t.off[1]) < 0.4 and abs(t.off[2]) < 0.4) then t.off = { 0.03, 0.02 } end
     t.stand = stand.step
     t.body:call("set_DrawSelf(System.Boolean)", false)
@@ -4114,6 +4154,11 @@ end
 function stand.place(t, tr, e, left)            -- where that would be on the screen, and what one of its points measures there
     local x, y, k = C.model.beside(tr, t.turned, t.size, e.r, left and e.c or e.c + e.w - 1, left and -t.off[1] or t.off[1], t.off[2])
     return x, y, k * t.size * POINT
+end
+function stand.use(t, m, lines, e)              -- what it shows from now on, how many lines, and by which thing
+    t.wide, t.high = t.sizes[m][1], t.sizes[m][2]
+    t.spot, t.lines, t.side = e, lines, stand.side(t, e)
+    return t.side
 end
 function stand.side(t, e)                       -- 0: to its right, 1: to its left, if only there it fits
     local x, _, u = stand.place(t, nil, e, false)
@@ -4124,7 +4169,7 @@ end
 function stand.step(t, wanted)                  -- they are seen from the moment in which they are full until they have gone away
     local on = wanted and C.model.ready() and t.spot ~= nil and (t.menu and C.n - t.came >= 2 or not t.menu and C.n - (t.left or -99) < 20) or false
     if t.body:call("get_DrawSelf") ~= on then t.body:call("set_DrawSelf(System.Boolean)", on) end
-    if not wanted or not t.spot then return end
+    if not wanted or not t.spot or not C.model.ready() then return end
     local x, y, u = stand.place(t, t.t, t.spot, t.side == 1)
     local dx = t.side == 1 and max(0, LEFT - (x - t.wide * u)) or -max(0, x + t.wide * u - RIGHT)
     local dy = -max(0, y + (t.high + t.line * t.lines) * u - LOW)
@@ -4215,6 +4260,7 @@ local function attend(k, t)
     elseif phase == 6 and (t.shown or 0) > 10 then good(k) end
 end
 function pane.step()                            -- every frame
+    if note.list and C.n - (pane.listed or 0) > 90 then note.list = nil save() end
     if twin.state ~= "on" then
         for k in pairs(pane.list) do drop(k) end
         if pane.note and not C.bag.on then noted() end
@@ -4264,6 +4310,7 @@ function pane.report()
         local t, s = pane.list[k], tostring(k)
         out[#out + 1] = string.format("%s %s, opened %d times", NAMES[k], pane.skip == s and "left out this time" or (note.strikes[s] or 0) >= 2 and "left out" or (pane.fails[k] or 0) >= 3 and "failed" or not t and "not made" or not t.b and "waiting" or t.phase == 2 and "on" or "off", t and t.opens or 0)
     end
+    for m, n in pairs(LISTS) do out[#out + 1] = string.format("list of %s %s", n, not pane.can(m) and "left out" or pane.proven[m] and "on" or pane.times[m] and "seen" or "not used") end
     return table.concat(out, "; ")
 end
 end)()
@@ -5489,6 +5536,7 @@ function bag.close(why)
     if bag.n <= 12 then say("closed, " .. why) end
 end
 function bag.step()
+    if bag.humming and not (bag.on and bag.recipes and bag.recipes.since) then bag.hum(false) end
     if bag.hand then local ok, e = pcall(bag.take) if not ok then bag.hand = nil say("equip: " .. tostring(e)) end end
     if bag.on then
         local hp = C.two.hp and C.two.hp:call("get_CurrentHitPoint")
@@ -5503,7 +5551,7 @@ end
 ---- what can be done
 local function hint(s) bag.hint, bag.hint_t = s, os.clock() + 2 end
 local SOUNDS = { yes = 0x536a8a26, back = 0x68bc365, hold = 0x5185729b, slide = 0xb1642c09, equip = 0xa855669a, off = 0x1b6aa7b2, no = 0x46934523, bad = 0xd35bf328, put = 0x788e0080, join = 0xdfd5b77b,
-    m_open = 0xef5d99d0, m_close = 0x5d95fcc3, m_move = 0x37fc9a21, m_page = 0x39d3f28b, m_ok = 0x54f4d19b, m_no = 0xe69c3db7 }       -- GuiSoundType: its case and, for our menu, its options
+    making = 0x7f2dbc18, made = 0x2b60b77c, m_open = 0xef5d99d0, m_close = 0x5d95fcc3, m_move = 0x37fc9a21, m_page = 0x39d3f28b, m_ok = 0x54f4d19b, m_no = 0xe69c3db7 }       -- GuiSoundType: its case and, for our menu, its options
 local function sound(k)                         -- the ones the game has for its case
     if (bag.mutes or 0) >= 2 then return end
     local ok, e = pcall(function()
@@ -5514,6 +5562,13 @@ local function sound(k)                         -- the ones the game has for its
     if not ok then bag.mutes = (bag.mutes or 0) + 1 say("sound " .. k .. ": " .. tostring(e)) end
 end
 bag.sound = sound
+local function hum(on)                          -- the one of holding to make something goes on until it is told to stop
+    if (bag.humming or false) == on then return end
+    bag.humming = on
+    if on then return sound("making") end
+    pcall(function() node(single("chainsaw.GuiSoundManager"), 0x18):call("stopTriggered(System.UInt32, System.UInt32)", SOUNDS.making, 0) end)
+end
+bag.hum = hum
 local function quiet(f)                         -- what the game does with it must not shake controller 1, and what it shows is for player 2
     local ok, r
     local function go() ok, r = pcall(f) end
@@ -5626,7 +5681,7 @@ local function learned(e)                       -- the recipes the game would li
     d:call(".ctor(chainsaw.ContextID, System.Guid, chainsaw.ItemID, chainsaw.CsInventoryController, chainsaw.UniqueInventoryController)", bag.case:call("getOwnerContextID()"), guid(e.q1, e.q2), e.id, bag.case, keys_of())
     local out = objects(node(d, 0x30))
     for i, r in ipairs(out) do out[i] = r:add_ref() end
-    return out
+    return out, d
 end
 local function every(e)                         -- if that does not work: all that need it
     local list, out = single("chainsaw.CraftManager"):call("getCraftableRecipeList(chainsaw.ItemID)", e.id), {}
@@ -5635,17 +5690,17 @@ local function every(e)                         -- if that does not work: all th
 end
 local function recipes(e)                       -- what can be made with it
     local out = { e = e, i = 1 }
-    local ok, list = pcall(learned, e)
+    local ok, list, info = pcall(learned, e)
     if not ok then
         bag.unread = (bag.unread or 0) + 1
         if bag.unread <= 3 then say("recipes of the game: " .. tostring(list)) end
         list = every(e)
-    end
-    for _, r in ipairs(list) do
+    else out.info = info end                    -- what the list of the game is made with
+    for k, r in ipairs(list) do
         local res = bag.case:call("getCraftResultCount(chainsaw.ItemCraftRecipe)", r)
         local need = r:call("get_RequiredItems")
-        if res and need and #out < 8 then
-            local x = { r = r, id = res:read_dword(0x10), n = max(1, res:read_dword(0x14)), need = {}, ok = true, time = max(0, min(1.5, r:call("get_CraftTime") or 0)) }
+        if res and need and #out < 12 then
+            local x = { k = k - 1, r = r, id = res:read_dword(0x10), n = max(1, res:read_dword(0x14)), need = {}, ok = true, time = max(0, min(1.5, r:call("get_CraftTime") or 0)) }
             local all = {}
             for _, m in ipairs(need:get_elements()) do       -- an array
                 all[m:call("get_ItemID")] = (all[m:call("get_ItemID")] or 0) + max(1, m:call("get_RequiredNum") or 1)
@@ -5680,7 +5735,9 @@ local function craft(x, e)
     say(string.format("%s item %d (%s), %d%s", r and "made" or "did not make", x.id, name(x.id), n, ok and "" or ", by hand"))
     if not r then sound("bad") return hint(C.tr("No room in the case", "No hay lugar en el maletín")) end
     C.found = true
+    sound("made")
     hint(name(x.id) .. " +" .. n)
+    return true
 end
 ---- parts of a gun: a list of what goes with it, and choosing one puts it on or takes it off
 local PART = 3                                  -- ItemType
@@ -5693,9 +5750,9 @@ local function fittings(e)
     local out = { e = e, i = 1 }
     for _, k in ipairs(ids(bag.body:call((mine and "getPartsEquippableIDList" or "getEquippablePartsIDList") .. "(System.Guid)", guid(e.q1, e.q2)))) do
         local o = find(k)
-        if o and #out < 8 then
+        if o and #out < 12 then
             local part, gun = mine and e or o, mine and o or e
-            out[#out + 1] = { o = o, part = part, gun = gun, on = on_gun(part) == gun.key }
+            out[#out + 1] = { k = #out, o = o, part = part, gun = gun, on = on_gun(part) == gun.key }
         end
     end
     say(string.format("parts for item %d: %d", e.id, #out))
@@ -5983,13 +6040,14 @@ function bag.input(b, down, x, y, rx, ry)
     end
     if bag.parts then
         local l = bag.parts
+        if l.done then return end               -- it closes by itself, once it has been seen
         choose(l, dy)
         if yes then
             fit(l[l.i])
             bag.read()
             local e = find(l.e.key)
             local after = e and fittings(e) or {}
-            after.i = min(l.i, #after)
+            after.i, after.done = min(l.i, #after), C.n
             bag.parts = #after > 0 and after or nil
         elseif no then bag.parts = nil back_to(l, PARTS) end
         return
@@ -6000,14 +6058,16 @@ function bag.input(b, down, x, y, rx, ry)
         local p = l[l.i]
         if yes then l.since = now end
         if l.since and b & X == 0 then l.since = nil end
+        hum(l.since ~= nil and p.ok and p.time > 0)
         if l.since and (not p.ok or now - l.since >= p.time) then           -- held as long as the game wants
             l.since = nil
-            craft(p, l.e)
+            local had = {}
+            for _, e in ipairs(bag.list) do had[e.key] = e.n end
+            local made = craft(p, l.e)
             bag.read()
-            local e = find(l.e.key)             -- it may have been used up
-            local after = e and recipes(e) or {}
-            after.i = min(l.i, #after)
-            bag.recipes = #after > 0 and after or nil
+            if not made then return end
+            bag.recipes = nil                   -- and the cursor goes to what was made, as in the original
+            for _, e in ipairs(bag.list) do if e.id == p.id and e.n > (had[e.key] or 0) then bag.r, bag.c = e.r, e.c break end end
         elseif no then bag.recipes = nil back_to(l, CRAFT) end
         return
     end
@@ -6057,10 +6117,12 @@ local function caption(b)                       -- only what a thing is: the mon
     if m then m:call("set_Visible(System.Boolean)", true) end
     b:call("setMode(chainsaw.AcHudGuiBehavior.ModeState)", 0)
 end
+local HOLD = 0x28                               -- GeneralGuideGuiBehavior.OpenParam.HoldValue, of 100
 local function guide_of(kind)
     return function(b)
         local p = b:get_field("_OpenParam")
         p:write_dword(0x10, kind)
+        p:write_float(HOLD, 0)
         b:call("setup(chainsaw.GeneralGuideGuiBehavior.OpenParam)", p)
     end
 end
@@ -6100,42 +6162,136 @@ local function line_of(b, m)                    -- the option that is chosen. No
     g:write_dword(M_BEFORE, was) g:write_dword(M_SLOT, to)
     l[to + 1]:call("focus()")
 end
-local function choices(m)                       -- the options of a thing; without them it waits out of sight
+local function drawn(b, t, e, list)             -- the options of a thing, by the thing
+    local d, p = sdk.create_instance(CHOICES):add_ref(), sdk.create_instance(MENU):add_ref()
+    d:call(".ctor()") p:call(".ctor()")
+    for _, o in ipairs(list) do d:call("Add(chainsaw.ItemCommandType, System.Boolean)", o[4], o[3] and true or false) end
+    if b:read_dword(M_MODE) ~= 0 then b:call(MODE, 0) end
+    p:write_dword(0x10, 1) p:write_dword(0x14, C.pane.stand.use(t, 1, #list, e))
+    p:set_field("Item", e.item) p:set_field("Menu", d)
+    b:get_field("_ItemCommandMenuGui"):write_dword(M_SLOT, NONE)         -- so that nothing sounds
+    b:call("drawMenu(" .. MENU .. ")", p)
+    if not t.turned then
+        local q
+        t.turned, q = C.model.turned(t.t)
+        say(string.format("the options look at the camera turned %.3f %.3f %.3f %.3f", q[1], q[2], q[3], q[4]))
+    end
+    t.of, t.paper = e.key, p
+end
+-- The same panel has two lists: what can be made with a thing, and the parts that go with it. They are filled as the game
+-- does it, and the one that is chosen is told as if none had been before: otherwise controller 1 vibrates.
+local LIST_OF = { [2] = "_CraftListGui", [3] = "_PartsListGui" }
+local ROWS, ROW_COUNT, SEEN_ROWS, SCROLL = 0x1D0, 0x1D8, 0x18, 0x28         -- of via.gui.ScrollList: its lines, how many; VisibleSlotNum and _ScrollList of both lists
+local PARTS_OF, PART_OF = "chainsaw.gui.commandmenu.PartsListGui.", "System.Collections.Generic.List`1<chainsaw.gui.commandmenu.PartsListGui.SetupInfo>"
+local function listed(b, t, m, k)
+    local g = b:get_field(LIST_OF[k])
+    local s = g and node(g, SCROLL)
+    if not s or s:read_qword(ROWS) == 0 or s:read_dword(ROW_COUNT) == 0 then error("it has no lines", 0) end
+    if t.of ~= m.e.key then drawn(b, t, m.e, { { "", nil, true, LOOK } }) end               -- where it goes comes from there
+    local p
+    if k == 2 then
+        p = sdk.create_instance("chainsaw.gui.commandmenu.CraftListGui.SetupParam"):add_ref()
+        p:call(".ctor()")
+        p:set_field("DrawInfo", m.info)
+        b:call("setupCraftList(chainsaw.gui.commandmenu.CraftListGui.SetupParam)", p)
+    else
+        local l = sdk.create_instance(PART_OF):add_ref()
+        l:call(".ctor()")
+        for _, x in ipairs(m) do
+            local i = sdk.create_instance(PARTS_OF .. "SetupInfo"):add_ref()
+            i:call(".ctor()")
+            i:write_qword(0x10, x.o.q1) i:write_qword(0x18, x.o.q2) i:write_dword(0x20, x.o.id) i:write_byte(0x24, x.on and 1 or 0)
+            l:call("Add(" .. PARTS_OF .. "SetupInfo)", i)
+        end
+        p = sdk.create_instance(PARTS_OF .. "SetupParam"):add_ref()
+        p:call(".ctor()")
+        p:set_field("Infos", l)
+        g:call("setup(" .. PARTS_OF .. "SetupParam)", p)
+    end
+    local n, was = g:read_dword(SEEN_ROWS), b:read_dword(M_MODE)
+    if n < 1 or n > 12 then error(string.format("it has %d lines for %d", n, #m), 0) end
+    if was == k and n ~= t.lines then b:call(MODE, 0) was = 0 end           -- as tall as it has to be
+    local side = C.pane.stand.use(t, k, n, m.e)
+    if was ~= k then
+        b:get_field("_ModeSwitchPanelGui"):call("setStatePattern(System.UInt32)", side)
+        b:call(MODE, k)
+        t.came = C.n
+    end
+    t.sheet, t.rate = p, nil
+    if not t["told" .. k] then t["told" .. k] = true say(string.format("the list %d of the game has %d lines, %d of them seen, side %d", k, #m, n, side)) end
+end
+local function row_of(b, m, k)
+    local g, to = b:get_field(LIST_OF[k]), m[m.i].k
+    if g:read_dword(M_SLOT) == to then return end
+    g:write_dword(M_SLOT, NONE)
+    g:call("selectSlot(System.Int32)", to)
+end
+local function choices(m, k)                    -- the options of a thing, or the list that one of them opens; without them it waits out of sight
     return function(b, first, t)
-        if first then t.menu, t.left = nil, nil end
+        if first then t.menu, t.left, t.of = nil, nil, nil end
+        if m and k > 1 then
+            C.pane.first(k)
+            local ok, e = pcall(function()
+                if t.menu ~= m then listed(b, t, m, k) end
+                row_of(b, m, k)
+            end)
+            if ok then t.menu, t.idle = m, nil return end
+            C.pane.miss(k, e)
+            m.bad, m = true, nil
+        end
         if not m then
             if t.menu then t.menu, t.left = nil, C.n end
             t.idle = true
             return b:call(MODE, 0)
         end
         if t.menu ~= m then
-            local d, p = sdk.create_instance(CHOICES):add_ref(), sdk.create_instance(MENU):add_ref()
-            d:call(".ctor()") p:call(".ctor()")
-            for _, o in ipairs(m) do d:call("Add(chainsaw.ItemCommandType, System.Boolean)", o[4], o[3] and true or false) end
-            if b:read_dword(M_MODE) ~= 0 then b:call(MODE, 0) end
-            t.spot, t.lines, t.side = m.e, #m, C.pane.stand.side(t, m.e)
-            p:write_dword(0x10, 1) p:write_dword(0x14, t.side)
-            p:set_field("Item", m.e.item) p:set_field("Menu", d)
-            b:get_field("_ItemCommandMenuGui"):write_dword(M_SLOT, NONE)         -- so that nothing sounds
-            b:call("drawMenu(" .. MENU .. ")", p)
-            if not t.turned then
-                local q
-                t.turned, q = C.model.turned(t.t)
-                say(string.format("the options look at the camera turned %.3f %.3f %.3f %.3f", q[1], q[2], q[3], q[4]))
-            end
-            t.menu, t.idle, t.paper, t.came = m, nil, p, C.n
+            drawn(b, t, m.e, m)
+            t.menu, t.idle, t.came = m, nil, C.n
         end
         line_of(b, m)
+    end
+end
+local function shown()                          -- what that panel has to show now, and in which of its ways
+    local m, k = bag.menu or bag.recipes or bag.parts, bag.menu and 1 or bag.recipes and 2 or 3
+    if not m or m.bad or not C.pane.can(k) or k == 2 and not m.info then return nil, 0 end
+    return m, k
+end
+local GENERATE = "generateItem(chainsaw.ItemID, System.Int32, System.Int32, chainsaw.ItemID, System.Int32, System.Boolean)"
+local function sample(id)                       -- what a recipe gives, as a thing that can be described
+    bag.samples = bag.samples or {}
+    if bag.samples[id] == nil then
+        local ok, o = pcall(function() return sdk.find_type_definition("chainsaw.ChainsawGuiUtil"):get_method(GENERATE):call(nil, id, 1, -1, -1, 0, false) end)
+        bag.samples[id] = ok and o and o:add_ref() or false
+        if not bag.samples[id] then say(string.format("no description for item %d: %s", id, tostring(o))) end
+    end
+    return bag.samples[id] or nil
+end
+local function gauge(m)                         -- how much is left to hold: on the line of the list and on its button
+    local rate = m.since and m[m.i].time > 0 and min(1, (os.clock() - m.since) / m[m.i].time) or 0
+    if rate == (m.rate or 0) then return end
+    m.rate = rate
+    local t, g = C.pane.list[22], C.pane.list[51]
+    if t and t.menu == m then t.b:call("setCraftGauge(System.Single)", rate) end
+    if g and g.b and C.pane.up(51) then
+        local p = g.b:get_field("_OpenParam")
+        p:write_float(HOLD, rate * 100)
+        g.b:call("applyHoldValue(chainsaw.GeneralGuideGuiBehavior.OpenParam)", p)
     end
 end
 local function around()
     local p, w, e, kind = C.pane, bag.wheel, bag.move and bag.move.e or under(), bag.move and 24 or 18
     for _, k in ipairs(SUBS) do if bag[k] then kind = GUIDE[k] or nil break end end
-    p.show(23, e and e.key or "", caption, function(b) b:call("updateCaption(chainsaw.Item)", e and e.item or nil) end)
+    local l = bag.recipes
+    local item, key = e and e.item or nil, e and e.key or ""
+    if l and not bag.menu and sample(l[l.i].id) then item, key = sample(l[l.i].id), "made " .. l[l.i].id end        -- in that list, what would be made
+    p.show(23, key, caption, function(b) b:call("updateCaption(chainsaw.Item)", item) end)
     if kind then local f = guide_of(kind) p.show(51, kind, f, f) end
-    local m = bag.menu
+    local m, k = shown()
     if m then m.sign = m.sign or C.n end
-    p.show(22, m and m.sign .. " " .. m.i or "", function(b) b:call("setup()") b:write_dword(M_STEP, 1) end, choices(m))
+    p.show(22, m and k .. " " .. m.sign .. " " .. m.i or "", function(b) b:call("setup()") b:write_dword(M_STEP, 1) end, choices(m, k))
+    if m and k > 1 and p.up(22) then p.seen(k) end
+    if l and not bag.menu then try("holding", gauge, l) end
+    if bag.parts and bag.parts.done and C.n - bag.parts.done > 30 then bag.parts = nil end
     if not w then return end
     local on = p.show(99, string.format("%d %d %d", w.way, w.k, w.v or 0), function(b) b:call("setup(chainsaw.WeaponShortcutRegistGuiBehavior.OpenParam)", nil) b:write_dword(R_STEP, 1) end, places(w))
     if w.done then
@@ -6255,7 +6411,7 @@ local function list_box(title, n, row, mid, f)  -- a list over the case, with on
 end
 local function over(real, spot)                 -- the options of a thing and what they open
     local mid = real and 432 or 540
-    if bag.menu and C.pane.up(22) then return end
+    if shown() and C.pane.up(22) then return end
     if bag.menu then
         local a, w, h = bag.menu, 170, 12 + #bag.menu * 38
         imgui.push_font_size(22)
@@ -6412,9 +6568,10 @@ function bag.draw()
     elseif not sel and not faces then if real then frame(bag.r, bag.c, 1, 1, 0x20FFFFFF, WHITE) else draw.outline_rect(gx + bag.c * s + 1, gy + bag.r * s + 1, s - 1, s - 1, WHITE) end end
     local e, y = m and m.e or sel, real and 764 or gy + gh + 72
     if e and not C.pane.up(23) then
-        imgui.push_font_size(26) centered(name(e.id), 1440, y) imgui.pop_font_size()
+        local id = bag.recipes and bag.recipes[bag.recipes.i].id or e.id         -- in that list, what would be made
+        imgui.push_font_size(26) centered(name(id), 1440, y) imgui.pop_font_size()
         imgui.push_font_size(19)
-        for i, l in ipairs(lines(text_of(e.id, "getCaptionMsgID"), 620)) do if i <= (real and 3 or 5) then draw.text(l, 1440 - width(l) / 2, y + 17 + i * 25, 0xFFC0C0C0) end end
+        for i, l in ipairs(lines(text_of(id, "getCaptionMsgID"), 620)) do if i <= (real and 3 or 5) then draw.text(l, 1440 - width(l) / 2, y + 17 + i * 25, 0xFFC0C0C0) end end
         imgui.pop_font_size()
     end
     if bag.hint and os.clock() < bag.hint_t then

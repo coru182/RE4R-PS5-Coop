@@ -44,7 +44,7 @@ local function start(more)
         b.m[0x8C], b.m[0xB0], b.m[0x7C] = 6, control.a, 45
         local root = obj("via.gui.Panel", { get_Position = function(o) return o.p or { x = 0, y = 0, z = 0 } end, set_Position = function(o, v) o.p = v end, get_PlayState = "COMMAND" })
         if k == 22 then
-            local far, bg, all, switch = obj("params", {}), obj("params", { getData = function(_, mode) assert(mode == 1) local d = obj("params", {}) d.m[0x14], d.m[0x18], d.m[0x1C] = 300, 60, 20 return d end }), obj("params", {}), obj("panel", {})
+            local far, bg, all, switch = obj("params", {}), obj("params", { getData = function(_, mode) if mode == 3 then return nil end local d = obj("params", {}) d.m[0x14], d.m[0x18], d.m[0x1C] = mode == 2 and 560 or 300, mode == 2 and 90 or 60, 20 return d end }), obj("params", {}), obj("panel", {})
             far.m[0x40], far.m[0x44], bg.m[0x14], switch.m[0x10] = 0.03, 0.02, 44, root.a
             all.m[0x10], all.m[0x18], b.m[0x200], b.m[0x210], b.m[0x208], b.m[0x218] = bg.a, far.a, all.a, switch.a, switch.a, not W.bare and switch.a or 0
         end
@@ -68,7 +68,7 @@ local function start(more)
         json = { load_file = function() return file and load("return " .. file)() end, dump_file = function(_, t)
             writes = writes + 1
             local s = {} for k, v in pairs(t.strikes) do s[#s + 1] = string.format("[%q] = %d", k, v) end
-            file = string.format("{ version = %d, trying = %s, careful = %s, strikes = { %s } }", t.version, t.trying and string.format("%q", t.trying) or "nil", tostring(t.careful), table.concat(s, ", "))
+            file = string.format("{ version = %d, trying = %s, list = %s, careful = %s, strikes = { %s } }", t.version, t.trying and string.format("%q", t.trying) or "nil", t.list and string.format("%q", t.list) or "nil", tostring(t.careful), table.concat(s, ", "))
         end },
         log = { info = function(s) logs[#logs + 1] = s end },
         sdk = { find_type_definition = function() return { get_method = function() return { call = function(_, _, go) go.dead = true W.gone = W.gone + 1 end } end } end } }, { __index = _G })
@@ -86,6 +86,7 @@ local function start(more)
     return W
 end
 local function trying() return file and file:match('trying = "([^"]*)"') end
+local function listing() return file and file:match('list = "([^"]*)"') end
 ---- the first time
 local w = start()
 local said = {}
@@ -109,8 +110,9 @@ local function menu(m)                          -- told as the case does it
     return w.pane.show(22, m and m.sign or "", function() end, function(b, first, t)
         if first then t.menu, t.left = nil, nil end
         if not m then if t.menu then t.menu, t.left = nil, w.C.n end t.idle = true return end
-        if t.menu ~= m then t.spot, t.lines, t.side = m.e, m.n, w.pane.stand.side(t, m.e) t.menu, t.idle, t.came = m, nil, w.C.n end
-    end)
+        if m.k then w.pane.first(m.k) end
+        if t.menu ~= m then w.pane.stand.use(t, m.k or 1, m.n, m.e) t.menu, t.idle, t.came = m, nil, w.C.n end
+    end), m and m.k and w.pane.up(22) and w.pane.seen(m.k)
 end
 local function with(m, n) w.frame(n, function() ask(23, "b") ask(51) menu(m) end) return w[22].root.p or { x = 0, y = 0 } end
 local function at(r, c, wide, n) return { sign = r .. " " .. c, n = n or 4, e = { r = r, c = c, w = wide or 1, h = 1 } } end
@@ -118,12 +120,23 @@ with(nil, 40) check(w.pane.up(22) and w[22].b.m[0x8C] == 2 and w[22].body.dark a
 check(w[22].view.m[0x1D1] == 0x44045, "without a camera of their own")
 local m = at(1, 2, 2)
 with(m, 1) check(w[22].body.dark, "not seen until they are full")
+local before
 local p = with(m, 4) check(not w[22].body.dark and w.stood >= 3 and w.pane.list[22].side == 0 and p.x == 0 and p.y == 0, "and then to the right of the thing")
 with(at(1, 9, 2), 4) p = w[22].root.p or p check(w.pane.list[22].side == 1 and p.x == 0, "to its left where there is no room")
 p = with(at(8, 2), 4) check(math.abs(250 + 400 - 18 + p.y * 0.9 + (60 + 4 * 44) * 0.9 - 776) < 1 and p.x == 0, string.format("and never over what is written under the case: moved %.0f", p.y))
-w.pane.list[22].wide = 800 p = with(at(2, 8, 4), 4) check(w.pane.list[22].side == 0 and math.abs(1190 + 11 * 50 + 27 + (p.x + 800) * 0.9 - 1908) < 1, string.format("what fits on neither side is moved: %.0f", p.x)) w.pane.list[22].wide = 320
+w.pane.list[22].sizes[1][1] = 800 p = with(at(2, 8, 4), 4) check(w.pane.list[22].side == 0 and math.abs(1190 + 11 * 50 + 27 + (p.x + 800) * 0.9 - 1908) < 1, string.format("what fits on neither side is moved: %.0f", p.x)) w.pane.list[22].sizes[1][1] = 320
 with(m, 1) with(nil, 10) check(not w[22].body.dark, "it has time to go away") with(nil, 15) check(w[22].body.dark, "and then it is not there")
 check(not w.pane.good[22], "not proven yet") with(m, 120) check(w.pane.good[22] and trying() == "23 51 22 99", "seen working")
+---- the lists that some of them open, on the same panel
+local function list(k, r, c, n) local l = at(r, c, 1, n) l.k, l.sign = k, k .. " " .. l.sign return l end
+check(w.pane.list[22].sizes[2][1] == 580 and w.pane.list[22].sizes[3][1] == 320, "as wide as each of them is; as the options if the game does not say")
+p = with(list(2, 1, 3, 5), 5) check(w.pane.list[22].wide == 580 and w.pane.list[22].high == 90 and w.pane.list[22].side == 0 and listing() == "2" and trying() == "23 51 22 99", "what can be made has a note of its own")
+p = with(list(2, 7, 9, 6), 5) check(w.pane.list[22].side == 1 and math.abs(250 + 350 - 18 + p.y * 0.9 + (90 + 6 * 44) * 0.9 - 776) < 1, string.format("it is placed with its own size: moved %.0f", p.y))
+with(list(2, 7, 9, 6), 40) check(listing() == "2" and not w.pane.proven[2], "(not proven yet)") with(m, 100) check(not listing(), "the note goes away when it has been closed")
+with(list(2, 7, 9, 6), 50) check(w.pane.proven[2] and not listing(), "and when it has been seen for a while") before = writes with(list(2, 1, 3, 5), 20) check(writes == before, "it is not written again")
+with(list(3, 1, 3, 2), 20) check(listing() == "3" and w.pane.list[22].high == 60, "the parts have another one")
+check(w.pane.report():find("list of recipes on", 1, true) and w.pane.report():find("list of parts seen", 1, true), "report: " .. w.pane.report():match("list of.*"))
+with(m, 100)
 w.model = false with(m, 2) check(w[22].body.dark, "never without the case") w.model = nil with(m, 5) check(not w[22].body.dark, "back with it")
 w.frame(60, function() ask(23, "b") ask(51) places() end)
 local t = w.pane.list[99]
@@ -134,7 +147,7 @@ w.frame(20, function() ask(23, "b") ask(51) end) check(w[99].b.closes == 1 and w
 with(m, 20) check(not w[22].body.dark, "(open once more)")
 w.C.bag.on, w.C.bag.closed = false, w.n w.frame(2) check(w[22].body.dark, "they go at once with the case")
 w.frame(30) check(w[22].b.m[0x8C] == 6 and w[23].b.m[0x8C] == 6 and w[51].b.closes >= 1 and not w.pane.up(23), "all of them close with the case")
-local before, times = writes, { w[23].b.opens, w[99].b.opens }
+local times before, times = writes, { w[23].b.opens, w[99].b.opens }
 w.C.bag.on = true w.frame(30, function() ask(23) ask(51) end) check(w[23].b.opens == times[1] + 1 and writes == before and #w.made == 4, "the second time they are there at once, without notes")
 w.frame(1, function() ask(23) ask(51) places() end) check(w[99].b.opens == times[2] + 1, "also the D-pad")
 w.pane.hidden = true w.frame(20, function() ask(23) end) check(w[23].b.m[0x8C] == 6 and not w.pane.up(23), "R3 puts them away") w.pane.hidden = nil
@@ -159,6 +172,15 @@ w = start { crash = 51 } w.C.bag.on = true w.frame(400, function() ask(23) ask(5
 w = start() w.C.bag.on = true w.frame(520, function() ask(23) ask(51) menu(m) places() end) w.C.bag.on, w.C.bag.closed = false, w.n w.frame(100)
 w = start() w.C.bag.on = true w.frame(520, function() ask(23) ask(51) menu(m) places() end)
 check(not w[51] and w.pane.up(23) and w.pane.up(99) and w.pane.report():find("buttons left out,"), "after two times, for good: " .. w.pane.report())
+---- it closes with one of the lists on the screen
+file = nil
+local function crash(k) w = start() w.C.bag.on = true w.frame(200, function() ask(23) ask(51) menu(m) end) w.frame(20, function() ask(23) ask(51) menu(at(1, 2)) end) check(w.pane.can(2) and w.pane.can(3), "(both lists can be used)") w.frame(10, function() ask(23) ask(51) menu(list(k, 1, 3, 5)) end) end
+crash(3) check(listing() == "3" and trying() == "23 51 22 99", "(it closed with the parts)")
+w = start() check(not listing() and not trying() and logs[#logs]:find("original lists") and not w.pane.can(3) and w.pane.can(2) and w.pane.can(1), "that list is left out this time, and nothing else: " .. logs[#logs])
+w.C.bag.on = true w.frame(60, function() ask(23) ask(51) menu(m) end) check(table.concat(w.made, " ") == "23 51 22 99", "the panels are made as always")
+w.C.bag.on, w.C.bag.closed = false, w.n w.frame(100)
+crash(3) w = start() check(not w.pane.can(3), "(and again)") w = start() check(not w.pane.can(3) and w.pane.can(2), "after two times, for good")
+w.pane.miss(2, "made up") w.pane.miss(2, "made up") check(w.pane.can(2), "an error in one of them: it is tried again") w.pane.miss(2, "made up") check(not w.pane.can(2) and w.pane.can(1), "three times, and it is drawn here; the options stay")
 ---- errors of the game do not close anything
 file = nil
 for _, k in ipairs { "flat", "bare" } do
