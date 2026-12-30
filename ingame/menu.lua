@@ -268,8 +268,8 @@ function coop_menu(o)
                 write(s, x + 30, at + 15, 18, GREY)
                 draw.filled_rect(x + 42 + wide(s, 18), at + 25, right - x - 42 - wide(s, 18), 1, LINE)
             else
-                local ok = usable(e)
-                local on = i == chosen
+                local ok, on = usable(e), i == chosen
+                local ink = on and (ok and WHITE or GREY) or ok and SOFT or DARK     -- one that cannot be used now is darker
                 if on then
                     local n = 24                -- it fades towards the value
                     for k = 0, n - 1 do
@@ -278,7 +278,7 @@ function coop_menu(o)
                     end
                     draw.filled_rect(x + 22, at + 1, 3, ROW - 4, WHITE)
                 end
-                write(tr(e.label), x + 38, at + 9, 25, not ok and DARK or on and WHITE or SOFT)
+                write(tr(e.label), x + 38, at + 9, 25, ink)
                 local v = value(e)
                 if v ~= "" then
                     local turns = on and ok
@@ -286,7 +286,7 @@ function coop_menu(o)
                         arrow(right - 12, at + 22, 1, WHITE)
                         arrow(right - 40 - wide(v, 25), at + 22, -1, WHITE)
                     end
-                    write(v, right - 26, at + 9, 25, not ok and DARK or on and WHITE or SOFT, 1)
+                    write(v, right - 26, at + 9, 25, ink, 1)
                 end
             end
             at = at + size

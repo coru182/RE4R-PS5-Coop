@@ -59,7 +59,7 @@ local STATIC = {
     ["via.UserService.getNativeUserId(via.UserIndex)"] = function(n) return 1000 + n end,
     ["via.simplewwise.Driver.setListenerPosition(System.UInt32, via.Transform, System.Boolean, System.Boolean, via.vec3)"] = function(n, t, y, z, p) assert(t.type == "via.Transform" and y == false and z == true) heard[#heard + 1] = { n, p } end,
 }
-local C = { n = 100, play = true, two = {}, one = {}, shots = 0, p1 = obj("context", { get_HitPoint = obj("hp") }), p2 = obj("context"), pad = obj("pad", { get_UserIndex = 1 }), pad1 = obj("pad", { get_UserIndex = 0 }), body1 = body1.a, body = body2.a, gear = gear2.a, eye = v3(12, 1.5, -1), fwd = v3(0, 0, 1) }
+local C = { set = { speaker = true, vibration = true, triggers = true }, n = 100, play = true, two = {}, one = {}, shots = 0, p1 = obj("context", { get_HitPoint = obj("hp") }), p2 = obj("context"), pad = obj("pad", { get_UserIndex = 1 }), pad1 = obj("pad", { get_UserIndex = 0 }), body1 = body1.a, body = body2.a, gear = gear2.a, eye = v3(12, 1.5, -1), fwd = v3(0, 0, 1) }
 local env = setmetatable({ C = C, min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, addr = function(o) return o and o.a or 0 end, hold = function(o) return o end, single = function() end,
     comp = function(go, t) return go and go.parts[t] end, vec = function(p) return string.format("%.2f %.2f %.2f", p.x, p.y, p.z) end,
     try = function(name, f, ...) local ok, r = pcall(f, ...) if not ok then errors = errors + 1 print("ERROR " .. name .. ": " .. r) end return ok and r or nil end,
@@ -161,6 +161,9 @@ wild[PLACE + 0x20] = 0x78
 frames(30)
 check(sound(gun2, body2).m[0x8F] == 9, "and it comes back with it, by the hand of the engine")
 check(feel.report():find("in its own speaker 2;", 1, true), "the report counts them")
+C.set.speaker = false
+check(sound(gun2, body2).m[0x8F] == 1, "it can be turned off in the menu")
+C.set.speaker = true
 local function again(change)                     -- the same from the start, with something different
     wild[PLACE + 0x10], wild[PLACE + 0x14], wild[PLACE + 0x18], wild[PLACE + 0x20], spoke, files = 4, 1, 0xFFFFFFFF, 0, {}, {}
     change()

@@ -37,7 +37,16 @@ The engine keeps a table with one entry per frame stage (`UpdateBehavior`, `Late
 - **The camera** of player 1 is protected: when player 2's head asks for the main camera controller, it gets none. Its movement and look directions are rewritten to follow camera 2.
 - **The player list** is rebuilt by the game every frame, and its first entry is treated as the player. If player 2 lands there, both entries are swapped.
 - **The split** gives each camera its own render output and half of the screen. Output 1 defines the game's main camera and carries its interfaces, so it stays with player 1. Cutscenes, shops and the inventory go back to full screen.
+- **The interface of player 2** is made of the game's own components. A second one of each kind is made on the output of camera 2; while it runs, what the game keeps as its only one is changed for it and put back right after, so each one follows its own player.
+- **The case of player 2** is a small copy of the original placed close to camera 2. The first time player 1 opens the case, its pieces, joints, lights and camera are written down to build it. What is done in it goes through the operations of the game's own case, tried on a copy first.
+- **The menu** is `ingame/menu.lua`, drawn by the script and independent of the game: what it offers is a table in `ingame/coop.lua`.
 - **Ray tracing** has to be off: with two cameras, both passes update the same character skins at the same time.
+
+## When something goes wrong
+
+Each part that could close the game leaves a note on the disk before it is used for the first time, and removes it once it has worked for a while. If the game closes in between, the note is still there the next time and that part is left out for a session, with a message that says so. The rest goes on without it: the case, for instance, has a drawn version of everything.
+
+Errors of the game that a script causes come back to it as Lua errors. The ones that do end the game are written to the log, with the registers and the script that was running.
 
 ## Drawing
 

@@ -14,7 +14,7 @@ local v = { speed = 100, invert = false, who = "leon", joined = false }
 local seen = { tap = 0, saved = 0, joined = 0, sounds = {}, opened = 0, closed = 0 }
 local lang, may = "en", true
 local menu = coop_menu({
-    game = "RESIDENT EVIL 4", version = "0.1 alpha", lang = function() return lang end, ready = function() return may end,
+    game = "RESIDENT EVIL 4", version = "0.1.0 alpha", lang = function() return lang end, ready = function() return may end,
     area = function(p) if v.joined and p > 0 then return (p - 1) * 960, 0, 960, 1080 end return 0, 0, 1920, 1080 end,
     tap = function(p) seen.tap = seen.tap + p end, changed = function() seen.saved = seen.saved + 1 end,
     opened = function() seen.opened = seen.opened + 1 end, closed = function() seen.closed = seen.closed + 1 end,
@@ -48,7 +48,7 @@ pad[1].buttons = L3 | R3 frames(59) check(not menu.open, "not before a second") 
 check(menu.open == 1 and seen.opened == 1 and menu.holds(1) and not menu.holds(2), "both sticks for a second: open for that player")
 frames(100) check(menu.open == 1, "holding them longer does nothing else")
 pad[1].buttons = 0 frames(2)
-check(texts():find("Continue|") and texts():find("Close this menu") and texts():find("CO%-OP OPTIONS") and texts():find("0.1 alpha"), "it draws the title, the options and the help")
+check(texts():find("Continue|") and texts():find("Close this menu") and texts():find("CO%-OP OPTIONS") and texts():find("0.1.0 alpha", 1, true), "it draws the title, the options and the help")
 press(2, CIRCLE) press(2, DOWN) check(menu.open == 1 and texts():find("Close this menu"), "the other controller does not move it")
 press(1, DOWN) check(texts():find("holding the touchpad"), "down chooses the next one")
 press(1, DOWN) check(texts():find("Player 2 is not playing."), "one that cannot be used says why")
