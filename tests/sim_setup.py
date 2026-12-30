@@ -35,7 +35,7 @@ X=[c(GO+'create(System.String, via.Folder)','d'),c(GO+'createComponent(System.Ty
  c(K+'getContextRef(chainsaw.ContextID)','q'),next(f'{M[m]}:r0' for m in M if m.startswith(K+'requestSpawn(') and m.count(',')==4 and 'UInt32)' in m),c(K+'requestSuspend(chainsaw.ContextID)','z'),
  c(K+'get_CostumeManager()','l',44),c(C+'get_HeadUpdater()','l',31),o(C+'get_BodyUpdater()','chainsaw.CharacterBodyUpdater'),v(C+'get_Valid()',1),c('chainsaw.CharacterHeadUpdater::get_Context()','s',P2),
  c('chainsaw.Context::get_ID()','s',t('chainsaw.ContextID')),o('via.GameObject::get_Transform()','via.Transform'),
- o('via.hid.GamePad::get_ConnectingDevices()',PADL),v(PADL+'::get_Count()',2),c(PADL+'::get_Item(System.Int32)','l',0),v(D+'get_DeviceKind()',1),v(D+'get_DeviceKindDetails()',8),c(D+'get_UniqueId()','l',1),
+ o('via.hid.GamePad::get_ConnectingDevices()',PADL),v(PADL+'::get_Count()',2),c(PADL+'::get_Item(System.Int32)','l',0),v(D+'get_DeviceKind()',1),v(D+'get_DeviceKindDetails()',8),c(D+'get_UniqueId()','l',1),c(D+'get_UserIndex()','l',60),
  c('share.hid.DeviceSystem::GetDeviceList(share.hid.User)','l',2),v(DL+'get_Count()',1),c(DL+'get_Item(System.Int32)','l',3),c('share.hid.Device::get_NativeDevice()','l',4),c('share.hid.DeviceSystem::linkDevice(share.hid.User, via.hid.NativeDeviceBase)','l',5),
  c('share.hid.KeyAssign::updateSub(share.hid.Device, share.hid.Command, System.Boolean)','l',7),c('share.hid.Device::get_AxisL()','w'),
  o('AppSingleton`1<chainsaw.GuiManager>::get_Instance()','chainsaw.GuiManager'),c('chainsaw.GuiManager::isOpenGui(chainsaw.GuiType, chainsaw.RenderOutputType)','l',8),

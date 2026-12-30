@@ -441,6 +441,22 @@ static uint64_t holder(void *c, uint64_t res, uint32_t ty) {
     memcpy((void *)(uintptr_t)(o + 0x10), &res, 8);
     return o;
 }
+/* Where the sounds of a listener come out. The engine has eight listeners with a place for each one, which it fills in from
+ * its configuration when it starts: user (4: nobody), kind (5: the speaker of the controller of that user) and settings. The ones
+ * that the game does not use are there too, so one of them can be filled in the same way. Only the thread of the sounds knows
+ * if the controller accepts it; from then on the engine takes care of it by itself when that user comes and goes. */
+enum { F_OUTPUT = 0x7e45680, G_SOUND = 0x10f1e4d8, OUT_AT = 0xdc0, OUT_SIZE = 0x30, OUT_PAD = 5 };
+bool game_sound_output(uint32_t n, uint32_t user, uint32_t set) {
+    uint64_t d, mask, given;
+    if (dry || n < 3 || n > 7 || user == 4 || user > 15 || !peek(A->base + G_SOUND, &d) || !sane(d)) return false;
+    uint64_t r = d + OUT_AT + n * OUT_SIZE;
+    if (!peek(r + 8, &mask) || !peek(r + 0x18, &given)) return false;
+    if (mask >> 32 != 1u << n || (uint32_t)given != 0xffffffff) return false;       /* not what it should be, or taken */
+    uint32_t v[3] = {user, OUT_PAD, set};
+    memcpy((void *)(uintptr_t)(r + 0x10), v, sizeof v);
+    ((void (*)(uint64_t, uint32_t))at(F_OUTPUT))(r, n);
+    return true;
+}
 /* Game managers are requested through their own get_Instance. */
 static uint64_t singleton(void *c, const char *type, bool native) {
     (void)c;

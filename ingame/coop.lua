@@ -891,7 +891,7 @@ function loud.ears()                            -- where the game listens from, 
     if loud.at ~= C.n then
         loud.at, loud.one, loud.two = C.n, nil, C.eye
         local o = LISTENER:get_method("getMainListener()"):call(nil)
-        loud.one = o and o:call("get_CurrentLisPos") or nil
+        loud.one, loud.main = o and o:call("get_CurrentLisPos") or nil, o
         local d = o and C.eye and o:call("get_Offset")
         if d and abs(d.x) + abs(d.y) + abs(d.z) > 0.01 then      -- it may stand a little off its camera, which looks along -Z
             local f = C.fwd
@@ -929,23 +929,78 @@ end
 -- Which controller has a speaker of its own: the engine keeps eight places where sounds come out, one for each listener.
 local DRIVER = sdk.find_type_definition("via.simplewwise.Driver")
 local THIS_ONE, SLOT_OF_IT, PLACES, WIDE = 0x4EFF50, 0x10F1E4D8, 0xDC0, 0x30      -- setOutputDeviceId and the pointer to the driver, from the start of the game
-function loud.places()
+local MASK, USER, KIND, SET, DEVICE, NUMBER = 0xC, 0x10, 0x14, 0x18, 0x1C, 0x20
+local function records()                        -- reads a number of one of them
     local o, f = C.p1, DRIVER:get_method("setOutputDeviceId(System.UInt32, System.UInt64)"):get_function()
     local base = f and sdk.to_int64(f) - THIS_ONE
     if not o or not base then return end
     local me = addr(o)
     local d = o:read_qword(base + SLOT_OF_IT - me)
     if d == 0 then return end
+    return function(n, i) return o[i == NUMBER and "read_qword" or "read_dword"](o, d + PLACES + n * WIDE + i - me) end
+end
+function loud.places()
+    local at = records()
+    if not at then return end
     for n = 0, 7 do
-        local at = d + PLACES + n * WIDE - me
-        local kind, set = o:read_dword(at + 0x14), o:read_dword(at + 0x18)
-        log.info(string.format("sounds come out, listener %d: mask %d, user %d, kind %d, set %x, device %x, number %x, active %s", n, o:read_dword(at + 0xC), o:read_dword(at + 0x10), kind, set, o:read_dword(at + 0x1C), o:read_qword(at + 0x20),
+        log.info(string.format("sounds come out, listener %d: mask %d, user %d, kind %d, set %x, device %x, number %x, active %s", n, at(n, MASK), at(n, USER), at(n, KIND), at(n, SET), at(n, DEVICE), at(n, NUMBER),
             tostring(DRIVER:get_method("getActivateListener(System.UInt32)"):call(nil, n))))
     end
     local p = DRIVER:get_method("get_PlayerPositionForDistanceDecay()"):call(nil)
     local one, two = loud.ears()
     log.info(string.format("sounds fade with the distance to the player %s (%s); ears at %s, for player 2 at %s; users %s and %s", tostring(DRIVER:get_method("get_CalcDistanceDecayAtPlayerPos()"):call(nil)), p and vec(p) or "nil", one and vec(one) or "nil", two and vec(two) or "nil",
         tostring(sdk.find_type_definition("via.UserService"):get_method("getNativeUserId(via.UserIndex)"):call(nil, 0)), tostring(sdk.find_type_definition("via.UserService"):get_method("getNativeUserId(via.UserIndex)"):call(nil, 1))))
+end
+-- The speaker of controller 2. The game gives one of those places to the controller of player 1, and what has to be heard
+-- in it asks for that listener. One that nobody uses is given to the other controller in the same way: from then on the
+-- shots of player 2 come out of its own. If the game closes just after asking for it, it is left out the next time.
+local PAD, NOBODY = 5, 0xFFFFFFFF               -- the kind of the ones in a controller, and settings that are not there
+local AXIS_Y, AXIS_Z = 0x66, 0x67               -- SoundListener._EnableAxisY and _InvertAxisZ
+local mouth = { FILE = "re4coop_speaker.json", VERSION = 33, bit = 0, given = 0 }
+loud.mouth = mouth
+do
+    local k = json.load_file(mouth.FILE)
+    if k and k.version == mouth.VERSION and k.trying then
+        mouth.off = "the game closed just after asking for it"
+        log.info("@The speaker of controller 2 is left out this time: the game closed just after it was asked for.")
+        json.dump_file(mouth.FILE, { version = mouth.VERSION })
+    end
+end
+local function ask(at)                          -- nothing: not yet. A text: it can not be
+    local his, mine = C.pad1 and C.pad1:call("get_UserIndex"), C.pad:call("get_UserIndex")
+    if not his or not mine then return end
+    for n = 0, 7 do if at(n, MASK) ~= 1 << n then return "the engine keeps something else there" end end
+    if mine == his or mine == 4 or mine > 15 then return string.format("the controllers are of users %d and %d", his, mine) end
+    if at(2, KIND) ~= PAD or at(2, SET) == NOBODY then return "the game does not use the one of controller 1" end
+    if at(2, NUMBER) == 0 then return end
+    local free
+    for n = 7, 3, -1 do
+        if at(n, SET) == NOBODY then free = n elseif at(n, KIND) == PAD and at(n, USER) == mine then mouth.n = n return end
+    end
+    if not free then return "all of them are in use" end
+    json.dump_file(mouth.FILE, { version = mouth.VERSION, trying = true })
+    mouth.since = C.n
+    if not __speaker(free, mine, at(2, SET)) then return "the engine was not asked" end
+    mouth.n = free
+    log.info(string.format("the speaker of controller 2 is asked for: listener %d, user %d, settings %x", free, mine, at(2, SET)))
+end
+function mouth.step()                           -- every frame
+    if mouth.since and C.n - mouth.since > 600 then mouth.since = nil json.dump_file(mouth.FILE, { version = mouth.VERSION }) end
+    if mouth.off or not C.pad or not C.p2 or not C.play then return end
+    if C.n % 30 == 0 then
+        local at = records()
+        if at and not mouth.n then mouth.off = ask(at) end
+        if mouth.off then return log.info("controller 2 without its speaker: " .. mouth.off) end
+        local on = at and mouth.n and at(mouth.n, NUMBER) ~= 0
+        if on and mouth.bit == 0 then log.info(string.format("the speaker of controller 2 is on: listener %d, device %x, number %x", mouth.n, at(mouth.n, DEVICE), at(mouth.n, NUMBER))) end
+        if mouth.bit ~= 0 and not on then log.info("the speaker of controller 2 is off") end
+        mouth.bit = on and 1 << mouth.n or 0
+    end
+    local one = mouth.bit ~= 0 and loud.ears()  -- it hears from where the game does: what comes from player 2 is already made as loud
+    if one then
+        local o = loud.main
+        DRIVER:get_method("setListenerPosition(System.UInt32, via.Transform, System.Boolean, System.Boolean, via.vec3)"):call(nil, mouth.n, o:call("get_GameObject"):call("get_Transform"), o:read_byte(AXIS_Y) ~= 0, o:read_byte(AXIS_Z) ~= 0, one)
+    end
 end
 -- The finer ones are not asked for by a sound but by the recording it plays: the engine tells which one started and
 -- for which object. A request only gets its numbers later, when it leaves the queue, so those of player 2 are kept a while.
@@ -964,7 +1019,10 @@ sdk.hook(sdk.find_type_definition("soundlib.SoundManager"):get_method("postReque
         feel.keep(i, true)
         return
     end
-    if m & SPEAKER ~= 0 then i:write_byte(EARS, m & ~SPEAKER) feel.quiet = (feel.quiet or 0) + 1 end
+    if m & SPEAKER ~= 0 then
+        i:write_byte(EARS, m & ~SPEAKER | mouth.bit)
+        if mouth.bit ~= 0 then mouth.given = mouth.given + 1 else feel.quiet = (feel.quiet or 0) + 1 end
+    end
     try("loudness of player 2", function()
         give_back(i)
         local far, near, k = loud.level(i, go)
@@ -1002,6 +1060,7 @@ function feel.step()
     local v = hp and hp:read_dword(0x14)
     if v then if feel.life1 and v < feel.life1 then feel.hurt1 = C.n end feel.life1 = v end
     if loud.told[2] > 0 and not loud.listed then loud.listed = true try("where sounds come out", loud.places) end
+    try("speaker of controller 2", mouth.step)
 end
 -- What player 2 has to feel is given to its controller directly: its shots and its wounds.
 local VIBRATION = 3                             -- the option of the game
@@ -1033,7 +1092,7 @@ function feel.buzz()                            -- every frame
     local k = feel.want or 0
     if k ~= (feel.power or 0) then push(k) end
 end
-function feel.report() return string.format("vibrations given %d; kept from controller 1: %d and %d + %d recordings, speaker %d times; the game: %d vibrations, %d recordings, %d sounds; as loud as player 1: %d scaled, up to %.1f, %d passed", feel.own or 0, feel.shakes, feel.fine or 0, feel.rest or 0, feel.quiet or 0, feel.all or 0, feel.calls or 0, feel.posts or 0, loud.scaled, loud.most, loud.passed) end
+function feel.report() return string.format("vibrations given %d; kept from controller 1: %d and %d + %d recordings, speaker %d times; in its own speaker %d; the game: %d vibrations, %d recordings, %d sounds; as loud as player 1: %d scaled, up to %.1f, %d passed", feel.own or 0, feel.shakes, feel.fine or 0, feel.rest or 0, feel.quiet or 0, mouth.given, feel.all or 0, feel.calls or 0, feel.posts or 0, loud.scaled, loud.most, loud.passed) end
 end
 
 ---------------------------------------------------------------- what the script itself reads from the second controller

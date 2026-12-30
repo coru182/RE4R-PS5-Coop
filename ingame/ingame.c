@@ -129,6 +129,9 @@ static int l_pad(lua_State *L) {
     if (i >= 0 && i < 256) pad_mem[i] = (uint32_t)luaL_checkinteger(L, 2);
     lua_pushinteger(L, (lua_Integer)(uintptr_t)pad_mem); return 1;
 }
+static int l_speaker(lua_State *L) {
+    lua_pushboolean(L, game_sound_output((uint32_t)luaL_checkinteger(L, 1), (uint32_t)luaL_checkinteger(L, 2), (uint32_t)luaL_checkinteger(L, 3))); return 1;
+}
 static int l_state(lua_State *L) {
     static uint64_t sum, n; int k = playing; double ms = 1000.0 / (double)A->tsc_hz;
     uint64_t dn = A->cyc_n[k] - n; double avg = dn ? (double)(A->cyc_sum[k] - sum) / (double)dn * ms : 0;
@@ -165,7 +168,7 @@ static void step(void) {
         lua_State *L = recore_lua(core);
         lua_getglobal(L, "os"); lua_pushcfunction(L, l_clock); lua_setfield(L, -2, "clock"); lua_pop(L, 1);
         lua_register(L, "__report", l_report); lua_register(L, "__in_game", l_ingame);
-        lua_register(L, "__test_pad", l_pad); lua_register(L, "__stats", l_state);
+        lua_register(L, "__test_pad", l_pad); lua_register(L, "__stats", l_state); lua_register(L, "__speaker", l_speaker);
         next_script = 0;
         for (uint32_t i = 0; i < A->nfiles; i++) {
             lua_getglobal(L, "__restore"); lua_pushstring(L, A->file[i].name);

@@ -197,6 +197,7 @@ static uint64_t f_vec(float *o, void *c, uint64_t t) { (void)c; (void)t; o[0] = 
 static uint64_t pad[2], dlist[2], devs[2], given_to[2];
 static uint64_t f_padat(void *c, uint64_t l, uint64_t i) { (void)c; (void)l; return i < 2 ? pad[i] : 0; }
 static uint64_t f_uid(void *c, uint64_t p) { (void)c; return p == pad[1] ? 29 : 28; }
+static uint64_t f_userof(void *c, uint64_t p) { (void)c; return p == pad[1]; }
 static uint64_t f_devs(void *c, uint64_t s, uint64_t u) { (void)c; (void)s; return (uint32_t)u < 2 ? dlist[(uint32_t)u] : 0; }
 static uint64_t f_dev(void *c, uint64_t l) { (void)c; return devs[l == dlist[1]]; }
 static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == devs[1]]; }
@@ -464,6 +465,17 @@ static int shaken;
 static uint64_t f_shake(void) { shaken++; return 0; }
 static uint64_t f_sound(void *c, uint64_t b, uint64_t i) { (void)b; (void)i; ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, float, float))(void *)(g + 0x60b8b80))(c, vibs, 5, 1, 0, -1, -1); return 0; }
 static uint64_t f_nothing(void) { return 0; }
+/* where the sounds of the eight listeners come out: the third one is the speaker of the first controller, the last five are free */
+static uint32_t *outputs; static int spoke;
+static void f_output(uint32_t *r, uint32_t n) {
+    if (r != outputs + n * 12 || n != 3 || r[4] != 1 || r[5] != 5 || r[6] != 0xABC) { printf("WRONG SPEAKER %u: user %u, kind %u, settings %x\n", n, r[4], r[5], r[6]); bad++; }
+    r[7] = 0x1001; r[8] = 0x77; spoke++;
+}
+static void places(void) {
+    uint64_t d = A(calloc(1, 0x4000)); outputs = (uint32_t *)(uintptr_t)(d + 0xDC0);
+    for (uint32_t n = 0; n < 8; n++) { uint32_t *r = outputs + n * 12; r[3] = 1u << n; r[4] = n == 2 ? 0 : 4; r[5] = n == 2 ? 5 : 1; r[6] = n == 2 ? 0xABC : n > 2 ? 0xFFFFFFFF : 0; r[7] = n < 3 ? 0x1000 : 0; r[8] = n < 3 ? 100 + n : 0; }
+    w64(A(g) + 0x10f1e4d8, d);
+}
 static int waves; static uint64_t f_wave(void) { waves++; return 0; }
 static uint64_t f_option(void *c, uint64_t x, uint64_t id) { (void)c; (void)x; return (uint32_t)id == 0x45; }
 static uint64_t f_pull(void *c, uint64_t d, uint64_t motor, uint64_t e, uint64_t f, uint64_t h, float power, float rate, float from, float to) {
@@ -488,7 +500,7 @@ static void feel(void) {
         uint64_t other = obj(T_GO, 0x100); w64(other + 0x20, 1); w64(other + 0x30, *(uint64_t *)(uintptr_t)(the_go + 0x30)); w64(info + 0xB0, other); sound(ctx, shaker, info);
         w64(info + 0xB0, the_go); sound(ctx, shaker, info);
         *(uint8_t *)(uintptr_t)(info + 0x8F) = 7; ((void (*)(void *, uint64_t))(void *)(g + 0x60aaf80))(ctx, info); w64(info + 0xB8, 77);   /* its number comes later */
-        if (*(uint8_t *)(uintptr_t)(info + 0x8F) != 3) { puts("WRONG LISTENERS"); bad++; }
+        if (*(uint8_t *)(uintptr_t)(info + 0x8F) != (3 | 8)) { puts("WRONG LISTENERS"); bad++; }
         ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x60bc200))(ctx, vibs, call);
     }
     if (n == 60) { printf("vibrations: of the game %d, recordings %d, triggers %d\n", shaken, waves, pulled); fflush(stdout); }
@@ -622,6 +634,7 @@ static void redirect(uint8_t *mt) {
     for (size_t j = 0; j < 5; j++) if (to[j].m) point(mt, to[j].m, to[j].f);
     /* FIXED: "method:oTYPE" always the same object, "vN" a number, "nTYPE" a new object each time (local) */
     for (int i = 0; i < 2; i++) { pad[i] = obj(T_PAD, 0x200); dlist[i] = obj(T_DEVS, 0x40); devs[i] = obj(T_DEV, 0x200); }
+    places();
     given_to[0] = pad[0];
     uint8_t *made = mmap(NULL, 65536, 7, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     for (char *f = getenv("FIXED"); f && *f; f = strchr(f, ',') ? strchr(f, ',') + 1 : NULL) {
@@ -642,7 +655,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
@@ -655,7 +668,7 @@ static void redirect(uint8_t *mt) {
     }
     w64(A(g) + 0xc70f938, A(memcpy));                        /* the game's import, used by the wrappers that return a structure */
     if (the_go) {                                            /* the ones the script hooks and that need more of the game than there is here */
-        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}, {0x3aa91b0, f_nothing}, {0x1e1a510, f_shortcuts}, {0x64f53d0, f_fired}, {0x4e9ebc0, f_shakeasked}, {0x3c1b490, f_nothing}, {0x2d19b50, f_nothing}};
+        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x7e45680, f_output}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}, {0x3aa91b0, f_nothing}, {0x1e1a510, f_shortcuts}, {0x64f53d0, f_fired}, {0x4e9ebc0, f_shakeasked}, {0x3c1b490, f_nothing}, {0x2d19b50, f_nothing}};
         for (unsigned i = 0; i < sizeof own / sizeof *own; i++) {
             uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
             memcpy(code + 10, &own[i].to, 8); memcpy(g + own[i].at, code, sizeof code);

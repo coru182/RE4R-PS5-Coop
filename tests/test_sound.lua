@@ -35,7 +35,7 @@ local gear1, gear2 = obj("gear"), obj("gear")
 local function gun(name, place, gear) return thing(name, place, { ["chainsaw.Arms"] = obj("chainsaw.Arms", nil, { [0x68] = gear.a }), ["chainsaw.SoundGunContainer"] = obj("chainsaw.SoundGunContainer", nil, { [0x150] = 900, [0x154] = 901 }) }) end
 local gun1, gun2, gun3 = gun("wp4000", v3(0, 1, 1), gear1), gun("wp4200", v3(12, 1, 1), gear2), gun("wp9000", v3(5, 1, 20), obj("gear"))
 local ear = v3(0, 1.5, -1)
-local ears = obj("chainsaw.SoundListenerApp", { get_CurrentLisPos = function() return ear end, get_Offset = v3(0, 0, 0) })
+local ears = obj("chainsaw.SoundListenerApp", { get_CurrentLisPos = function() return ear end, get_Offset = v3(0, 0, 0), get_GameObject = thing("camera", v3(0, 0, 0)) }, { [0x66] = 0, [0x67] = 1 })
 ---- where sounds come out
 local BASE, DRIVER = 0x40000000, 0x50000000
 wild[BASE + 0x10F1E4D8] = DRIVER
@@ -43,14 +43,23 @@ for n = 0, 7 do
     local r = DRIVER + 0xDC0 + n * 0x30
     wild[r + 0xC], wild[r + 0x10], wild[r + 0x14], wild[r + 0x18], wild[r + 0x1C], wild[r + 0x20] = 1 << n, n == 2 and 0 or 4, n == 2 and 5 or 1, n % 2 == 0 and 0xABC or 0xFFFFFFFF, 7, n + 100
 end
+local spoke, heard, files = {}, {}, {}          -- what is asked of the engine about the speaker, where that listener stands, and what is kept
+local function speaker(n, user, set)
+    local r = DRIVER + 0xDC0 + n * 0x30
+    assert(wild[r + 0x18] == 0xFFFFFFFF and files["re4coop_speaker.json"].trying)
+    spoke[#spoke + 1] = { n, user, set }
+    wild[r + 0x10], wild[r + 0x14], wild[r + 0x18], wild[r + 0x1C], wild[r + 0x20] = user, 5, set, 1000 + user, 0
+    return true
+end
 ---- what the block takes from the rest of the script
 local hooks, logs, stack, errors = {}, {}, {}, 0
 local STATIC = {
     ["chainsaw.SoundListenerApp.getMainListener()"] = function() return ears end, ["via.simplewwise.Driver.getActivateListener(System.UInt32)"] = function(n) return n == 0 or n == 2 end,
     ["via.simplewwise.Driver.get_PlayerPositionForDistanceDecay()"] = function() return v3(1, 2, 3) end, ["via.simplewwise.Driver.get_CalcDistanceDecayAtPlayerPos()"] = function() return false end,
     ["via.UserService.getNativeUserId(via.UserIndex)"] = function(n) return 1000 + n end,
+    ["via.simplewwise.Driver.setListenerPosition(System.UInt32, via.Transform, System.Boolean, System.Boolean, via.vec3)"] = function(n, t, y, z, p) assert(t.type == "via.Transform" and y == false and z == true) heard[#heard + 1] = { n, p } end,
 }
-local C = { n = 100, play = true, two = {}, one = {}, shots = 0, p1 = obj("context", { get_HitPoint = obj("hp") }), p2 = obj("context"), pad = obj("pad"), body1 = body1.a, body = body2.a, gear = gear2.a, eye = v3(12, 1.5, -1), fwd = v3(0, 0, 1) }
+local C = { n = 100, play = true, two = {}, one = {}, shots = 0, p1 = obj("context", { get_HitPoint = obj("hp") }), p2 = obj("context"), pad = obj("pad", { get_UserIndex = 1 }), pad1 = obj("pad", { get_UserIndex = 0 }), body1 = body1.a, body = body2.a, gear = gear2.a, eye = v3(12, 1.5, -1), fwd = v3(0, 0, 1) }
 local env = setmetatable({ C = C, min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, addr = function(o) return o and o.a or 0 end, hold = function(o) return o end, single = function() end,
     comp = function(go, t) return go and go.parts[t] end, vec = function(p) return string.format("%.2f %.2f %.2f", p.x, p.y, p.z) end,
     try = function(name, f, ...) local ok, r = pcall(f, ...) if not ok then errors = errors + 1 print("ERROR " .. name .. ": " .. r) end return ok and r or nil end,
@@ -58,7 +67,7 @@ local env = setmetatable({ C = C, min = math.min, max = math.max, abs = math.abs
     sdk = { find_type_definition = function(t) return { get_method = function(_, m)
         return { key = t .. "." .. m, call = function(_, o, ...) assert(o == nil) return STATIC[t .. "." .. m](...) end, get_function = function() assert(m:find("setOutputDeviceId", 1, true)) return BASE + 0x4EFF50 end } end } end,
         hook = function(m, a, b) hooks[m.key] = { a, b } end, to_int64 = function(v) return type(v) == "table" and v.a or v end, to_managed_object = function(v) return type(v) == "table" and v or mem[v] end, to_ptr = function(v) return v end,
-        typeof = function(t) return t end, PreHookResult = { SKIP_ORIGINAL = "skip" } } }, { __index = _G })
+        typeof = function(t) return t end, PreHookResult = { SKIP_ORIGINAL = "skip" } }, __speaker = speaker, json = { load_file = function(f) return files[f] end, dump_file = function(f, t) files[f] = t end } }, { __index = _G })
 assert(load(block, "feel", "t", env))()
 local feel = C.feel
 local function hooked(name, inside, ...)         -- the game calls something: before, inside and after
@@ -124,6 +133,48 @@ local places = 0
 for _, s in ipairs(logs) do if s:find("sounds come out, listener", 1, true) then places = places + 1 end end
 check(places == 8 and table.concat(logs, "\n"):find("listener 2: mask 4, user 0, kind 5, set abc, device 7, number 66, active true", 1, true), "and once about where sounds come out")
 check(feel.report():find("as loud as player 1: %d+ scaled, up to 60.0"), "and how many were made as loud")
+---- the speaker of controller 2
+local function frames(n) for _ = 1, n do C.n = C.n + 1 feel.step() end end
+local PLACE = DRIVER + 0xDC0 + 3 * 0x30
+C.play = false
+frames(60)
+check(#spoke == 0, "the speaker of controller 2 is not asked for before playing")
+C.play = true
+frames(60)
+check(#spoke == 1 and spoke[1][1] == 3 and spoke[1][2] == 1 and spoke[1][3] == 0xABC, "then it is, once: the first free listener, for its user and with the settings of the other one")
+check(sound(gun2, body2).m[0x8F] == 1 and #heard == 0, "until the engine has it, the sounds stay out of any controller")
+wild[PLACE + 0x20] = 0x77
+frames(30)
+two, one = sound(gun2, body2), sound(gun1, body1)
+check(two.m[0x8F] == 9 and one.m[0x8F] == 5, "then the shots of each one come out of its own controller")
+ear = v3(3, 2, 1)
+heard = {}
+frames(5)
+check(#heard == 5 and heard[5][1] == 3 and heard[5][2] == ear, "and it hears from the same place as the game, every frame")
+check(files["re4coop_speaker.json"].trying == true, "the game could still close because of it")
+frames(620)
+check(files["re4coop_speaker.json"].trying == nil and files["re4coop_speaker.json"].version == 33, "ten seconds later it is known to be safe")
+wild[PLACE + 0x20], heard = 0, {}
+frames(30)
+check(sound(gun2, body2).m[0x8F] == 1 and #spoke == 1, "without that controller it goes off, and nothing is asked for again")
+wild[PLACE + 0x20] = 0x78
+frames(30)
+check(sound(gun2, body2).m[0x8F] == 9, "and it comes back with it, by the hand of the engine")
+check(feel.report():find("in its own speaker 2;", 1, true), "the report counts them")
+local function again(change)                     -- the same from the start, with something different
+    wild[PLACE + 0x10], wild[PLACE + 0x14], wild[PLACE + 0x18], wild[PLACE + 0x20], spoke, files = 4, 1, 0xFFFFFFFF, 0, {}, {}
+    change()
+    assert(load(block, "feel", "t", env))()
+    feel = C.feel
+    frames(90)
+    return #spoke
+end
+check(again(function() files["re4coop_speaker.json"] = { version = 33, trying = true } end) == 0 and files["re4coop_speaker.json"].trying == nil, "if the game closed because of it, it is left out")
+check(again(function() end) == 1, "but only once")
+check(again(function() C.pad.calls.get_UserIndex = 0 end) == 0, "two controllers of the same user have one speaker")
+check(again(function() C.pad.calls.get_UserIndex = 1 wild[DRIVER + 0xDC0 + 2 * 0x30 + 0x20] = 0 end) == 0, "nothing is asked for until the one of controller 1 is there")
+check(again(function() wild[DRIVER + 0xDC0 + 2 * 0x30 + 0x20], wild[DRIVER + 0xDC0 + 5 * 0x30 + 0xC] = 102, 7 end) == 0, "nor if that memory is not what it should be")
+wild[DRIVER + 0xDC0 + 5 * 0x30 + 0xC] = 32
 C.p2 = nil
 two = sound(gun2, body2)
 check(not two.echo and intact(two, body2), "without player 2 nothing is touched")
