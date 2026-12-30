@@ -73,7 +73,7 @@ En el maletín del jugador 2:
 | Botones | |
 |---|---|
 | **X** | Lo que se puede hacer con el objeto: usar, equipar, cruceta, fabricar, piezas, examinar, tirar |
-| **Cuadrado** | Moverlo. Si se suelta sobre otro, los combina, los junta o los intercambia |
+| **Cuadrado** | Moverlo. Si se suelta sobre otro, los combina, los junta o los intercambia. Las balas sobre su arma la cargan, y una pieza se coloca |
 | **L1 / R1** | Girar lo que se mueve |
 | **L3** | Ordenar todo |
 | **R3** | Cambiar entre los paneles del juego y otros más simples, por si algo se ve mal |

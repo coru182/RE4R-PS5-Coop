@@ -35,6 +35,7 @@ end
 local GUN, KNIFE, AMMO, HERB, POWDER, GRENADE, PART, MELEE = 5, 8, 1, 2, 4, 7, 3, 6
 local KINDS = { [1] = GUN, [2] = MELEE, [3] = AMMO, [4] = HERB, [5] = POWDER, [6] = POWDER, [7] = GRENADE, [8] = GUN, [9] = PART, [10] = HERB, [11] = HERB, [12] = HERB }
 local NAMES = { "SG-09 R", "Combat Knife", "Handgun Ammo", "Green Herb", "Gunpowder", "Resources (S)", "Hand Grenade", "W-870", "Red Dot Sight", "Red Herb", "Mixed Herb", "Yellow Herb" }
+local EATS = { [1] = 3, [8] = 13 }              -- the ammunition of each gun; nobody has that of the second one
 local ROWS, COLS = 7, 10
 local slots, body, case = {}, nil, nil
 local function cover(s, r, c, turned)
@@ -54,7 +55,9 @@ local serial = 100
 local function item(id, n, w, h, r, c, more)
     serial = serial + 1
     local it = obj { get_ItemId = function(o) return o.id end, get_CurrentItemCount = function(o) return o.n end, get_StackMax = more and more.most or 1, setItemCount = function(o, k) o.n = k end,
-        get_HasUseResult = id == 4, get_CurrentAmmoCount = 8, get_CurrentAmmoMax = 9, get_CurrentDurabilityProportion = 0.6 }
+        get_HasUseResult = id == 4, get_CurrentAmmoCount = function(o) return o.ammo end, get_CurrentAmmoMax = 9, get_CurrentAmmo = EATS[id] or 0, getReloadableCount = function(o) return 9 - o.ammo end,
+        addAmmoCount = function(o, k, chamber) assert(chamber == false and KINDS[o.id] == GUN and k > 0 and o.ammo + k <= 9) o.ammo = o.ammo + k end, get_CurrentDurabilityProportion = 0.6 }
+    it.ammo = more and more.ammo or 8
     it.id, it.n, it.m[0x18], it.m[0x20] = id, n, serial, serial * 7
     local s = obj()
     s.w, s.h, s.it, s.m[0x10], s.m[0x30] = w, h, it, it.a, 0
@@ -84,7 +87,8 @@ local applied, active, pad, on_part, menus, broken = {}, nil, {}, {}, 0, {}
 local function shortcut(way, k) return pad[way * 10 + k] end
 local infos = {}
 for way = 0, 3 do for k = 0, 2, 2 do local i = obj() i.m[0x20], i.m[0x24], i.m[0x28], i.m[0x2C] = 0, k, way, 0xFFFFFFFF infos[way * 10 + k] = i end end
-body = obj { get_CurrRowSize = ROWS, get_CurrColumnSize = COLS, getItemList = function() error('copies') end,
+local counted, told_load, woken = 0, {}, 0      -- what the game does when a gun is reloaded
+body = obj { updateReloadInfos = function() counted = counted + 1 end, get_CurrRowSize = ROWS, get_CurrColumnSize = COLS, getItemList = function() error('copies') end,
     move = function(_, g, kind, i, dir) local s = by(g) s.m[0x28] = dir place(s, i.m[0], i.m[4]) return true end,
     remove = function(_, g) local s = by(g) if s.it.m[0x18] == body.hand.m[0x10] then body.hand.m[0x10], body.hand.m[0x18] = 0, 0 end drop(s) return true end,
     reduce = function(_, g, n) local s = by(g) s.it.n = s.it.n - n if s.it.n <= 0 then drop(s) end return true end,
@@ -115,7 +119,7 @@ local function step_of(o)                       -- one change, as the game does 
 end
 local function picture() local t = {} for i, s in ipairs(slots) do t[i] = { s = s, r = s.r, c = s.c, d = s.m[0x28], n = s.it.n, id = s.it.id } end return t end
 local function restore(t) for i = #slots, 1, -1 do slots[i] = nil end for i, x in ipairs(t) do slots[i] = x.s x.s.m[0x28] = x.d x.s.it.n, x.s.it.id = x.n, x.id place(x.s, x.r, x.c) end end
-case = obj { equip = function(_, g) body.hand.m[0x10], body.hand.m[0x18] = g.m[0], g.m[8] end, getItemCountSum = function(_, id) return sum(id) end, reduce = function(_, id, n) less(id, n) end, sort = function() case.sorted = true end,
+case = obj { onReloadWeapon = function(_, g, a) assert(KINDS[g.id] == GUN and a.t == "chainsaw.Item") told_load[#told_load + 1] = string.format("%d %d %d", g.id, a.ids[1], a.ids[2]) end, equip = function(_, g) body.hand.m[0x10], body.hand.m[0x18] = g.m[0], g.m[8] end, getItemCountSum = function(_, id) return sum(id) end, reduce = function(_, id, n) less(id, n) end, sort = function() case.sorted = true end,
     getCraftResultCount = function(_, r) return r.out end, getOwnerContextID = function() return obj() end,
     applyOperations = function(_, l, really)
         assert(really == true)
@@ -188,7 +192,7 @@ local function instance(t)
             assert(d == case and e == "keys")
             o.m[0x30] = list((c == 5 or c == 6) and (broken.more and { known, secret } or { known }) or {}).a
         elseif t:find("_Craft$") then assert(b == case and mem[c.m[0x10]] and d == nil) o.recipe = a
-        elseif t:find("ItemCombineKey") then o.ids = { a, b } end
+        elseif t:find("ItemCombineKey") or t == "chainsaw.Item" then o.ids = { a, b } end
     end, Add = function(_, x, y)
         if y ~= nil then o.options = o.options or {} o.options[x] = y else o.list[#o.list + 1] = x end       -- a dictionary, or a list
     end }, t)
@@ -204,7 +208,7 @@ local env = setmetatable({ min = math.min, max = math.max, abs = math.abs, floor
         model = { ready = function() return false end, soon = function() return false end, faces = { flip = function() end } },
         p1 = obj { get_HitPoint = function() return hp1 end, get_HeadUpdater = function() return obj { get_UniqueInventoryController = "keys", addMaxHitPoint = function(_, n) hp1.full = hp1.full + n end } end },
         p2 = obj { get_HeadUpdater = function() return obj { requestEquipInventory = function() asked = asked + 1 if quick then hand = slot_weapon() end end, requestWeaponEquip = function() guns, hand = guns + 1, slot_weapon() end,
-            get_Equipment = function() return obj { get_EquipWeaponID = function() return hand end, requestEquipBareHand = function(_, a, b) assert(a == false and b == false) bare, hand = bare + 1, 5600 end } end } end } },
+            get_Equipment = function() return obj { updateGunAmmo = function() woken = woken + 1 end, get_EquipWeaponID = function() return hand end, requestEquipBareHand = function(_, a, b) assert(a == false and b == false) bare, hand = bare + 1, 5600 end } end } end } },
     ring = { field = function(o, ...) for _, n in ipairs { ... } do o = o and o:get_field(n) end return o end },
     cam = { on = true }, contents = function() return body end, entry = function(b, l, i) return i == 0 and b[l] or nil end,
     node = function(o, i) return mem[o:read_qword(i)] end, single = function(n) return SINGLES[n] end,
@@ -314,6 +318,38 @@ on(3, 2) press(SQ, RIGHT, RIGHT, RIGHT, X, LEFT, LEFT, LEFT, LEFT, X) check(not 
 applied = {} on(3, 1) press(SQ, RIGHT, RIGHT, X) check(bag.move and bag.move.e.id == 1, "again") hp.v = 100 bag.step() check(not bag.on and c.c == 5 and d.c == 1 and #applied == 0, "a wound closes it, and nothing is lost") env.C.n = env.C.n + 9 bag.step() bag.open()
 on(3, 1) press(SQ) press(LEFT, UP, UP, UP) check(bag.r == 0 and bag.c == 0 and not bag.move.e.none, "to the corner") item(5, 1, 1, 1, 0, 1) bag.read() check(not bag.fits() or #slots > 0, "over two things") press(X) check(bag.move and bag.hint == "It does not fit" and #applied == 0, "it does not go over two") press(O_)
 drop(slots[#slots]) bag.read()
+---- ammunition over its gun, and parts over theirs
+do
+    local kept = {} for i, s in ipairs(slots) do kept[i] = s end
+    local keep_hand, keep_slot = hand, { body.hand.m[0x10], body.hand.m[0x18] }
+    restore({})
+    local pistol, box, rifle, sight = item(1, 1, 3, 2, 0, 0, { ammo = 2 }), item(3, 4, 2, 1, 0, 4, { most = 50 }), item(8, 1, 6, 1, 3, 0, { ammo = 1 }), item(9, 1, 1, 1, 0, 7)
+    hand, body.hand.m[0x10], body.hand.m[0x18] = 4001, pistol.it.m[0x18], pistol.it.m[0x20]
+    bag.read() applied = {}
+    on(0, 4) press(SQ, LEFT, LEFT, LEFT, LEFT) check(bag.r == 0 and bag.c == 0 and bag.fits(), "ammunition over its gun")
+    press(X) check(pistol.it.ammo == 6 and not by(box.it.m[0x18], box.it.m[0x20]) and not bag.move and not bag.plan, "goes in, and nothing is left of the box")
+    check(table.concat(applied, " ") == "ChangeCount" and counted == 1 and told_load[1] == "1 3 4" and woken == 1, "told to the game as when it is reloaded: " .. table.concat(told_load, ", "))
+    check(bag.hint == "SG-09 R  6 / 9" and bag.list[1].ammo == 6, "and to its player: " .. bag.hint)
+    box = item(3, 20, 2, 1, 0, 4, { most = 50 }) bag.read() on(0, 4) press(SQ, LEFT, LEFT, LEFT, LEFT, X)
+    check(pistol.it.ammo == 9 and box.it.n == 17 and box.r == 0 and box.c == 4 and not bag.move, "only what fits: the rest is left where it was")
+    applied = {} press(SQ) on(0, 4) press(O_) on(0, 4) press(SQ, LEFT, LEFT, LEFT, LEFT) check(not bag.fits(), "with the gun full it does not go") press(X)
+    check(bag.move and bag.hint == "It is fully loaded" and pistol.it.ammo == 9 and #applied == 0, "and it says why") press(O_) check(not bag.move and box.it.n == 17 and #applied == 0, "(put back)")
+    on(0, 4) press(SQ) on(3, 0) check(bag.fits(), "over a gun that takes another kind") press(X) check(rifle.it.ammo == 1 and bag.move and bag.move.e.id == 8 and #applied == 0, "they only change places") press(O_)
+    ---- with something else in its place already: the rest stays in the hand
+    pistol.it.ammo = 3 on(0, 7) press(SQ) on(0, 4) press(X) check(bag.move and bag.move.e.id == 3 and #applied == 0, "(the box is in the hand, and its place is taken)")
+    on(0, 0) press(X) check(bag.move and bag.move.e.n == 11 and pistol.it.ammo == 3 and bag.list[1].ammo == 9 and #applied == 0, "nothing is done yet, but it is seen")
+    check(not bag.fits(), "(full)") on(5, 5) press(X) check(not bag.move and pistol.it.ammo == 9 and box.it.n == 11 and box.r == 5 and box.c == 5 and sight.c == 4 and table.concat(applied, " ") == "Move ChangeCount Move", "all at once when the hand is empty: " .. table.concat(applied, " "))
+    pistol.it.ammo = 3 bag.read() applied = {} on(0, 4) press(SQ) on(5, 5) press(X) on(0, 0) press(X, O_) check(pistol.it.ammo == 3 and box.it.n == 11 and #applied == 0 and not bag.move, "or not at all")
+    broken.apply = true on(5, 5) press(SQ) on(0, 0) press(X) check(pistol.it.ammo == 3 and box.it.n == 11 and bag.hint == "That cannot be done", "nor if the game does not take it") broken.apply = nil
+    ---- a part
+    on(0, 4) press(SQ) on(0, 0) press(X) check(on_part[sight] == pistol and not bag.move and sight.r == 0 and sight.c == 4 and #applied == 0, "a part over the gun it goes with: it is put on, and is left where it was")
+    on(0, 4) press(SQ) on(0, 0) press(X) check(on_part[sight] == pistol and bag.move and bag.move.e.id == 1, "once it has it, they change places") press(O_)
+    on(0, 4) press(SQ) on(3, 0) press(X) check(on_part[sight] == pistol and bag.move and bag.move.e.id == 8, "over one it does not go with, too") press(O_)
+    on_part[sight] = nil
+    hand, body.hand.m[0x10], body.hand.m[0x18] = keep_hand, keep_slot[1], keep_slot[2]
+    for i = #slots, 1, -1 do slots[i] = nil end for i, s in ipairs(kept) do slots[i] = s end
+    applied = {} bag.read()
+end
 ---- healing
 on(0, 8) hp.v = 700 press(X) check(names():find("^Use"), "a herb can be used") press(X) check(hp.v == 1100 and uses[1] == r.it.m[0x18], "that one, and it heals")
 on(5, 9) bag.read() pick "Use" check(hp1.full == 1400 and hp.full == 1400 and hp.v == 1400, "the ones that raise the limit do it for both players")

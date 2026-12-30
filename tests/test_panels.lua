@@ -18,7 +18,7 @@ local function start(more)
     function O:get_field(k) return self.f[k] end
     function O:set_field(k, v) self.f[k] = v end
     function O:add_ref() return self end
-    function O:get_type_definition() local t = self.type return { get_full_name = function() return t end, is_a = function(_, n) return t == n or n == "chainsaw.GuiBehaviorBase" and t:find("GuiBehavior$") ~= nil or n == "via.gui.Control" and t == "via.gui.Panel" end } end
+    function O:get_type_definition() local t = self.type return { get_full_name = function() return t end, is_a = function(_, n) return t == n or n == "chainsaw.GuiBehaviorBase" and t:find("GuiBehavior$") ~= nil or n == "via.gui.Control" and (t == "via.gui.Panel" or t == "via.gui.ScrollList") end } end
     function O:call(n, ...)
         local f = self.calls[n:match("^%.?[%w_]+")]
         if f == nil then error("not in the made-up game: " .. self.type .. "." .. n) end
@@ -26,7 +26,12 @@ local function start(more)
         return f
     end
     W.obj = obj
-    local function texture(x, y, w, h) return obj("via.gui.Texture", { get_GlobalPosition = function(o) return { x = 960 + (x + W.shift - 960) * 2 * W.k, y = 540 + (y - 540) * W.k } end, get_Size = { get_field = function(_, k) return k == "w" and w or h end }, get_ControlPoint = 0, get_Next = function(o) return o.next end }) end
+    local function texture(x, y, w, h, more)
+        local t = obj(more and more.type or "via.gui.Texture", { get_GlobalPosition = function(o) return { x = 960 + (o.x + W.shift - 960) * 2 * W.k, y = 540 + (o.y - 540) * W.k } end, get_Position = function(o) return { x = o.x, y = o.y, z = 0 } end, set_Position = function(o, v) o.x, o.y = v.x, v.y end,
+            get_Size = function(o) return { get_field = function(_, k) return o[k] end } end, set_Size = function(o, v) o.w, o.h, o.sizes = v.f.w, v.f.h, (o.sizes or 0) + 1 end, get_MaskType = more and more.mask or 0, get_ControlPoint = 0, get_Next = function(o) return o.next end })
+        t.x, t.y, t.w, t.h = x, y, w, h
+        return t
+    end
     W.shift, W.k, W.screen = 0, 1, 0
     local function panel(...) local all = { ... } for i, o in ipairs(all) do o.next = all[i + 1] end return obj("via.gui.Panel", { get_Child = all[1] or false, get_Next = function(o) return o.next end }) end
     ---- the game counts how many of each kind are open: when one opens, once it is closed, and when one goes away open
@@ -43,12 +48,13 @@ local function start(more)
     local function make(k)
         if W.crash == k then closed = closed or file error("CLOSED") end
         if k == W.none then return nil end
-        local go = obj("via.GameObject", { get_Valid = function(o) return not o.dead end })
+        local go = obj("via.GameObject", { get_Valid = function(o) return not o.dead end, get_Update = function(o) return not o.asleep end, get_UpdateSelf = function(o) return not o.asleep end, set_UpdateSelf = function(o, v) assert(v == true) o.asleep, o.woken = false, (o.woken or 0) + 1 end })
         local t = { k = k, go = go, at = W.n, c = obj("controller", { updateProcess = function() W.updates = (W.updates or 0) + 1 end }) }
-        local control = obj("via.gui.Panel", { get_Position = function() return { x = 960 + W.shift, y = 540, z = 0 } end, set_Position = function(_, v) W.shift = v.x - 960 end })
+        t.c.m[0x68] = (W.stops or not W.C.twin.AWAKE[k]) and 1 or 0           -- it is allowed to stop, unless it was told not to when it was made
+        local control = obj("via.gui.Panel", { get_PlayState = "ENTER", get_PlayFrame = 0, get_Position = function() return { x = 960 + W.shift, y = 540, z = 0 } end, set_Position = function(_, v) W.shift = v.x - 960 end })
         local place = obj("via.Transform", { get_LocalScale = function(o) return o.s or { x = 0.1, y = 0.1, z = 0.1 } end, get_Position = { x = 0, y = 0, z = 0 }, get_Rotation = { x = 0, y = 0, z = 0, w = 1 } })
-        local body = obj("via.GameObject", { get_DrawSelf = function(o) return not o.dark end, set_DrawSelf = function(o, v) assert(type(v) == "boolean") o.dark = not v o.turns = (o.turns or 0) + 1 end, get_Transform = place })
-        local view = obj("via.gui.View", { get_ViewType = W.flat and 0 or 1 }) view.m[0x1D1] = 0x44045 | 0x400
+        local body = obj("via.GameObject", { get_Update = function() return not go.asleep end, get_DrawSelf = function(o) return not o.dark end, set_DrawSelf = function(o, v) assert(type(v) == "boolean") o.dark = not v o.turns = (o.turns or 0) + 1 end, get_Transform = place })
+        local view = obj("via.gui.View", { get_ViewType = W.flat and 0 or 1, get_Child = function(o) return o.first or false end }) view.m[0x1D1] = 0x44045 | 0x400
         local g = obj("via.gui.GUI", { get_RenderOutputID = function(o) return o.out or 1 end, set_RenderOutputID = function(o, v) o.out = v end, get_Ready = true, get_GameObject = body, get_View = view })
         local b
         b = obj(KINDS[k], { open = function(o) if W.crash == -k then error("CLOSED") end o.m[0x8C], o.opened = 0, W.n o.opens = (o.opens or 0) + 1 opened(o) end, close = function(o, v) assert(v == false) if o.m[0x8C] < 5 then o.m[0x8C], o.closed = 5, W.n o.closes = (o.closes or 0) + 1 end end })
@@ -70,12 +76,12 @@ local function start(more)
                 if tr then W.stood = (W.stood or 0) + 1 tr.turned = turned end
                 return 1190 + c * 50 + dx * 900, 250 + r * 50 - dy * 900, 900
             end }, VERSION = "x",
-        twin = { state = "on", NAMES = {}, PHASE = 0x8C, game = obj("table", { ContainsKey = function(_, k) return k ~= W.none end }), make = make, with = function(_, f, ...) return f(...) end,
+        twin = { state = "on", NAMES = {}, AWAKE = {}, STOPS = 0x68, PHASE = 0x8C, game = obj("table", { ContainsKey = function(_, k) return k ~= W.none end }), make = make, with = function(_, f, ...) return f(...) end,
             panels = function(t, f) local x = W[t.k] if W.n >= x.b.ready then x.b.m[0x70] = 1 f(x.go) end end } }
     local ring = { middle = function(t) local p, s = t:call("get_GlobalPosition"), t:call("get_Size") local w, h = s:get_field("w"), s:get_field("h") return p.x + w / 2, p.y + h / 2, w, h end }
     local env = setmetatable({ cam = { on = true }, single = function(n) assert(n == "chainsaw.GuiManager") return manager end, addr = function(o) return o and o.a or 0 end, vec = function(p) return p.x .. " " .. p.y .. " " .. p.z end, C = C, min = math.min, max = math.max, abs = math.abs, ring = ring, hud = { fit = function(g, k) W.k = k g.fits = (g.fits or 0) + 1 end },
         node = function(o, i) return mem[o:read_qword(i)] end, hold = function(o) return o end, comp = function(go, n) for _, x in ipairs(go:call("get_Components"):get_elements()) do if x.type == n then return x end end end,
-        try = function(_, f, ...) return f(...) end, Vector3f = { new = function(x, y, z) return { x = x, y = y, z = z } end },
+        ValueType = { new = function(t) assert(t.size) return obj("via.Size") end }, try = function(_, f, ...) return f(...) end, Vector3f = { new = function(x, y, z) return { x = x, y = y, z = z } end },
         json = { load_file = function() return file and load("return " .. file)() end, dump_file = function(_, t)
             writes = writes + 1
             local s = {} for k, v in pairs(t.strikes) do s[#s + 1] = string.format("[%q] = %d", k, v) end
@@ -83,11 +89,12 @@ local function start(more)
         end },
         log = { info = function(s) logs[#logs + 1] = s end },
         sdk = { hook = function(m, pre) hooks[m.name] = pre end, to_int64 = function(v) return v end, to_managed_object = function(v) return mem[v] end, PreHookResult = { SKIP_ORIGINAL = "skip" },
-            find_type_definition = function(t) return { get_method = function(_, n)
+            find_type_definition = function(t) return { size = t == "via.Size", get_method = function(_, n)
                 if t == "chainsaw.GuiBehaviorBase" then return not (W.counted and n:find("^<")) and { name = n } or nil end
                 return { call = function(_, _, go) go.dead = true W.gone = W.gone + 1 destroyed(go) end }
             end } end } }, { __index = _G })
     for k, v in pairs(more or {}) do W[k] = v end
+    W.C = C
     assert(load(block, "panels", "t", env))()
     W.C, W.pane, W.panel, W.texture = C, C.pane, panel, texture
     W.menu_open = assert(load(menus, "menus", "t", env))()
@@ -95,7 +102,14 @@ local function start(more)
     function W.frame(n, f)                      -- some frames: the case asks for its panels, and then they are looked after
         for _ = 1, n or 1 do
             W.n, C.n = W.n + 1, C.n + 1
-            for _, k in ipairs { 23, 51, 22, 99 } do local x = W[k] if x and x.b.m[0x8C] == 0 and W.n - x.b.opened > 12 then x.b.m[0x8C] = 2 elseif x and x.b.m[0x8C] == 5 and W.n - x.b.closed > 12 then x.b.m[0x8C] = 6 shut(x.b) end end
+            for _, k in ipairs { 23, 51, 22, 99 } do
+                local x = W[k]
+                local b = x and x.b
+                if not b then -- not made yet
+                elseif x.t.go.asleep or W.stuck == k and b.m[0x8C] == 0 then b.opened = b.opened + 1            -- what hangs from one that has stopped goes nowhere
+                elseif b.m[0x8C] == 0 and W.n - b.opened > 12 then b.m[0x8C] = 2 elseif b.m[0x8C] == 5 and W.n - b.closed > 12 then b.m[0x8C] = 6 shut(b) end
+                if b and b.m[0x8C] == 6 and x.t.c.m[0x68] ~= 0 and b.opens then x.t.go.asleep = true end        -- the game stops them once they are closed
+            end
             if f then f() end
             C.pane.step()
         end
@@ -163,7 +177,7 @@ local t = w.pane.list[99]
 check(#t.marks == 5 and w[99].b.m[0x8C] == 2, "the places of the D-pad are found: " .. #t.marks)
 check(math.abs(960 + (1460 + w.shift - 960) * 2 * w.k - 960) < 25, string.format("and brought to the middle of the half: moved %.0f", w.shift))
 local closes = w[23].b.closes
-w.frame(20, function() ask(23, "b") ask(51) end) check(w[99].b.closes == 1 and w[99].b.m[0x8C] == 6 and w.pane.good[99] and not trying() and w[23].b.closes == closes, "it closes when it is not asked for, and then the note goes away")
+check(not w[99].body.dark, "and seen") w.frame(20, function() ask(23, "b") ask(51) end) check(w[99].b.closes == 1 and w[99].b.m[0x8C] == 6 and w.pane.good[99] and not trying() and w[23].b.closes == closes, "it closes when it is not asked for, and then the note goes away")
 with(m, 20) check(not w[22].body.dark, "(open once more)")
 w.C.bag.on, w.C.bag.closed = false, w.n w.frame(2) check(w[22].body.dark, "they go at once with the case")
 w.frame(30) check(w[22].b.m[0x8C] == 6 and w[23].b.m[0x8C] == 6 and w[51].b.closes >= 1 and not w.pane.up(23), "all of them close with the case")
@@ -192,6 +206,54 @@ w = start { settled = true } w.frame(40) check(#w.made == 4, "where it all worke
 file = nil w = start { settled = true } w.frame(48) check(#w.made > 0 and trying(), "(half way)") w.C.menu = true w.frame(2) check(not trying(), "a menu in the middle: no note is left") w.C.menu = nil w.frame(120) check(#w.made == 4 and not trying(), "and then the rest")
 file = nil w = start { settled = true, crash = 22 } w.frame(90) file, closed = closed, nil check(trying() == "23 51 22 99", "(it closed while they were being made)")
 w = start { settled = true } w.frame(700) check(table.concat(w.made, " ") == "23 51 22 99" and not trying(), "the next time one by one, also before they are needed")
+---- the D-pad of the game: where it is does not depend on what its places have
+file = nil
+local function dpad(w, far, cells)              -- its middle is at 1239 of the 1920 of the whole screen, and what is in its places reaches further to the right
+    local each, all = {}, {}
+    for i, p in ipairs { { -221, 0 }, { -108, 0 }, { 0, -147 }, { 0, -52 }, { 0, 135 }, { 0, 227 }, { 108, 0 }, { 221, 0 } } do
+        local x = 1239 + p[1]
+        all[i] = w.panel(w.texture(x - 25, 470 + p[2], i > 6 and far or 50, 60))
+        each[i] = w.obj("place", {}) each[i].f._RootPanel = w.panel(w.texture(x - 50, 460 + p[2], 100, 80)) each[i].f._BgPanel = w.panel(w.panel(w.texture(x - 10, 480 + p[2], 20, 20), cells and w.texture(x - 50, 460 + p[2], 100, 80) or nil))
+    end
+    return function() return w.pane.show(99, "x", function() end, function(b, first, t) if first and not t.marks then w.pane.marks(t, all, each) end end) end
+end
+local function off(w) return 960 + (1239 + w.shift - 960) * 2 * w.k - 960 end
+w = start() w.C.bag.on = true local ask99 = dpad(w, 330, true)
+w.frame(65) local cloth = w.texture(0, 0, 1920, 1080, { type = "via.gui.Rect" }) w[99].view.first = w.panel(cloth, w.texture(0, 0, 300, 300))
+w.frame(2, ask99) check(w[99].body.dark, "not seen before it is in its place") w.frame(6, ask99) check(not w[99].body.dark and math.abs(off(w)) < 20, string.format("by its eight places: %.0f from the middle", off(w)))
+check(cloth.w == 1920 * 4 and cloth.x == -2880 and cloth.h == 1080 * 1.4 and math.abs(cloth.y + 216) < 1, "what darkens the screen behind it covers the half")
+w.frame(80, ask99) check(math.abs(off(w)) < 20 and cloth.sizes == 1, "and it stays there") cloth.w, cloth.h, cloth.x, cloth.y = 1920, 1080, 0, 0 w.frame(60, ask99) check(cloth.sizes == 2, "also if the game puts it as it was")
+w.frame(40) w.frame(4, ask99) check(not w[99].body.dark and w[99].b.opens == 2, "the second time it is there at once")
+file = nil w = start() w.C.bag.on = true ask99 = dpad(w, 330, false) w.frame(65) w.frame(40, ask99) check(#w.pane.list[99].cells == 0 and math.abs(off(w) + 960 - (960 + ((1239 + 221 - 25 + 330 + 1239 - 246) / 2 - 1239) * -2 * 0.91 + 146)) < 30, string.format("without them, by what it has: %.0f", off(w)))
+---- a controller that stops when its panel is closed
+file = nil
+w = start { stops = true } w.C.bag.on = true w.frame(100, function() ask(23) ask(51) end) w.C.bag.on = false w.frame(40) check(w[23].t.go.asleep and w[51].t.go.asleep, "(the game has stopped them)")
+w.C.bag.on = true w.frame(16, function() ask(23) ask(51) end) check(not w[23].t.go.asleep and w[23].t.go.woken == 1 and w[23].b.m[0x8C] == 2 and w.pane.up(23), "they are started again when they are opened")
+w[23].t.go.asleep = true w.frame(2, function() ask(23) ask(51) end) check(not w[23].t.go.asleep and w[23].t.c.m[0x68] == 0 and w.pane.up(23), "and if it stops while it is open, too")
+file = nil
+w = start() w.C.bag.on = true w.frame(100, function() ask(23) ask(51) end) w.C.bag.on = false w.frame(40) check(not w[23].t.go.asleep and not w[51].t.go.asleep and not w[23].t.go.woken, "those made here are told not to stop")
+---- one that does not come
+file = nil
+w = start { stuck = 99 } w.C.bag.on = true ask99 = dpad(w, 330, true) w.frame(65)
+for i = 1, 3 do
+    w.frame(44, ask99) check(w.pane.up(99), "there is time for it") w.frame(5, ask99) check(not w.pane.up(99) and w[99].body.dark, "then what is drawn here takes its place, and it is not seen any more")
+    w.stuck = nil w.frame(30, ask99) check(not w.pane.up(99) and w[99].body.dark, "not even if it comes later: never both") w.stuck = 99
+    w.frame(40) check(w[99].b.m[0x8C] == 6, "(closed)")
+end
+w.frame(60, ask99) check(w[99].b.opens == 3 and not w.pane.up(99) and w.pane.report():find("register shortcut failed", 1, true), "after three times it is not asked for again: " .. w.pane.report():match("register[^;]*"))
+file = nil                                      -- one that was there and is put away by the game for a while is not late
+w = start() w.C.bag.on = true ask99 = dpad(w, 330, true) w.frame(65) w.frame(60, ask99) w[99].b.m[0x8C] = 4 w.frame(9, ask99) check(not w.pane.up(99) and not w[99].body.dark, "(suspended: drawn here meanwhile)")
+w[99].b.m[0x8C] = 2 w.frame(2, ask99) check(w.pane.up(99) and not w.pane.list[99].late, "and back")
+---- the edges of the lists
+file = nil
+w = start() w.C.bag.on = true w.frame(120, function() ask(23) ask(51) end)
+local edge, gauge = w.texture(100, 200, 471, 330, { mask = 2 }), w.texture(100, 200, 260, 8, { mask = 2 }) w[22].view.first = w.panel(w.panel(edge, w.texture(0, 0, 400, 300)), gauge)
+local function lines(k, scroll) local l = list(k, 1, 3, 5) return function() ask(23) ask(51) menu(l) w.pane.list[22].list, w.pane.list[22].scroll = k, scroll end end
+w.frame(5, function() ask(23) ask(51) menu(at(1, 2)) end) check(edge.w == 471, "(the options are not cut)")
+w.frame(5, lines(2)) check(edge.w == 471 * 6 and edge.h == 330 and math.abs(edge.x - 100 + 471 * 2.5) < 1 and gauge.w == 260, "what cuts a list on its sides is taken out of the way; the rest is left alone")
+w.frame(5, lines(3)) check(edge.w == 471 * 6 and edge.sizes == 1, "once for both lists")
+file = nil w = start() w.C.bag.on = true w.frame(120, function() ask(23) ask(51) end) w[22].view.first = w.panel(w.texture(0, 0, 400, 300))
+local scroll = w.obj("via.gui.ScrollList", { set_MaskMode = function(o, v) o.mode, o.times = v, (o.times or 0) + 1 end }) w.frame(40, lines(2, scroll)) check(scroll.mode == 3 and scroll.times == 1, "if nothing is found, the list is told not to be cut")
 ---- too wide for the half
 file = nil
 w = start() w.C.bag.on = true

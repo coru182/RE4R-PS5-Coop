@@ -14,6 +14,11 @@ The first version meant for everybody.
 - In the menu of a thing, what cannot be done now is passed over, as in the case of player 1
 - The case of player 2 is made as soon as it joins, with its panels, and waits out of sight: it is there in the same frame the button is pressed, also the first time
 - The case of player 2 stays open. The panels around it were counted by the game among its own open menus, those of player 1, so the screen went back to one player and the case closed by itself after a few seconds
+- In the case of player 2, ammunition dropped on its gun goes into it, as when it is reloaded. What does not fit is left where it was, and a gun that is already full says so. A part dropped on a gun that it goes with is put on. In the original both only change places, and that is still what they do in the case of player 1
+- With its case open, the right stick of player 2 no longer turns its camera
+- The panel of the D-pad of the game is there from the first moment, in the middle of the half of player 2, over a background that covers all of it, and never together with the drawn one. The game stops the controller of each of these panels when it is closed, and only starts it again when it opens the panel itself: opened by the mod, they stayed in their first frame, out of sight. Now they do not stop. If one is not on the screen in less than a second, the drawn one takes its place and the other does not come later
+- The name and the description of a thing are there every time the case is opened, not only the first one
+- The lists of what can be made and of the parts are seen whole. What cuts their lines at the edges was worked out for the whole screen, and cut them in the middle of a half
 - Health and ammunition of player 2 come and go as those of player 1 do, instead of a drawn ring that was always there while the game had its own put away
 - Coming back from a menu to the split screen no longer takes up to 34 ms in one frame: the interfaces that have to be put in their half are looked for a few at a time, the ones on the screen first
 - The shots of player 2 also come out of the speaker of its own controller

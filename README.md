@@ -78,8 +78,8 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Damage, falling and lifting each other | Works on console |
 | Kicks and finishing moves for player 2 | Works on console |
 | Player 2 picking things up | Works on console: ammunition, herbs, resources, grenades and knives are theirs. Weapons, treasures, keys and money go to player 1 |
-| Case of player 2: moving, turning, sorting, equipping, setting the D-pad | Works on console |
-| Case of player 2: combining, stacking, crafting, parts, discarding | Offered on console, not yet used there |
+| Case of player 2: opening at once, moving, turning, sorting, equipping, setting the D-pad | Works on console |
+| Case of player 2: combining, loading guns, stacking, crafting, parts, discarding | Not confirmed on console |
 | Weapons with the D-pad, each player their own | Works on console |
 | Health, ammunition, D-pad panel and icons of player 2 | Works on console |
 | Shots of player 2 as loud as the ones of player 1 | Works on console |
@@ -142,7 +142,7 @@ In the case of player 2:
 | Buttons | |
 |---|---|
 | **Cross** | What can be done with the thing: use, equip, D-pad, craft, parts, examine, discard |
-| **Square** | Move it. Dropped on another one, it is combined, stacked or exchanged with it |
+| **Square** | Move it. Dropped on another one, it is combined, stacked or exchanged with it. Ammunition dropped on its gun loads it, and a part is put on |
 | **L1 / R1** | Turn what is being moved |
 | **L3** | Sort everything |
 | **R3** | Change between the panels of the game and simpler ones, in case something looks wrong |
