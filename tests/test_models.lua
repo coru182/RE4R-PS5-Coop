@@ -209,7 +209,7 @@ manager.m[0x38] = lights.a
 local eye2 = thing("camera 2", nil, V(-20, 1.7, 8), axis(0.1, 1, 0, -130))
 local FOV = 37.6929
 local blur = obj("via.render.DepthOfField", { get_Enabled = function(o) return o.on end, set_Enabled = function(o, v) o.on = v end, get_Valid = true }) blur.on = true
-local env = { min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, addr = function(o) return o and o.a or 0 end, hold = function(o) return o end,
+local env = { min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, sin = math.sin, cos = math.cos, addr = function(o) return o and o.a or 0 end, hold = function(o) return o end,
     C = { n = 0, BODY = 0xA0, slots = function(b) local t = {} for i, x in ipairs(b.of) do t[i] = x.slot end return t end, p1 = player(items1), p2 = player(items2), armed = true, play = true, back = 2,
         settings = function(d)
             local out = {}
@@ -271,7 +271,7 @@ local function near(a, b, d) return math.abs(a - b) < d end
 local p, q, s = world(rig.pieces[1].t)
 local g = p + qv(q, V(0, 0.02 * s.x, 0))
 local x, y, d = screen(g)
-check(near(x, 1440, 0.5) and near(y, 620, 0.5) and near(d, 0.35, 0.001), string.format("the middle of the tray is at %.1f %.1f, %.3f away", x, y, d))
+check(near(x, 1440, 0.5) and near(y, 432, 0.5) and near(d, 0.35, 0.001), string.format("the middle of the tray is at %.1f %.1f, %.3f away", x, y, d))
 local xa, xb = model.spot(0, 0), model.spot(0, COLS)
 check(near(select(1, model.spot(ROWS / 2, COLS)) - select(1, model.spot(ROWS / 2, 0)), 620, 1), "it is as wide as intended")
 for _, e in ipairs(bag.list) do
@@ -295,9 +295,31 @@ for i, j in ipairs(c.t.joints) do assert(i == LID or j.q == ONE and j.p == j.p0)
 local l = rig.lights[1].go.list[2]
 check(l.out == 2 and near(l.values.Intensity, 200 * s.x * s.x * 2, 1e-3) and near(l.values.ReferenceEffectiveRange, 3 * s.x, 1e-4) and l.values.ShadowEnable == false, "the lights shrink with it")
 eye2.t.p, eye2.t.q = V(5, 2, 5), axis(0, 1, 0.1, 15) frames(1)
-x, y = screen(world(c.t) + qv(select(2, world(c.t)), V(0, 0.02 * s.x, 0))) check(near(x, 1440, 0.5) and near(y, 620, 0.5), "it follows the camera")
+x, y = screen(world(c.t) + qv(select(2, world(c.t)), V(0, 0.02 * s.x, 0))) check(near(x, 1440, 0.5) and near(y, 432, 0.5), "it follows the camera")
 bag.r, bag.c, bag.move = 3, 3, { key = bag.list[1].key, w = 3, h = 2, turned = false } local before = world(rig.things[bag.list[1].key].list[1].t) frames(1)
 check(select(3, screen(world(rig.things[bag.list[1].key].list[1].t))) < 0.35 - 0.01, "what is moved is lifted") bag.move = nil
+---- examining something: in front of everything, facing the camera, and as its player turns it
+for _, e in ipairs(bag.list) do
+    local t = rig.things[e.key].list[1].t
+    local function mid() local a, b, z = world(t) local k = z.x / 0.5 return a - qv(b, V(0.01 * k, 0.02 * k, 0.03 * k)), b, z end      -- the middle of its cells, from where the model is
+    frames(2)
+    local _, was, small = mid()
+    bag.look = { e = e, key = e.key, yaw = 0, pitch = 0, near = 1, at = env.C.n } frames(1)
+    local first = small.x
+    frames(20)
+    local at, now, big = mid()
+    local x3, y3, d3 = screen(at)
+    local cw, ch = math.max(e.w, e.h), math.min(e.w, e.h)
+    if not (e.kind >= 5 and e.kind <= 8 or e.w >= e.h) then cw, ch = ch, cw end
+    local px = PITCH * big.x / 0.5 * 480 / math.tan(math.rad(FOV) / 2) / d3
+    check(near(x3, 1440, 1) and near(y3, 432, 1) and d3 < 0.3, string.format("item %d is examined at %.0f %.0f, %.3f away", e.id, x3, y3, d3))
+    check(near(math.max(px * cw / 560, px * ch / 330), 1, 0.02), string.format("as big as there is room for: %.0f x %.0f", px * cw, px * ch))
+    bag.look.yaw = 1 frames(1) local _, turned = mid()
+    local dot = math.abs(now.x * turned.x + now.y * turned.y + now.z * turned.z + now.w * turned.w)
+    check(near(math.deg(2 * math.acos(math.min(1, dot))), math.deg(1), 0.5) and near(select(1, screen((mid()))), 1440, 1), "and it turns around itself")
+    bag.look = nil frames(2) local _, back, same = mid()
+    check(near(math.abs(back.x * was.x + back.y * was.y + back.z * was.z + back.w * was.w), 1, 1e-4) and near(same.x, first, 1e-6), "and goes back to its cells")
+end
 local gone = table.remove(bag.list) frames(1) check(not rig.things[gone.key], "what is used up goes away")
 c.t.joints[LID].q = ONE frames(30) check(opened(c.t.joints[LID], 100), "the lid is kept open")
 bag.on, bag.closed = false, env.C.n frames(10) check(alive == 0 and not model.rig and blur.on, "nothing is left when it closes, and the focus is back")

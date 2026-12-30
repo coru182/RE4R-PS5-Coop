@@ -4,34 +4,45 @@ local src = io.open("ingame/coop.lua"):read("a")
 local from = src:find(";(function()\nlocal bag = {", 1, true)
 local block = src:sub(from, src:find("\nend)()", from, true) + 6)
 local OUT, clock, shapes = os.getenv("SHAPES"), 0, {}
-local function check(ok, what) if not ok then print("FAIL " .. what) os.exit(1) end print("ok   " .. what) end
+local function check(ok, what) if not ok then print("FAIL " .. what) print(debug.traceback()) os.exit(1) end print("ok   " .. what) end
 ---- a small game
-local mem, bodies, heads, logs = {}, {}, {}, {}
+local mem, logs, heard, made = {}, {}, {}, {}
 local O = {}
 O.__index = O
 local at = 0x1000
-local function obj(calls) at = at + 0x1000 local o = setmetatable({ a = at, m = {}, calls = calls or {} }, O) mem[at] = o return o end
+local function obj(calls, t) at = at + 0x1000 local o = setmetatable({ a = at, m = {}, f = {}, t = t, calls = calls or {} }, O) mem[at] = o return o end
 function O:read_qword(i) return self.m[i] or 0 end
 O.read_dword, O.read_byte = O.read_qword, O.read_qword
 function O:write_qword(i, v) self.m[i] = v end
 O.write_dword = O.write_qword
+function O:set_field(k, v) self.f[k] = v end
 function O:get_elements() return self.calls.get_elements(self) end
 function O:add_ref() return self end
 function O:call(n, ...)
-    local f = self.calls[n:match("^[%w_]+")]
+    local f = self.calls[n:match("^%.?[%w_]+")]
     if f == nil then error("not in the made-up game: " .. n) end
     if type(f) == "function" then return f(self, ...) end
     return f
 end
-local function list(t) return obj { get_Count = #t, get_Item = function(_, i) return t[i + 1] end, get_elements = function() return t end } end
 local function array(t) return obj { get_elements = function() return t end } end      -- the game has no get_Count for it
-local KINDS = { [1] = 5, [2] = 8, [3] = 1, [4] = 2, [5] = 4, [6] = 4, [7] = 7, [8] = 5 }
-local NAMES = { "SG-09 R", "Combat Knife", "Handgun Ammo", "Green Herb", "Gunpowder", "Resources (S)", "Hand Grenade", "W-870" }
+local function list(t, step)                    -- of objects, or of identifiers
+    local l, a = obj { get_Count = #t, get_Item = function(_, i) return t[i + 1] end, get_elements = function() return t end }, obj()
+    l.m[0x10], l.m[0x18], a.m[0x1C] = a.a, #t, #t
+    for i, x in ipairs(t) do if step then a.m[0x10 + i * 16], a.m[0x18 + i * 16] = x[1], x[2] else a.m[0x18 + i * 8] = x.a end end
+    return l
+end
+local GUN, KNIFE, AMMO, HERB, POWDER, GRENADE, PART, MELEE = 5, 8, 1, 2, 4, 7, 3, 6
+local KINDS = { [1] = GUN, [2] = MELEE, [3] = AMMO, [4] = HERB, [5] = POWDER, [6] = POWDER, [7] = GRENADE, [8] = GUN, [9] = PART, [10] = HERB, [11] = HERB, [12] = HERB }
+local NAMES = { "SG-09 R", "Combat Knife", "Handgun Ammo", "Green Herb", "Gunpowder", "Resources (S)", "Hand Grenade", "W-870", "Red Dot Sight", "Red Herb", "Mixed Herb", "Yellow Herb" }
 local ROWS, COLS = 7, 10
 local slots, body, case = {}, nil, nil
-local function place(s, r, c)
+local function cover(s, r, c, turned)
     local w, h = s.w, s.h
-    if s.m[0x28] == 1 then w, h = h, w end
+    if turned then w, h = h, w end
+    return r, c, w, h
+end
+local function place(s, r, c)
+    local _, _, w, h = cover(s, r, c, s.m[0x28] == 1)
     local cells, n = obj(), 0
     for i = 0, h - 1 do for k = 0, w - 1 do cells.m[0x20 + n * 8], cells.m[0x24 + n * 8] = r + i, c + k n = n + 1 end end
     cells.m[0x1C] = n                           -- an array, not a list
@@ -41,10 +52,9 @@ end
 local serial = 100
 local function item(id, n, w, h, r, c, more)
     serial = serial + 1
-    local it = obj { get_ItemId = id, get_CurrentItemCount = function(o) return o.n end, get_StackMax = more and more.most or 1, setItemCount = function(o, k) o.n = k end,
-        get_HasUseResult = id == 4, get_UseResults = function() return list { obj { getIncreaseHitPoint = 0, isFullHeal = false, getHealHitPoint = 400 } } end,
-        get_CurrentAmmoCount = 8, get_CurrentAmmoMax = 9, get_CurrentDurabilityProportion = 0.6 }
-    it.n, it.m[0x18], it.m[0x20] = n, serial, serial * 7
+    local it = obj { get_ItemId = function(o) return o.id end, get_CurrentItemCount = function(o) return o.n end, get_StackMax = more and more.most or 1, setItemCount = function(o, k) o.n = k end,
+        get_HasUseResult = id == 4, get_CurrentAmmoCount = 8, get_CurrentAmmoMax = 9, get_CurrentDurabilityProportion = 0.6 }
+    it.id, it.n, it.m[0x18], it.m[0x20] = id, n, serial, serial * 7
     local s = obj()
     s.w, s.h, s.it, s.m[0x10], s.m[0x30] = w, h, it, it.a, 0
     place(s, r, c)
@@ -52,39 +62,155 @@ local function item(id, n, w, h, r, c, more)
     return s
 end
 local function drop(s) for i, x in ipairs(slots) do if x == s then table.remove(slots, i) end end end
-local function by(g) for _, s in ipairs(slots) do if s.it.m[0x18] == g.m[0] and s.it.m[0x20] == g.m[8] then return s end end end
-local function sum(id) local n = 0 for _, s in ipairs(slots) do if s.it.calls.get_ItemId == id then n = n + s.it.n end end return n end
-local function less(id, n) for i = #slots, 1, -1 do local s = slots[i] if s.it.calls.get_ItemId == id and n > 0 then local k = math.min(n, s.it.n) s.it.n, n = s.it.n - k, n - k if s.it.n == 0 then drop(s) end end end end
-local moved
+local function by(a, b) if type(a) == "table" then a, b = a.m[0], a.m[8] end for _, s in ipairs(slots) do if s.it.m[0x18] == a and s.it.m[0x20] == b then return s end end end
+local function sum(id) local n = 0 for _, s in ipairs(slots) do if s.it.id == id then n = n + s.it.n end end return n end
+local function less(id, n) for i = #slots, 1, -1 do local s = slots[i] if s.it.id == id and n > 0 then local k = math.min(n, s.it.n) s.it.n, n = s.it.n - k, n - k if s.it.n == 0 then drop(s) end end end end
+local function whole()                          -- everything inside and nothing over anything else
+    local seen = {}
+    for _, s in ipairs(slots) do
+        local cells = mem[s.m[0x20]]
+        for i = 0, cells.m[0x1C] - 1 do
+            local r, c = cells.m[0x20 + i * 8], cells.m[0x24 + i * 8]
+            if r < 0 or c < 0 or r >= ROWS or c >= COLS or seen[r * 100 + c] then return false end
+            seen[r * 100 + c] = true
+        end
+    end
+    return true
+end
+local function guid_of(s) local g = obj() if s then g.m[0], g.m[8] = s.it.m[0x18], s.it.m[0x20] end return g end
+local MIX = { ["4 10"] = 11, ["10 4"] = 11 }
+local applied, active, pad, on_part, menus, broken = {}, nil, {}, {}, 0, {}
+local function shortcut(way, k) return pad[way * 10 + k] end
+local infos = {}
+for way = 0, 3 do for k = 0, 2, 2 do local i = obj() i.m[0x20], i.m[0x24], i.m[0x28], i.m[0x2C] = 0, k, way, 0xFFFFFFFF infos[way * 10 + k] = i end end
 body = obj { get_CurrRowSize = ROWS, get_CurrColumnSize = COLS, getItemList = function() error('copies') end,
-    move = function(_, g, kind, i, dir) local s = by(g) s.m[0x28] = dir place(s, i.m[0], i.m[4]) moved = true return true end,
-    remove = function(_, g) drop(by(g)) return true end, reduce = function(_, g, n) local s = by(g) s.it.n = s.it.n - n if s.it.n <= 0 then drop(s) end return true end,
-    applyEquipInfo = function() body.hand.m[0x10], body.hand.m[0x18] = body.next.m[0x10], body.next.m[0x18] end }
+    move = function(_, g, kind, i, dir) local s = by(g) s.m[0x28] = dir place(s, i.m[0], i.m[4]) return true end,
+    remove = function(_, g) local s = by(g) if s.it.m[0x18] == body.hand.m[0x10] then body.hand.m[0x10], body.hand.m[0x18] = 0, 0 end drop(s) return true end,
+    reduce = function(_, g, n) local s = by(g) s.it.n = s.it.n - n if s.it.n <= 0 then drop(s) end return true end,
+    unequip = function(_, g, b) assert(b == false) if by(g).it.m[0x18] == body.hand.m[0x10] then body.hand.m[0x10], body.hand.m[0x18] = 0, 0 end return true end,
+    getEquippablePartsIDList = function(_, g) local out = {} for _, s in ipairs(slots) do if s.it.id == 9 and by(g).it.id == 1 then out[#out + 1] = { s.it.m[0x18], s.it.m[0x20] } end end return list(out, 16) end,
+    getPartsEquippableIDList = function(_, g) local out = {} for _, s in ipairs(slots) do if s.it.id == 1 then out[#out + 1] = { s.it.m[0x18], s.it.m[0x20] } end end return list(out, 16) end }
 body.hand, body.next = obj(), obj()
+local function step_of(o)                       -- one change, as the game does them
+    local s, kind = by(o.m[0x10], o.m[0x18]), o.t:match("_(%a+)$")
+    applied[#applied + 1] = kind
+    if kind == "Move" then s.m[0x28] = o.m[0x2C] place(s, o.m[0x24], o.m[0x28])
+    elseif kind == "ChangeCount" then s.it.n = o.m[0x20] if s.it.n <= 0 then drop(s) end
+    elseif kind == "Combine" then
+        local to = by(o.m[0x20], o.m[0x28])
+        local id = MIX[s.it.id .. " " .. to.it.id]
+        if not id then return false end
+        drop(s) to.it.id = id
+    elseif kind == "Craft" then
+        for _, m in ipairs(o.recipe.need) do less(m[1], m[2]) end
+        for r = 0, ROWS - 1 do for c = 0, COLS - 2 do
+            local n = item(o.recipe.gives, o.recipe.n, 2, 1, r, c, { most = 50 })
+            if whole() then return true end
+            drop(n)
+        end end
+        return false
+    end
+    return true
+end
+local function picture() local t = {} for i, s in ipairs(slots) do t[i] = { s = s, r = s.r, c = s.c, d = s.m[0x28], n = s.it.n, id = s.it.id } end return t end
+local function restore(t) for i = #slots, 1, -1 do slots[i] = nil end for i, x in ipairs(t) do slots[i] = x.s x.s.m[0x28] = x.d x.s.it.n, x.s.it.id = x.n, x.id place(x.s, x.r, x.c) end end
 case = obj { equip = function(_, g) body.hand.m[0x10], body.hand.m[0x18] = g.m[0], g.m[8] end, getItemCountSum = function(_, id) return sum(id) end, reduce = function(_, id, n) less(id, n) end, sort = function() case.sorted = true end,
-    getCraftResultCount = function(_, r) return r.out end }
-local recipe = obj { get_RequiredItems = function() return array { obj { get_ItemID = 5, get_RequiredNum = 10 }, obj { get_ItemID = 6, get_RequiredNum = 1 } } end }
-recipe.out = obj() recipe.out.m[0x10], recipe.out.m[0x14] = 3, 10
-local hp = obj { get_CurrentHitPoint = function(o) return o.v end, get_DefaultHitPoint = 1200 }
-hp.v = 700
-local guns, asked, hand = 0, 0, 4001
+    getCraftResultCount = function(_, r) return r.out end, getOwnerContextID = function() return obj() end,
+    applyOperations = function(_, l, really)
+        assert(really == true)
+        if broken.apply then error("the game raised an exception") end
+        local was = picture()
+        for _, o in ipairs(l.list) do if not step_of(o) then restore(was) return false end end
+        if not whole() then restore(was) return false end
+        return true
+    end,
+    getShortcutInfos = function() local t = {} for _, i in pairs(infos) do t[#t + 1] = i end return list(t) end,
+    getShortcutInfo = function(_, e, k, way) assert(e == 0) return infos[way * 10 + k] end,
+    getRegisteredShortcutDirection = function(_, g) for _, i in pairs(infos) do if i.m[0x10] == g.m[0] then return i.m[0x28] end end return -1 end,
+    getRegisteredShortcutType = function(_, g) for _, i in pairs(infos) do if i.m[0x10] == g.m[0] then return i.m[0x24] end end return -1 end,
+    regist = function(_, g, e, k, way)
+        for _, i in pairs(infos) do if i.m[0x10] == g.m[0] then i.m[0x10], i.m[0x18], i.m[0x2C] = 0, 0, 0xFFFFFFFF end end
+        local i = infos[way * 10 + k] i.m[0x10], i.m[0x18], i.m[0x2C], i.m[0x30] = g.m[0], g.m[8], by(g).it.id, 1
+    end,
+    unregist = function(_, e, k, way) local i = infos[way * 10 + k] i.m[0x10], i.m[0x18], i.m[0x2C] = 0, 0, 0xFFFFFFFF end,
+    changeActiveShortcutDirection = function(_, e, k, way) active = { e, k, way } return true end,
+    getPartsEquippedID = function(_, g) return guid_of(on_part[by(g)]) end,
+    equipParts = function(_, gun, part) assert(not on_part[by(part)]) on_part[by(part)] = by(gun) return true end,
+    unequipParts = function(_, part) on_part[by(part)] = nil end }
+local function recipe(gives, n, time, need)
+    local all = {}
+    for i, m in ipairs(need) do all[i] = obj { get_ItemID = m[1], get_RequiredNum = m[2] } end
+    local r = obj { get_RequiredItems = function() return array(all) end, get_CraftTime = time }
+    r.gives, r.n, r.need, r.out = gives, n, need, obj()
+    r.out.m[0x10], r.out.m[0x14] = gives, n
+    return r
+end
+local known, secret = recipe(3, 10, 0.5, { { 5, 10 }, { 6, 1 } }), recipe(7, 1, 0.5, { { 5, 10 } })
+local hp = obj { get_CurrentHitPoint = function(o) return o.v end, get_DefaultHitPoint = function(o) return o.full end, set_DefaultHitPoint = function(o, v) o.full = v end }
+local hp1 = obj { get_DefaultHitPoint = function(o) return o.full end }
+hp.v, hp.full, hp1.full = 700, 1200, 1200
+local asked, guns, bare, hand = 0, 0, 0, 4001
+local quick = true                              -- the first way is enough
+local function slot_weapon() local s = by(body.hand.m[0x10], body.hand.m[0x18]) return s and 4000 + s.it.id or 5600 end
+---- the options, by the same rules as the game
+local uses = {}
+local function menu_for(a)
+    menus = menus + 1
+    if broken.menu then error("the game raised an exception") end
+    local s = a.f.InventoryController == case and a.f.UniqueInventoryController == "keys" and by(a.f.Item.m[0x18], a.f.Item.m[0x20])
+    assert(s and s.r == a.m[0x24] and s.c == a.m[0x28], "the options are asked for the wrong cell")
+    local k, out = KINDS[s.it.id], {}
+    if k == GUN or k == MELEE then out[s.it.m[0x18] == body.hand.m[0x10] and 2 or 1] = true out[8], out[6], out[10] = true, true, true if s.it.id == 1 then out[3] = sum(9) > 0 end
+    elseif k == HERB then out[0], out[8], out[10] = hp.v < hp.full or s.it.id == 12, true, true
+    elseif k == POWDER then out[7], out[8], out[10] = true, true, true
+    elseif k == AMMO then out[8], out[10] = true, true
+    elseif k == PART then out[3], out[8], out[10] = true, true, true
+    elseif k == GRENADE then out[1], out[8], out[10] = true, true, true end
+    out[13] = true                              -- one that has no place here
+    return obj { ContainsKey = function(_, i) return out[i] ~= nil end, get_Item = function(_, i) return out[i] end }
+end
+local RANK = { [0] = 1, [1] = 2, [2] = 3, [7] = 4, [3] = 5, [6] = 6, [8] = 7, [10] = 8 }
+local sounds = obj { trigger = function(_, id) heard[#heard + 1] = id end }
+local gui_sounds = obj() gui_sounds.m[0x18] = sounds.a
+local SINGLES = { ["chainsaw.InventoryManager"] = obj { getItemCommandMenu = function(_, a) return menu_for(a) end, getCommandMenuPriority = function(_, k) return RANK[k] end },
+    ["chainsaw.ItemManager"] = obj { get_ItemDefinitionManager = function() return obj { existsCombineDefinition = function(_, k) return MIX[k.ids[1] .. " " .. k.ids[2]] ~= nil end } end },
+    ["chainsaw.CraftManager"] = obj { getCraftableRecipeList = function(_, id) return list { known, secret } end }, ["chainsaw.GuiSoundManager"] = gui_sounds }
+local function instance(t)
+    local o
+    o = obj({ [".ctor"] = function(_, a, b, c, d, e)
+        if t:find("CraftMenuDrawInfo") then
+            if broken.recipes then error("the game raised an exception") end
+            assert(d == case and e == "keys")
+            o.m[0x30] = list((c == 5 or c == 6) and { known } or {}).a
+        elseif t:find("_Craft$") then assert(b == case and mem[c.m[0x10]] and d == nil) o.recipe = a
+        elseif t:find("ItemCombineKey") then o.ids = { a, b } end
+    end, Add = function(_, x) o.list[#o.list + 1] = x end }, t)
+    o.list, made[#made + 1] = {}, t
+    return o
+end
 ---- what the block takes from the rest of the script
-local env = setmetatable({ min = math.min, max = math.max, abs = math.abs, floor = math.floor, IN_HAND = "hand", NEXT_EQUIP = "next", APPLY = 0x28, EQUIP = 0,
-    C = { slots = function() return { table.unpack(slots) } end, n = 0, armed = true, play = true, two = { hp = hp }, twin = { got = function() return true end }, pad = obj { get_Button = 0 },
-        model = { ready = function() return false end, soon = function() return false end },
-        p2 = obj { get_HeadUpdater = function() return obj { requestEquipInventory = function() asked = asked + 1 end, requestWeaponEquip = function() guns, hand = guns + 1, 4000 + by({ m = { [0] = body.hand.m[0x10], [8] = body.hand.m[0x18] } }).it.calls.get_ItemId end,
-            get_Equipment = function() return obj { get_EquipWeaponID = function() return hand end } end } end } },
+local watched = 0
+local env = setmetatable({ min = math.min, max = math.max, abs = math.abs, floor = math.floor, IN_HAND = "hand", NEXT_EQUIP = "next", APPLY = 0x28, EQUIP = 0, feel = {},
+    C = { slots = function() return { table.unpack(slots) } end, n = 0, armed = true, play = true, two = { hp = hp }, pad = obj { get_Button = 0 },
+        twin = { got = function() return true end, with = function(what, f) watched = watched + 1 f() end },
+        model = { ready = function() return false end, soon = function() return false end, faces = { flip = function() end } },
+        p1 = obj { get_HitPoint = function() return hp1 end, get_HeadUpdater = function() return obj { get_UniqueInventoryController = "keys", addMaxHitPoint = function(_, n) hp1.full = hp1.full + n end } end },
+        p2 = obj { get_HeadUpdater = function() return obj { requestEquipInventory = function() asked = asked + 1 if quick then hand = slot_weapon() end end, requestWeaponEquip = function() guns, hand = guns + 1, slot_weapon() end,
+            get_Equipment = function() return obj { get_EquipWeaponID = function() return hand end, requestEquipBareHand = function(_, a, b) assert(a == false and b == false) bare, hand = bare + 1, 5600 end } end } end } },
     cam = { on = true }, contents = function() return body end, entry = function(b, l, i) return i == 0 and b[l] or nil end,
-    node = function(o, i) return mem[o:read_qword(i)] end, single = function() return obj { getCraftableRecipeList = function() return list { recipe } end } end,
+    node = function(o, i) return mem[o:read_qword(i)] end, single = function(n) return SINGLES[n] end,
     loot = { case = function() return case end, name = function() return "Item" end, note = function() end, KIND = { call = function(_, _, id) return KINDS[id] end },
-        worth = function(it) return it.calls.get_ItemId == 4 and 400 or 0, false end, eat = function(id, g) less(id, 1) hp.v = hp.v + g end,
-        give = function(_, id, n) item(id, n, 2, 1, 6, 0, { most = 50 }) return 0 end },
+        worth = function(it) return (it.id == 4 or it.id == 11 or it.id == 12) and 400 or 0, it.id == 12 and 200 or false end, eat = function(id, g, which) uses[#uses + 1] = which.m[0] by(which).it.n = 0 drop(by(which)) hp.v = hp.v + g end,
+        give = function(_, id, n) for r = 0, ROWS - 1 do for c = 0, COLS - 2 do local s = item(id, n, 2, 1, r, c, { most = 50 }) if whole() then return 0 end drop(s) end end return n end },
     log = { info = function(s) logs[#logs + 1] = s if s:find("ERROR") then print(s) os.exit(1) end end }, try = function(w, f, ...) return f(...) end,
     os = { clock = function() return clock end }, ValueType = { new = function() return obj() end },
-    sdk = { find_type_definition = function(t) return { get_method = function(_, m) return { call = function(_, _, a, b)
+    sdk = { create_instance = instance, find_type_definition = function(t) return { get_method = function(_, m) return { call = function(_, _, a, b)
         if m:find("getWeaponID") then return 4000 + a end
-        if m:find("NameMsg") then return a elseif m:find("CaptionMsg") then return -a end
-        if t == "via.gui.message" then return a > 0 and NAMES[a] or "A custom handgun made for Leon. While keeping the basic design of the MUP, its <COLOR>parts</COLOR> were carefully chosen and machined to improve performance." end
+        if m:find("NameMsg") then return a elseif m:find("CaptionMsg") then return -a elseif m:find("getMsgId") then return 1000 + a end
+        if t == "via.gui.message" then
+            if a >= 1000 then return ({ [0] = "Use", "Equip", "Unequip", "Attach Parts", [6] = "Set <b>Shortcut</b>", [7] = "Craft", [8] = "Examine", [10] = "Discard" })[a - 1000] end
+            return a > 0 and NAMES[a] or "A custom handgun made for Leon. While keeping the basic design of the MUP, its <COLOR>parts</COLOR> were carefully chosen and machined to improve performance."
+        end
     end } end } end },
     __draw = { like = { g = {} } } }, { __index = _G })
 local size, sizes = 16, {}
@@ -99,53 +225,116 @@ env.cross = function(x, y) shape("t", x - 5, y - 9, 18, 0xFFFFFFFF, "x") end
 env.centered = function(s, x, y) shape("t", x - #s * size * WIDE / 2, y, size, 0xFFFFFFFF, s) end
 assert(load(block, "case", "t", env))()
 local bag = env.C.bag
-item(1, 1, 3, 2, 0, 0) item(2, 1, 4, 1, 2, 0) item(3, 6, 2, 1, 0, 4, { most = 50 }) item(3, 20, 2, 1, 1, 4, { most = 50 }) item(4, 1, 1, 2, 0, 7, { most = 1 }) item(5, 30, 1, 1, 4, 4, { most = 50 }) item(6, 2, 1, 1, 4, 5, { most = 10 })
-item(8, 1, 3, 2, 5, 6)
-body.hand.m[0x10], body.hand.m[0x18] = slots[1].it.m[0x18], slots[1].it.m[0x20]
+local gun = item(1, 1, 3, 2, 0, 0)
+item(2, 1, 4, 1, 2, 0) item(3, 6, 2, 1, 0, 4, { most = 50 }) item(3, 20, 2, 1, 1, 4, { most = 50 }) item(4, 1, 1, 2, 0, 7) item(5, 30, 1, 1, 4, 4, { most = 50 }) item(6, 2, 1, 1, 4, 5, { most = 10 })
+local shotgun = item(8, 1, 3, 2, 5, 6)
+body.hand.m[0x10], body.hand.m[0x18] = gun.it.m[0x18], gun.it.m[0x20]
 local UP, DOWN, LEFT, RIGHT, X, SQ, O_, R1, L3 = 1, 2, 4, 8, 32, 64, 128, 1024, 4096
-local function press(...) for _, k in ipairs { ... } do clock = clock + 1 env.C.n = env.C.n + 1 bag.input(k, k, 0, 0) bag.input(0, 0, 0, 0) bag.step() end end
+local function press(...) for _, k in ipairs { ... } do clock = clock + 1 env.C.n = env.C.n + 1 bag.input(k, k, 0, 0, 0, 0) bag.input(0, 0, 0, 0, 0, 0) bag.step() end end
+local function keep(k, t) clock = clock + 1 bag.input(k, k, 0, 0, 0, 0) for _ = 1, 20 do clock = clock + t / 20 env.C.n = env.C.n + 1 bag.input(k, 0, 0, 0, 0, 0) end bag.input(0, 0, 0, 0, 0, 0) end
+local function wait(n) for _ = 1, n or 200 do env.C.n = env.C.n + 1 bag.step() end end
+local function on(r, c) bag.r, bag.c = r, c end
+local function names() local s = {} for i, o in ipairs(bag.menu or {}) do s[i] = (o[3] and "" or "-") .. o[1] end return table.concat(s, ", ") end
+local function pick(what)                       -- opens the options of what is under the cursor and takes that one
+    press(X)
+    for i, o in ipairs(bag.menu) do if o[1] == what then bag.menu.i = i press(X) return end end
+    check(false, "there is no " .. what .. " in " .. names())
+end
 local function show(name)
     shapes = {}
     bag.draw()
+    assert(#sizes == 0, "a size of letter was left behind")
     if OUT then local f = io.open(OUT .. "/" .. name .. ".txt", "w") f:write(table.concat(shapes, "\n")) f:close() end
     return #shapes
 end
+local function written(s) for _, l in ipairs(shapes) do if l:sub(1, 2) == "t\t" and l:find(s, 1, true) then return true end end return false end
 bag.open()
 check(bag.on and bag.mute and #bag.list == 8, "opens with everything in it, and keeps the buttons from the game")
-check(show("1_open") > 40, "something is drawn")
-press(X) check(bag.menu == nil, "nothing to do with the gun in hand")
+check(show("01_open") > 40 and written("SG-09 R") and written("Auto-sort"), "something is drawn")
+---- everything has its options, those of the game
+press(X) check(names() == "Unequip, -Attach Parts, Set Shortcut, Examine, Discard", "the gun in hand has its options, in the order and with the words of the game: " .. names())
+show("02_menu_gun") check(written("Set Shortcut") and written("Unequip"), "and they are drawn")
+press(O_) check(not bag.menu and bag.on, "and closed again")
+for _, e in ipairs(bag.list) do on(e.r, e.c) press(X) check(bag.menu and #bag.menu >= 2 and not (bag.hint or ""):find("Nothing"), "options of " .. NAMES[e.id] .. ": " .. names()) press(O_) end
+broken.menu = true
+on(0, 0) press(X) check(names():find("Unequip") and names():find("Discard"), "the same if the game does not answer: " .. names()) press(O_)
+for _, e in ipairs(bag.list) do on(e.r, e.c) press(X) check(bag.menu and #bag.menu >= 2, "options by our rules of " .. NAMES[e.id] .. ": " .. names()) press(O_) end
+broken.menu = nil
+---- in and out of the hand
+on(0, 0) pick "Unequip" check(body.hand.m[0x10] == 0 and active[3] == 4 and env.C.bare, "out of its slot, and the D-pad in the middle") wait() check(hand == 5600 and asked == 1 and bare == 0 and not bag.hand, "and out of the hand")
+bag.read() press(X) check(names():find("^Equip"), "now it can be equipped") press(O_)
+quick = false hand = 4001 pick "Equip" check(active[3] == 4, "it has no place in the D-pad") hand = 5600 wait() check(guns == 1 and hand == 4001 and not env.C.bare, "back in the hand, asking again if it has to")
+pick "Unequip" wait() check(bare == 1 and hand == 5600, "bare hands, asked for in another way if it has to") quick = true
+on(5, 6) pick "Equip" wait() check(hand == 4008 and body.hand.m[0x10] == shotgun.it.m[0x18], "the other gun")
+hand = 5600 bag.read() press(X) check(names():find("Equip") == 1 and names():find("Unequip"), "its slot has it but the hand does not: both can be chosen") press(O_) pick "Equip" wait() check(hand == 4008, "and it comes")
+---- the D-pad
+on(0, 0) pick "Set Shortcut" check(bag.wheel and bag.wheel.way == 3 and bag.wheel.k == 0, "the places of the D-pad") show("03_wheel") check(written("Choose"), "drawn")
+press(RIGHT) check(bag.wheel.way == 1 and bag.wheel.k == 0, "to the right") press(RIGHT) check(bag.wheel.k == 2, "again: the second one") press(X)
+check(not bag.wheel and infos[12].m[0x10] == gun.it.m[0x18] and infos[12].m[0x2C] == 1, "it stays there")
+pick "Equip" check(active[2] == 2 and active[3] == 1, "equipped from the case, the D-pad follows") wait()
+pick "Set Shortcut" check(bag.wheel.way == 1 and bag.wheel.k == 2, "it starts where it is") show("04_wheel_set") press(SQ) check(infos[12].m[0x10] == 0, "cleared") press(O_) check(not bag.wheel and bag.menu and bag.menu[bag.menu.i][1] == "Set Shortcut", "back to its options") press(O_)
+---- making things
 press(DOWN) check(bag.r == 2, "down goes past the gun")
-press(UP, RIGHT, RIGHT) check(bag.c == 4 and bag.r == 1, "right goes to the ammunition")
-press(X) check(bag.menu and bag.menu[1][1] == "Craft" and bag.menu[2][1] == "Discard", "what can be done with it") show("2_menu")
-press(X) check(bag.recipes and #bag.recipes == 1 and bag.recipes[1].ok, "its recipes") show("3_craft")
-press(X) check(sum(3) == 36 and sum(5) == 20 and sum(6) == 1 and not bag.recipes, "making one takes the materials and gives the result")
-press(SQ) check(bag.move, "picked up") press(RIGHT) show("4_move")
-press(R1) check(bag.move.w == 1 and bag.move.h == 2, "turned") press(RIGHT, RIGHT, X)
-check(bag.move ~= nil, "it does not go over other things")
-press(RIGHT, X) check(moved and not bag.move and slots[4].r == 1 and slots[4].c == 8 and slots[4].m[0x28] == 1, "and it goes where it fits")
-bag.r, bag.c = 0, 4 press(SQ) bag.r, bag.c = 6, 0 press(X) check(#slots == 8 and sum(3) == 36, "the same things make one pile")
-bag.r, bag.c = 0, 7 press(X) check(bag.menu[1][1] == "Use", "the herb can be used") press(X) check(hp.v == 1100 and sum(4) == 0, "and it heals")
-bag.r, bag.c = 5, 7 press(X) check(bag.menu[1][1] == "Equip", "the other gun can be equipped") press(X)
-bag.read() check(bag.at[507].slot and not bag.at[507].held and not bag.at[0].slot, "it takes the place of the other one")
-for i = 1, 200 do env.C.n = env.C.n + 1 bag.step() end check(asked == 1 and guns == 1 and hand == 4008 and not bag.hand and bag.read() and bag.at[507].held, "and it is taken in hand, asking again if it has to")
-hand = 4002 bag.read() bag.r, bag.c = 5, 7 press(X) check(bag.menu and #bag.menu == 1 and bag.menu[1][1] == "Equip", "the gun of the slot can be asked for when the hand has another one") press(X)
-for i = 1, 200 do env.C.n = env.C.n + 1 bag.step() end check(hand == 4008, "and it comes")
-bag.r, bag.c = 0, 0 press(X, DOWN, X) check(bag.ask, "it asks before throwing something away") show("5_ask")
-local n = #slots press(O_) check(#slots == n and not bag.ask, "no is no") press(X, DOWN, X, X) check(#slots == n - 1, "yes is yes")
+on(4, 4) pick "Craft" check(bag.recipes and #bag.recipes == 1 and bag.recipes[1].ok and bag.recipes[1].id == 3, "only what player 1 has learned") show("05_craft") check(written("Handgun Ammo") and written("30/10"), "with what it takes")
+press(X) check(sum(3) == 26, "a short press does nothing: it has to be held") keep(X, 0.6)
+check(sum(3) == 36 and sum(5) == 20 and sum(6) == 1 and bag.recipes and #bag.recipes == 1, "held: takes the materials, gives the result, and more can be made") show("06_crafted") check(written("Handgun Ammo +10"), "and says so")
+keep(X, 0.6) check(sum(3) == 46 and sum(5) == 10 and sum(6) == 0 and bag.recipes and not bag.recipes[1].ok, "until something is missing") press(X) check(sum(3) == 46 and bag.hint == "Something is missing", "and then it says so") press(O_) check(bag.menu ~= nil, "back") press(O_)
+item(6, 3, 1, 1, 4, 5, { most = 10 }) broken.recipes = true bag.read() pick "Craft" check(#bag.recipes == 2, "all of them if the game does not list them") press(O_, O_) broken.recipes = nil
+broken.apply = true pick "Craft" keep(X, 0.6) check(sum(3) == 56 and sum(5) == 0 and not bag.recipes, "by hand if the game does not do it") broken.apply = nil
+---- moving, joining and changing places
+restore({}) local a, b, c = item(3, 40, 2, 1, 0, 0, { most = 50 }), item(3, 20, 2, 1, 1, 0, { most = 50 }), item(1, 1, 3, 2, 3, 0)
+local d, g, r, y = item(8, 1, 3, 2, 3, 5), item(4, 1, 1, 2, 0, 6), item(10, 1, 1, 2, 0, 8), item(12, 1, 1, 2, 5, 9)
+bag.read() applied = {}
+on(3, 0) press(SQ) check(bag.move, "picked up") press(RIGHT) show("07_move") press(O_) check(not bag.move and c.r == 3 and c.c == 0 and #applied == 0, "and left as it was")
+on(3, 0) press(SQ, X) check(not bag.move and #applied == 0, "put back in the same place")
+on(3, 0) press(SQ, R1) check(bag.move.w == 2 and bag.move.h == 3, "turned") press(RIGHT, RIGHT, X) check(not bag.move and c.m[0x28] == 1 and c.r == 3 and c.c == 2 and table.concat(applied, " ") == "Move", "and it goes where it fits")
+applied = {} on(1, 0) press(SQ) press(UP) check(bag.fits(), "over the same thing") press(X) check(a.it.n == 40 and b.it.n == 20 and bag.move and bag.move.e.n == 10 and #applied == 0, "the pile is full: the rest is still in the hand, and nothing has been told to the game")
+bag.read() check(bag.list[1].n == 50, "but it is seen") press(O_) bag.read() check(bag.list[1].n == 40 and bag.list[2].n == 20, "and it can be undone")
+on(1, 0) press(SQ, UP, X, DOWN, DOWN, X) check(a.it.n == 50 and b.it.n == 10 and b.r == 2 and b.c == 0, "or left somewhere else: " .. table.concat(applied, " "))
+applied = {} less(3, 45) bag.read() check(sum(3) == 15, "(less)") on(0, 0) local left = #slots item(3, 5, 2, 1, 6, 0, { most = 50 }) bag.read() on(6, 0) press(SQ) on(bag.at[0] and 0 or 2, 0) press(X) check(#slots == left and sum(3) == 20 and table.concat(applied, " ") == "ChangeCount ChangeCount", "the same things make one pile")
+applied = {} on(0, 6) press(SQ, RIGHT, RIGHT) check(bag.r == 0 and bag.c == 8 and bag.fits(), "a herb over another") press(X) check(not bag.move and r.it.id == 11 and not by(g.it.m[0x18], g.it.m[0x20]) and table.concat(applied, " ") == "Combine", "makes the mixed one, in its place")
+applied = {} on(3, 2) press(SQ, RIGHT, RIGHT, RIGHT) check(bag.fits(), "a gun over another") press(X) check(bag.move and bag.move.key == d.it.m[0x18] .. " " .. d.it.m[0x20] and #applied == 0, "they change places: the other one is in the hand")
+show("08_change") check(bag.at[305].id == 1 and bag.at[305].turned and #bag.list == #slots, "and the first one is seen where it was left")
+bag.step() env.C.n = env.C.n + 10 - env.C.n % 10 bag.step() check(bag.at[305].id == 1 and bag.move, "also when it is read again")
+press(O_) check(not bag.move and bag.at[302].id == 1 and bag.at[305].id == 8, "undone, both are where they were")
+on(3, 2) press(SQ, RIGHT, RIGHT, RIGHT, X, LEFT, LEFT, LEFT, LEFT, X) check(not bag.move and c.c == 5 and c.r == 3 and d.c == 1 and d.r == 3 and table.concat(applied, " ") == "Move Move", "and the other one goes where the first was: " .. c.c .. " " .. d.c)
+applied = {} on(3, 1) press(SQ, RIGHT, RIGHT, X) check(bag.move and bag.move.e.id == 1, "again") hp.v = 100 bag.step() check(not bag.on and c.c == 5 and d.c == 1 and #applied == 0, "a wound closes it, and nothing is lost") env.C.n = env.C.n + 9 bag.step() bag.open()
+on(3, 1) press(SQ) press(LEFT, UP, UP, UP) check(bag.r == 0 and bag.c == 0 and not bag.move.e.none, "to the corner") item(5, 1, 1, 1, 0, 1) bag.read() check(not bag.fits() or #slots > 0, "over two things") press(X) check(bag.move and bag.hint == "It does not fit" and #applied == 0, "it does not go over two") press(O_)
+drop(slots[#slots]) bag.read()
+---- healing
+on(0, 8) hp.v = 700 press(X) check(names():find("^Use"), "a herb can be used") press(X) check(hp.v == 1100 and uses[1] == r.it.m[0x18], "that one, and it heals")
+on(5, 9) bag.read() pick "Use" check(hp1.full == 1400 and hp.full == 1400 and hp.v == 1400, "the ones that raise the limit do it for both players")
+local h2 = item(4, 1, 1, 2, 5, 9) bag.read() press(X) check(names():find("^%-Use") and bag.menu[bag.menu.i][1] == "Examine", "with all its health it is not offered: " .. names()) press(UP, X) check(bag.menu and bag.hint == "Health is full", "and it says why") press(O_)
+---- parts of a gun
+local sight = item(9, 1, 1, 1, 6, 4) bag.read() on(3, 5) pick "Attach Parts" check(bag.parts and #bag.parts == 1 and not bag.parts[1].on, "what goes with the gun") show("09_parts") check(written("Red Dot Sight") and written("Attach"), "drawn")
+press(X) check(on_part[sight] == c and bag.parts[1].on, "put on") show("10_parts_on") press(X) check(not on_part[sight] and not bag.parts[1].on, "and taken off") press(X, O_, O_)
+on(6, 4) pick "Attach Parts" check(#bag.parts == 1 and bag.parts[1].o.id == 1 and bag.parts[1].on, "and from the part, the guns it goes with") press(O_, O_)
+---- looking at something
+on(3, 5) pick "Examine" check(bag.look and bag.look.e.id == 1, "examined") show("11_look") check(written("Rotate"), "drawn")
+for _ = 1, 30 do clock = clock + 1 / 60 bag.input(0, 0, 0, 1, 1, 0.5) end check(bag.look.yaw > 1 and bag.look.pitch < -0.4 and bag.look.near > 1.3, "the sticks turn it and bring it closer") press(O_) check(not bag.look and bag.menu, "back to its options") press(O_)
+---- throwing away
+on(6, 4) pick "Discard" check(bag.ask, "it asks before throwing something away") show("12_ask")
+local n = #slots press(O_) check(#slots == n and not bag.ask and bag.menu, "no is no") press(O_) pick "Discard" press(X) check(#slots == n - 1, "yes is yes")
+on(3, 5) pick "Equip" wait() bag.read() check(hand == 4001 and bag.at[305].held, "in hand") pick "Discard" press(X) check(hand == 4001 and bag.hand and bag.hand.bare, "also what is in hand") wait() check(hand == 5600 and env.C.bare and not bag.at[305], "and then the hands are empty")
 press(L3) check(case.sorted, "sorted by the game")
 ---- with the models and the interfaces of the game in place, only what those do not have is drawn
+item(3, 9, 2, 1, 0, 3, { most = 50 }) bag.read()
 local drawn, none = false, false
 env.draw.line = function(...) shape("l", ...) end
-env.C.model = { soon = function() return false end, ready = function() return true end, spot = function(r, c) return 1130 + c * 62, 400 + r * 50 end, has = function(k) return not none end,
+env.C.model = { soon = function() return false end, ready = function() return true end, spot = function(r, c) return 1130 + c * 62, 212 + r * 63 end, has = function(k) return not none end,
     faces = { shown = function() return not drawn end, flip = function() drawn = not drawn return drawn and "Drawn plates" or "Original plates" end } }
 local function count(...) local n = 0 for _, l in ipairs(shapes) do for _, k in ipairs { ... } do if l:sub(1, #k) == k then n = n + 1 end end end return n end
 local function numbers() local n = 0 for _, l in ipairs(shapes) do if l:match("^t\t.*\t%d+$") then n = n + 1 end end return n end
-bag.read() local pile for _, e in ipairs(bag.list) do if e.most > 1 then pile = e end end bag.r, bag.c = pile.r, pile.c show("6_original")
-check(pile and count("l", "p", "q", "c") == 0 and numbers() == 0, "with the interfaces of the game there are no drawn plates, numbers or cursor")
-none = true show("7_flat") check(count("p") == #bag.list and count("l", "c") == 0, "what has no model still has its picture") none = false
-press(SQ) show("8_carry") check(bag.move and count("l", "q") == 0 and bag.fits(), "nor while something is moved") press(O_)
-press(8192) show("9_drawn") check(drawn and count("l") > 0 and numbers() > 2 and bag.hint == "Drawn plates", "R3 brings the drawn ones back") press(8192) check(not drawn and bag.on, "and takes them away")
+on(0, 3) show("13_original")
+check(bag.under() and count("l", "p", "q", "c") == 0 and numbers() == 0, "with the interfaces of the game there are no drawn plates, numbers or cursor")
+none = true show("14_flat") check(count("p") == #bag.list and count("l", "c") == 0, "what has no model still has its picture")
+pick "Examine" show("15_look_flat") check(count("p") == #bag.list + 1, "and it is what is examined") none = false show("16_look") check(count("p") == 0, "and with it, only the model") press(O_, O_)
+press(SQ) show("17_carry") check(bag.move and count("l", "q") == 0 and bag.fits(), "nor while something is moved") press(O_)
+press(X) show("18_menu") press(O_)
+press(8192) show("19_drawn") check(drawn and count("l") > 0 and numbers() > 0 and bag.hint == "Drawn plates", "R3 brings the drawn ones back") press(8192) check(not drawn and bag.on, "and takes them away")
 press(O_) check(not bag.on, "closes") env.C.n = env.C.n + 1 bag.step() check(not bag.mute, "and gives the buttons back")
 hp.v = 1100 bag.open() check(bag.on, "opens again") hp.v = 900 bag.step() check(not bag.on, "a wound closes it")
 env.C.two.down = 5 env.C.n = env.C.n + 99 bag.step() bag.open() check(not bag.on, "not while down")
+check(env.feel.hush == nil and watched > 5 and #heard > 40, "the sounds of the game are asked for, and controller 1 is left alone: " .. #heard)
+for _, l in ipairs(logs) do if os.getenv("SHOW") then print(l) end end
 print("RESULT: the case works")

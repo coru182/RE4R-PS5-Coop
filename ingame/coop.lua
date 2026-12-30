@@ -552,7 +552,7 @@ local function arm()
     log.info("player 2 had: " .. carried(to))
     unhand(to)
     to:call("applySaveData(chainsaw.InventorySaveDataBase)", save)
-    C.armed, C.found = true, nil
+    C.armed, C.found, C.bare = true, nil, nil
     log.info("player 2 carries: " .. carried(to))
     try("hand over", hand_over, from, to)
     try("own case", C.restore, to)
@@ -570,7 +570,7 @@ end
 
 local EMPTY = 0xFFFFFFFF
 local function rearm()                          -- player 1 found its first gun, or player 2 was left without one
-    if not C.armed or C.armt or C.menu or (C.arms or 0) >= 8 then return end
+    if not C.armed or C.armt or C.menu or C.bare or (C.arms or 0) >= 8 then return end        -- bare: it put its gun away
     local function has(c)
         local id = c:call("get_HeadUpdater"):call("get_InventoryController"):call("getEquippedItemId(chainsaw.EquipType)", 0)
         return id ~= nil and id & EMPTY ~= EMPTY
@@ -809,7 +809,7 @@ local RECENT = 20                               -- frames
 sdk.hook(VIB:get_method("triggerVibration(System.UInt32, System.UInt32, soundlib.SoundVibrationManager.SideType, System.Single, System.Single)"), function(args)
     feel.all = (feel.all or 0) + 1
     if not C.p2 or not C.pad then return end
-    if feel.on or feel.on == nil and feel.alone() then
+    if feel.hush or feel.on or feel.on == nil and feel.alone() then
         feel.shakes = feel.shakes + 1
         return sdk.PreHookResult.SKIP_ORIGINAL
     end
@@ -849,6 +849,104 @@ end, function(ret)
     feel.on = nil
     return ret
 end)
+-- What player 2 does has to be as loud as what player 1 does. The game has one pair of ears, at camera 1, and one body it
+-- calls the player's, the first of its list: only the shots of that one get the echo of the place around it and come from
+-- all around instead of from a point. So a shot of player 2 passes for one of that body while the game decides about it,
+-- its distance to the ears is scaled to the one from its own camera, and nothing in between muffles it.
+local BODY, LOUD, WALLS = 0xC8, 0x120, 0x8C     -- RequestInfo: TargetGameObj, AttenuationScalingFactor, _CalcObsOcl and _UpdateObsOcl
+local TRIGGER, WIDTH, BOX, SHOT = 0x10, 0x94, 0xD0, 0x150        -- its _TriggerId, _Spatialization and Container; SoundGunContainer._TriggerShot
+local TO_BODY = "set_TargetGameObj(via.GameObject)"
+local loud = { passed = 0, scaled = 0, most = 1, told = { 0, 0 } }
+feel.loud = loud
+local function managed(a) return a and a ~= 0 and sdk.to_managed_object(sdk.to_ptr(a)) or nil end
+local function apart(a, b) return sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2) end
+local function lend(i)                          -- true: from now on it passes for a sound of player 1
+    local his = i:read_qword(BODY) == C.body and managed(C.body1)
+    if not his then return false end
+    i:call(TO_BODY, his)
+    loud.passed = loud.passed + 1
+    return true
+end
+local function give_back(i)
+    local mine = i:read_qword(BODY) == C.body1 and managed(C.body)
+    if mine then i:call(TO_BODY, mine) end
+end
+local function passes(args)
+    if not C.p2 or not C.body or not C.body1 then return end
+    local ok, i = pcall(function()
+        local go, i = source(args[3])
+        return go and owned(go) and lend(i) and hold(i) or nil
+    end)
+    if ok and i then thread.get_hook_storage().lent = i end
+end
+local function passed(ret)
+    local i = thread.get_hook_storage().lent
+    if i then pcall(give_back, i) end
+    return ret
+end
+sdk.hook(sdk.find_type_definition("chainsaw.SoundGunContainer"):get_method("trigger(soundlib.SoundManager.RequestInfo)"), passes, passed)
+sdk.hook(sdk.find_type_definition("chainsaw.SoundContainerApp"):get_method("<trigger>g__setPlayerListener|68_0(soundlib.SoundManager.RequestInfo)"), passes, passed)
+local LISTENER = sdk.find_type_definition("chainsaw.SoundListenerApp")
+function loud.ears()                            -- where the game listens from, and where it would with camera 2
+    if loud.at ~= C.n then
+        loud.at, loud.one, loud.two = C.n, nil, C.eye
+        local o = LISTENER:get_method("getMainListener()"):call(nil)
+        loud.one = o and o:call("get_CurrentLisPos") or nil
+        local d = o and C.eye and o:call("get_Offset")
+        if d and abs(d.x) + abs(d.y) + abs(d.z) > 0.01 then      -- it may stand a little off its camera, which looks along -Z
+            local f = C.fwd
+            local w = max(sqrt(f.x * f.x + f.z * f.z), 0.01)
+            local rx, rz = -f.z / w, f.x / w
+            loud.two = { x = C.eye.x + rx * d.x - rz * f.y * d.y - f.x * d.z, y = C.eye.y + w * d.y - f.y * d.z, z = C.eye.z + rz * d.x + rx * f.y * d.y - f.z * d.z }
+        end
+    end
+    return loud.one, loud.two
+end
+function loud.level(i, go)                      -- as loud as if the ears were at camera 2
+    local one, two = loud.ears()
+    local t = one and two and go:call("get_Transform")
+    local at = t and t:call("get_Position")
+    if not at then return end
+    local far, near = apart(one, at), max(apart(two, at), 0.5)
+    local k = min(max(far / near, 1), 60)
+    local was = i:read_float(LOUD)
+    if was == 1 or not (was > 0) then i:write_float(LOUD, k) loud.scaled = loud.scaled + 1 loud.most = max(loud.most, k) end
+    i:write_byte(WALLS, 0) i:write_byte(WALLS + 1, 0)
+    return far, near, k
+end
+function loud.tell(who, i, go, mask, far, near, k)       -- for the report: the first shots of each one
+    if loud.told[who] >= 6 or not comp(go, "chainsaw.SoundGunContainer") then return end
+    local box = managed(i:read_qword(BOX))
+    if not box or box:read_dword(SHOT) ~= i:read_dword(TRIGGER) then return end
+    loud.told[who] = loud.told[who] + 1
+    if not far then
+        local one, t = loud.ears(), go:call("get_Transform")
+        far = one and apart(one, t:call("get_Position")) or -1
+    end
+    log.info(string.format("shot of player %d heard: %s, listeners %d, width %d, %.1f m from the ears%s, passed for one of player 1 %d times", who, tostring(go:call("get_Name")), mask, i:read_dword(WIDTH), far,
+        k and string.format(", %.1f m from its own camera, scale %.2f", near, k) or string.format(", scale %.2f, walls %d", i:read_float(LOUD), i:read_byte(WALLS)), loud.passed))
+end
+-- Which controller has a speaker of its own: the engine keeps eight places where sounds come out, one for each listener.
+local DRIVER = sdk.find_type_definition("via.simplewwise.Driver")
+local THIS_ONE, SLOT_OF_IT, PLACES, WIDE = 0x4EFF50, 0x10F1E4D8, 0xDC0, 0x30      -- setOutputDeviceId and the pointer to the driver, from the start of the game
+function loud.places()
+    local o, f = C.p1, DRIVER:get_method("setOutputDeviceId(System.UInt32, System.UInt64)"):get_function()
+    local base = f and sdk.to_int64(f) - THIS_ONE
+    if not o or not base then return end
+    local me = addr(o)
+    local d = o:read_qword(base + SLOT_OF_IT - me)
+    if d == 0 then return end
+    for n = 0, 7 do
+        local at = d + PLACES + n * WIDE - me
+        local kind, set = o:read_dword(at + 0x14), o:read_dword(at + 0x18)
+        log.info(string.format("sounds come out, listener %d: mask %d, user %d, kind %d, set %x, device %x, number %x, active %s", n, o:read_dword(at + 0xC), o:read_dword(at + 0x10), kind, set, o:read_dword(at + 0x1C), o:read_qword(at + 0x20),
+            tostring(DRIVER:get_method("getActivateListener(System.UInt32)"):call(nil, n))))
+    end
+    local p = DRIVER:get_method("get_PlayerPositionForDistanceDecay()"):call(nil)
+    local one, two = loud.ears()
+    log.info(string.format("sounds fade with the distance to the player %s (%s); ears at %s, for player 2 at %s; users %s and %s", tostring(DRIVER:get_method("get_CalcDistanceDecayAtPlayerPos()"):call(nil)), p and vec(p) or "nil", one and vec(one) or "nil", two and vec(two) or "nil",
+        tostring(sdk.find_type_definition("via.UserService"):get_method("getNativeUserId(via.UserIndex)"):call(nil, 0)), tostring(sdk.find_type_definition("via.UserService"):get_method("getNativeUserId(via.UserIndex)"):call(nil, 1))))
+end
 -- The finer ones are not asked for by a sound but by the recording it plays: the engine tells which one started and
 -- for which object. A request only gets its numbers later, when it leaves the queue, so those of player 2 are kept a while.
 function feel.keep(i, one)
@@ -860,9 +958,18 @@ sdk.hook(sdk.find_type_definition("soundlib.SoundManager"):get_method("postReque
     feel.posts = (feel.posts or 0) + 1
     local ok, r, i, go = pcall(function() local go, i = source(args[2]) return go and (owned(go) and 2 or first(go) and 1), i, go end)
     if not ok or not r then return end
-    if r == 1 then feel.keep(i, true) return end
     local m = i:read_byte(EARS)
+    if r == 1 then
+        if loud.told[1] < 6 then try("sound of player 1", loud.tell, 1, i, go, m) end
+        feel.keep(i, true)
+        return
+    end
     if m & SPEAKER ~= 0 then i:write_byte(EARS, m & ~SPEAKER) feel.quiet = (feel.quiet or 0) + 1 end
+    try("loudness of player 2", function()
+        give_back(i)
+        local far, near, k = loud.level(i, go)
+        if loud.told[2] < 6 then loud.tell(2, i, go, m, far, near, k) end
+    end)
     feel.keep(i)
     feel.names = feel.names or {}
     local name = tostring(go:call("get_Name"))
@@ -894,6 +1001,7 @@ function feel.step()
     local hp = c and C.n % 2 == 0 and c:call("get_HitPoint")
     local v = hp and hp:read_dword(0x14)
     if v then if feel.life1 and v < feel.life1 then feel.hurt1 = C.n end feel.life1 = v end
+    if loud.told[2] > 0 and not loud.listed then loud.listed = true try("where sounds come out", loud.places) end
 end
 -- What player 2 has to feel is given to its controller directly: its shots and its wounds.
 local VIBRATION = 3                             -- the option of the game
@@ -925,7 +1033,7 @@ function feel.buzz()                            -- every frame
     local k = feel.want or 0
     if k ~= (feel.power or 0) then push(k) end
 end
-function feel.report() return string.format("vibrations given %d; kept from controller 1: %d and %d + %d recordings, speaker %d times; the game: %d vibrations, %d recordings, %d sounds", feel.own or 0, feel.shakes, feel.fine or 0, feel.rest or 0, feel.quiet or 0, feel.all or 0, feel.calls or 0, feel.posts or 0) end
+function feel.report() return string.format("vibrations given %d; kept from controller 1: %d and %d + %d recordings, speaker %d times; the game: %d vibrations, %d recordings, %d sounds; as loud as player 1: %d scaled, up to %.1f, %d passed", feel.own or 0, feel.shakes, feel.fine or 0, feel.rest or 0, feel.quiet or 0, feel.all or 0, feel.calls or 0, feel.posts or 0, loud.scaled, loud.most, loud.passed) end
 end
 
 ---------------------------------------------------------------- what the script itself reads from the second controller
@@ -947,7 +1055,7 @@ local function control()
     C.x, C.y = dead(l.x), dead(l.y)
     C.m = min(1, sqrt(C.x * C.x + C.y * C.y))
     C.aim = b & PAD.L2 ~= 0
-    if C.yaw then
+    if C.yaw and not C.bag.look then            -- while something of its case is being examined, the stick turns that
         local k = C.aim and 1.3 or 2.6
         C.yaw = (C.yaw - dead(r.x) * k * dt) % (2 * pi)
         C.pitch = max(C.low, min(C.high, C.pitch + dead(r.y) * k * 0.7 * dt))
@@ -957,7 +1065,7 @@ local function control()
     if C.bag.mute then                          -- its case is open: the buttons are for it
         local x, y = C.x, C.y
         C.x, C.y, C.m, C.aim, C.using, C.press, C.pull, C.cure = 0, 0, 0, false, false, nil, nil, nil
-        try("inventory of player 2", C.bag.input, b, down, x, y)
+        try("inventory of player 2", C.bag.input, b, down, x, y, dead(r.x), dead(r.y))
         return
     end
     if down & PAD.STICKS ~= 0 and b & PAD.STICKS == PAD.STICKS and C.p2 then
@@ -2208,11 +2316,12 @@ sdk.hook(sdk.find_type_definition("chainsaw.SaveLoadMenuGuiManager"):get_method(
 end, nil)
 -- Healing: holding the button uses the item of its case that wastes the least. The ones that raise the health for good
 -- are left alone.
-function loot.worth(item, full)                 -- the health an item gives, and if it raises the limit for good
+function loot.worth(item, full)                 -- the health an item gives, and how much it raises the limit for good, if it does
     if not item:call("get_HasUseResult") then return 0 end
     local list, g, more = item:call("get_UseResults"), 0, false
     for _, r in ipairs(list and list:get_elements() or {}) do
-        if r:call("getIncreaseHitPoint") > 0 then more = true end
+        local k = r:call("getIncreaseHitPoint")
+        if k > 0 then more = (more or 0) + k end
         g = g + (r:call("isFullHeal") == true and full or r:call("getHealHitPoint"))
     end
     return g, more
@@ -2235,8 +2344,8 @@ function loot.heal()                            -- a few times per second while 
     if not id then loot.note(gain == 0 and "Health is full" or "Nothing to heal with") return end
     loot.eat(id, gain)
 end
-function loot.eat(id, gain)
-    loot.case():call("reduce(chainsaw.ItemID, System.Int32)", id, 1)
+function loot.eat(id, gain, which)              -- which: that one and not any of its kind
+    if which then contents(loot.case()):call("reduce(System.Guid, System.Int32)", which, 1) else loot.case():call("reduce(chainsaw.ItemID, System.Int32)", id, 1) end
     local now = C.two.hp:call("get_CurrentHitPoint") + gain
     C.two.hp:write_dword(0x14, now)
     C.two.last = now
@@ -3159,7 +3268,7 @@ twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x
 twin.OPEN, twin.PLACE = 0x1E8, 0x20             -- FloatIconGuiBehavior._OpenParam, its WorldPos
 twin.CAMERA_OBJECT = 0x208                      -- StealthKillIconGuiBehavior._CameraGameObject
 twin.NEAR, twin.FAR = 0x20C, 0x208              -- ItemNoticeGuiBehavior._MinDistance, _MaxDistance
-twin.FILE, twin.VERSION = "re4coop_interface.json", 31
+twin.FILE, twin.VERSION = "re4coop_interface.json", 32
 twin.DICT = "System.Collections.Generic.Dictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>"
 do                                              -- if the game closed by itself while this was being set up, leave it out the next time
     local k = json.load_file(twin.FILE)
@@ -3697,7 +3806,7 @@ end)()
 -- The plates under the things, their numbers and the cursor are interfaces of the game that stand in the case like one
 -- more model. The first time player 1 opens it, what they are made of is written down for the report. Nothing is changed.
 ;(function()
-local study = { lines = 0, FILE = "re4coop_study.json", VERSION = 31 }
+local study = { lines = 0, FILE = "re4coop_study.json", VERSION = 32 }
 C.study = study
 local OPEN, PIECES = 7, { 6, 7, 8, 11 }         -- AttacheCaseSetupController.Phase: SetupCompleted; AcBehaviorType: plates, numbers, cursor, cells
 local function out(s) if study.lines < 200 then study.lines = study.lines + 1 log.info("case of the game: " .. s) end end
@@ -3754,14 +3863,14 @@ end)()
 -- camera are written down. With that another one is built for the half of player 2 alone, small and close to its camera
 -- so that it does not go through walls. The things in it are the models the game makes for the case.
 ;(function()
-local model = { FILE = "re4coop_models.json", TRY = "re4coop_models_try.json", VERSION = 3, BUILD = 31, told = 0, state = "off" }
+local model = { FILE = "re4coop_models.json", TRY = "re4coop_models_try.json", VERSION = 3, BUILD = 32, told = 0, state = "off" }
 C.model = model
 local faces = { mine = {}, fails = 0 }          -- the interfaces of the game that stand in the case: plates, numbers and cursor
 model.faces = faces
 local OPEN, REST = 7, 40                        -- AttacheCaseSetupController.Phase: SetupCompleted; frames for it to settle
 local LIGHTS, ITEM = 0x38, 0x18                 -- AttacheCaseManager._LightControllerList; Item.ID
 local OWN, SETTINGS, POSTURES = 0xB8, 0xE0, 0x50        -- AcItemModelController._ModelControlObject; the settings of its two helpers
-local WIDE, HIGH, AWAY = 620, 400, 0.35         -- how big the tray is on the screen, and how far from the camera
+local WIDE, HIGH, AWAY, MIDDLE = 620, 400, 0.35, 432       -- how big the tray is on the screen, how far from the camera, and how low: as in the one of player 1
 local function say(s) model.told = model.told + 1 if model.told <= 200 then log.info("models of the case: " .. s) end end
 local CREATE = sdk.find_type_definition("via.GameObject"):get_method("create(System.String, via.Folder)")
 ---- vectors and turns, as plain tables
@@ -4345,7 +4454,7 @@ local function fit(rows, cols)
     local f = lens()
     local px = min(WIDE, HIGH / max(0.2, tilt) * (size(n.x) * cols) / (size(n.y) * rows))
     local s = px * far / f / s0
-    local to = { 0, -(620 - 540) / f * far, -far }
+    local to = { 0, (540 - MIDDLE) / f * far, -far }
     return { s = s, g = g, to = to, q = between(g, to), rows = rows, cols = cols, f = f }
 end
 local function inside(v)                        -- from the camera of player 1 to that of player 2
@@ -4367,11 +4476,31 @@ local function stand(e, r, c, w, h, turned, up) -- a thing on its cells
     end
     return mid, mul(n.q, TURNS[turned and 1 or 0])
 end
-local function lay(t, mid, q)
-    local key = string.format("%.5f %.5f %.5f %.4f %.4f", mid[1], mid[2], mid[3], q[1], q[2])
+local function close(s)                         -- the thing that is being examined: in front of everything, as its player turns it
+    local n, w, e = data.case, model.fit, s.e
+    local wide = e.kind >= 5 and e.kind <= 8 or e.w >= e.h      -- guns and knives are looked at lying down
+    local cw, ch = max(e.w, e.h), min(e.w, e.h)
+    if not wide then cw, ch = ch, cw end
+    local on = e.turned
+    if (e.w >= e.h) ~= wide then on = not on end
+    local far = 0.7 * -w.to[3]
+    local k = min(560 / (size(n.x) * cw), 330 / (size(n.y) * ch)) * far / (w.s * w.f) * s.near
+    local at = add(turn(back(w.q), { -w.to[1] / w.s, ((540 - MIDDLE) / w.f * far - w.to[2]) / w.s, (-far - w.to[3]) / w.s }), w.g)
+    local by = mul({ sin(s.pitch / 2), 0, 0, cos(s.pitch / 2) }, { 0, sin(s.yaw / 2), 0, cos(s.yaw / 2) })
+    local q = mul(back(w.q), mul(by, mul(between(n.y, { 0, -1, 0 }), mul(n.q, TURNS[on and 1 or 0]))))
+    local mid, from = stand(e, e.r, e.c, e.w, e.h, e.turned)
+    local t = max(0, min(1, (C.n - s.at) / 12))                 -- it comes from its cells
+    t = t * t * (3 - 2 * t)
+    local sign, r = from[1] * q[1] + from[2] * q[2] + from[3] * q[3] + from[4] * q[4] < 0 and -1 or 1, {}
+    for i = 1, 4 do r[i] = from[i] * sign * (1 - t) + q[i] * t end
+    local l = sqrt(r[1] * r[1] + r[2] * r[2] + r[3] * r[3] + r[4] * r[4])
+    return add(mid, add(at, mid, -1), t), { r[1] / l, r[2] / l, r[3] / l, r[4] / l }, 1 + (k - 1) * t
+end
+local function lay(t, mid, q, more)
+    local k = (data.case.k or 1) * (more or 1)
+    local key = string.format("%.5f %.5f %.5f %.4f %.4f %.4f %.4f", mid[1], mid[2], mid[3], q[1], q[2], q[3], k)
     if t.key == key then return end
     t.key = key
-    local k = data.case.k or 1
     for _, x in ipairs(t.list) do place(x.t, add(mid, turn(q, x.p.p), k), mul(q, x.p.q), { x.p.s[1] * k, x.p.s[2] * k, x.p.s[3] * k }) end
 end
 ---- the interfaces of the game that stand in the case: the plates under the things, their numbers and the cursor
@@ -4588,7 +4717,7 @@ local function pointer(f, bag)
         if f.good ~= good then f.good = good k:call("setEnabledCursor(System.Boolean)", good) end
         return
     end
-    local menu = (bag.menu or bag.recipes or bag.ask) and true or false
+    local menu = (bag.menu or bag.recipes or bag.parts or bag.wheel or bag.look or bag.ask) and true or false
     if f.menu ~= menu then
         if menu or f.menu ~= nil then k:call((menu and "select" or "focus") .. KIND, NEW) end
         f.menu = menu
@@ -4766,7 +4895,8 @@ function model.step(bag)                        -- every frame, before the camer
                 end
                 if t then
                     local m = bag.move
-                    if m and m.key == e.key then lay(t, stand(e, bag.r, bag.c, m.w, m.h, m.turned, true)) else lay(t, stand(e, e.r, e.c, e.w, e.h, e.turned)) end
+                    if bag.look and bag.look.key == e.key then lay(t, close(bag.look))
+                    elseif m and m.key == e.key then lay(t, stand(e, bag.r, bag.c, m.w, m.h, m.turned, true)) else lay(t, stand(e, e.r, e.c, e.w, e.h, e.turned)) end
                 end
             end
         end
@@ -4821,7 +4951,7 @@ end)()
 -- drawn on the half of player 2 while the game goes on. What is in it, where each thing is, the pictures, the names and
 -- the recipes are those of the game, and the game moves, equips, stacks and takes out.
 ;(function()
-local bag = { n = 0, r = 0, c = 0, list = {}, names = {}, texts = {}, bad = {}, told = 0 }
+local bag = { n = 0, r = 0, c = 0, list = {}, texts = {}, bad = {}, pairs = {}, ranks = {}, told = 0 }
 C.bag = bag
 local CELLS, TURNED, PLACE, GUID, ID = 0x20, 0x28, 0x30, 0x18, 0x28     -- CsInventoryItem: ConnectedSlotIndexes, CurrDirection, CurrSlotType; Item: ID, ItemID
 local UP, DOWN, LEFT, RIGHT, TRI, X, SQ, O, L1, R1, L3, R3 = 1, 2, 4, 8, 16, 32, 64, 128, 256, 1024, 4096, 8192
@@ -4829,7 +4959,7 @@ local GUN, MELEE, THROWN, KNIFE = 5, 6, 7, 8    -- ItemType
 local DEFINE = sdk.find_type_definition("chainsaw.ItemIDDefine")
 local ICONS = sdk.find_type_definition("chainsaw.gui.GuiPlayObjectExtension")
 local WHITE, GREY, DARK = 0xFFF0F0F0, 0xFFA8A8A8, 0xFF606060
-local function say(s) bag.told = bag.told + 1 if bag.told <= 80 then log.info("case of player 2: " .. s) end end
+local function say(s) bag.told = bag.told + 1 if bag.told <= 200 then log.info("case of player 2: " .. s) end end
 local function text_of(id, what)                -- the name or the description of an item, in the language of the game
     local key = what .. id
     local s = bag.texts[key]
@@ -4866,7 +4996,7 @@ function bag.read()
     bag.case, bag.body = case, body
     bag.rows, bag.cols = body:call("get_CurrRowSize") or 0, body:call("get_CurrColumnSize") or 0
     if bag.rows < 1 or bag.cols < 1 or bag.rows > 30 or bag.cols > 30 then return false end
-    local out, at, held, hand = {}, {}, {}, bag.in_hand()
+    local out, at, held, hand, plan, there = {}, {}, {}, bag.in_hand(), bag.plan, {}
     for i = 0, 1 do local e = entry(body, IN_HAND, i) if e and (e:read_qword(0x10) ~= 0 or e:read_qword(0x18) ~= 0) then held[e:read_qword(0x10) .. " " .. e:read_qword(0x18)] = true end end
     for _, slot in ipairs(C.slots(body)) do
         local item, cells = node(slot, 0x10), node(slot, CELLS)
@@ -4881,21 +5011,27 @@ function bag.read()
             local e = { item = item, s = slot, id = id, q1 = item:read_qword(GUID), q2 = item:read_qword(GUID + 8), r = r0, c = c0, h = r1 - r0 + 1, w = c1 - c0 + 1, turned = slot:read_dword(TURNED) == 1,
                 kind = loot.KIND:call(nil, id), n = item:call("get_CurrentItemCount") or 1, most = item:call("get_StackMax") or 1 }
             e.key = e.q1 .. " " .. e.q2
+            there[e.key] = true
+            local v = plan and plan.at[e.key]   -- not told to the game yet
+            if v then e.r, e.c, e.w, e.h, e.turned = v.r, v.c, v.w, v.h, v.turned end
+            if plan and plan.n[e.key] then e.n = plan.n[e.key] end
             e.slot = held[e.key]                -- the slot of its player has it; a gun may be there and not in its hands
             e.held = e.slot and (e.kind ~= GUN or bag.weapon(id) == hand)
             if e.kind == GUN then e.ammo, e.full = item:call("get_CurrentAmmoCount") or 0, item:call("get_CurrentAmmoMax") or 0 end
             if e.kind == KNIFE or e.kind == MELEE then e.edge = item:call("get_CurrentDurabilityProportion") end
             out[#out + 1] = e
-            for r = r0, r1 do for c = c0, c1 do at[r * 100 + c] = e end end
+            if not bag.move or bag.move.key ~= e.key then for r = e.r, e.r + e.h - 1 do for c = e.c, e.c + e.w - 1 do at[r * 100 + c] = e end end end
         end
     end
     bag.list, bag.at = out, at
     bag.r, bag.c = max(0, min(bag.rows - 1, bag.r)), max(0, min(bag.cols - 1, bag.c))
-    if bag.move then                            -- what is being moved may have been used up
-        local still
-        for _, e in ipairs(out) do if e.key == bag.move.key then still = e end end
-        if still then bag.move.e = still else bag.move = nil end
+    local lost = bag.move and not there[bag.move.key]           -- something that was being moved may have been used up
+    for _, l in ipairs(plan and { plan.at, plan.n } or {}) do for k in pairs(l) do if not there[k] then lost = true end end end
+    if lost then
+        bag.move, bag.plan = nil, nil
+        return bag.read()
     end
+    if bag.move then for _, e in ipairs(out) do if e.key == bag.move.key then bag.move.e = e end end end
     return true
 end
 local function under() return bag.at and bag.at[bag.r * 100 + bag.c] end
@@ -4904,17 +5040,18 @@ bag.under = under
 local function able() return C.p2 and C.armed and C.play and not C.menu and not C.two.down and not C.twohands and cam.on and not cam.whole end
 function bag.open()
     if bag.on or not able() or C.aim then return end
+    bag.move, bag.plan = nil, nil
     if not bag.read() then return say("it cannot be read") end
     bag.on, bag.mute, bag.n = true, true, bag.n + 1
     C.model.asked_at = C.n
-    bag.menu, bag.move, bag.recipes, bag.ask, bag.hint = nil, nil, nil, nil, nil
+    for _, k in ipairs({ "menu", "move", "plan", "recipes", "parts", "wheel", "look", "ask", "hint" }) do bag[k] = nil end
     bag.hp = C.two.hp and C.two.hp:call("get_CurrentHitPoint")
     if bag.n <= 12 then say(string.format("open, %d x %d, %d things", bag.cols, bag.rows, #bag.list)) end
     if bag.n == 1 then for _, e in ipairs(bag.list) do say(string.format("item %d (%s), kind %d, %d x %d at %d %d, turned %s, %d%s", e.id, name(e.id), e.kind, e.w, e.h, e.c, e.r, tostring(e.turned), e.n, e.held and ", in use" or e.slot and ", in its slot" or "")) end end
 end
 function bag.close(why)
     if not bag.on then return end
-    bag.on, bag.closed = false, C.n
+    bag.on, bag.closed, bag.move, bag.plan, bag.look = false, C.n, nil, nil, nil        -- what was in the hand never left its place
     if bag.n <= 12 then say("closed, " .. why) end
 end
 function bag.step()
@@ -4930,50 +5067,148 @@ function bag.step()
 end
 ---- what can be done
 local function hint(s) bag.hint, bag.hint_t = s, os.clock() + 2 end
+local SOUNDS = { yes = 0x536a8a26, back = 0x68bc365, hold = 0x5185729b, slide = 0xb1642c09, equip = 0xa855669a, off = 0x1b6aa7b2, no = 0x46934523, bad = 0xd35bf328, put = 0x788e0080, join = 0xdfd5b77b }      -- GuiSoundType
+local function sound(k)                         -- the ones the game has for its case
+    if (bag.mutes or 0) >= 2 then return end
+    local ok, e = pcall(function()
+        local m = single("chainsaw.GuiSoundManager")
+        local b = m and node(m, 0x18)
+        if b then b:call("trigger(System.UInt32)", SOUNDS[k]) end
+    end)
+    if not ok then bag.mutes = (bag.mutes or 0) + 1 say("sound " .. k .. ": " .. tostring(e)) end
+end
+local function quiet(f)                         -- what the game does with it must not shake controller 1, and what it shows is for player 2
+    local ok, r
+    local function go() ok, r = pcall(f) end
+    if feel then feel.hush = true end
+    if C.twin.with then C.twin.with("case of player 2", go) end
+    if ok == nil then go() end
+    if feel then feel.hush = nil end
+    if not ok then error(r, 0) end
+    return r
+end
+local function find(key) for _, e in ipairs(bag.list) do if e.key == key then return e end end end
+local function head() return C.p2:call("get_HeadUpdater") end
+local function keys_of() local h = C.p1 and C.p1:call("get_HeadUpdater") return h and h:call("get_UniqueInventoryController") end      -- where the game looks for recipes and key items
+local function values(l, at, step, f)           -- the contents of a list of the game
+    local out, a = {}, l and node(l, 0x10)
+    for i = 0, a and min(l:read_dword(0x18), a:read_dword(0x1C), 64) - 1 or -1 do local v = f(a, at + i * step) if v then out[#out + 1] = v end end
+    return out
+end
+local function objects(l) return values(l, 0x20, 8, node) end
+local function ids(l) return values(l, 0x20, 16, function(a, i) return a:read_qword(i) .. " " .. a:read_qword(i + 8) end) end
 -- The game puts it in the slot, and then its player is asked to take in hand what the slot has, which is what it does
 -- when the case of player 1 is closed. If the hand still has something else after a moment, it is asked in other ways.
-local WAYS = { "requestEquipInventory()", "requestWeaponEquip(chainsaw.EquipType)", "requestEquipGun()" }
+local TAKE = { function() head():call("requestEquipInventory()") end, function() head():call("requestWeaponEquip(chainsaw.EquipType)", 0) end, function() head():call("requestEquipGun()") end }
+local LEAVE = { TAKE[1], function() head():call("get_Equipment"):call("requestEquipBareHand(System.Boolean, System.Boolean)", false, false) end }
 local in_hand = bag.in_hand
+local CENTER, FEW = 4, { [0x1083d600] = true, [0x1083dc40] = true, [0x1083e280] = true, [0x1083e8c0] = true, [0x1083f540] = true, [0x1083ef00] = true }     -- ShortcutDirection; things the D-pad knows by what they are
+local function steer(e)                         -- the D-pad follows what is in the slot: its place there, or none
+    local kind, way = 0, CENTER
+    for _, i in ipairs(e and not FEW[e.id] and objects(bag.case:call("getShortcutInfos()")) or {}) do
+        if i:read_dword(0x20) == 0 and i:read_qword(0x10) .. " " .. i:read_qword(0x18) == e.key then kind, way = i:read_dword(0x24), i:read_dword(0x28) break end
+    end
+    bag.case:call("changeActiveShortcutDirection(chainsaw.EquipType, chainsaw.ShortcutType, chainsaw.ShortcutDirection)", 0, kind, way)
+    return way
+end
+local function close_combat(e) return e.kind == KNIFE or e.kind == MELEE end
 local function equip(e)
     bag.case:call("equip(System.Guid)", guid(e.q1, e.q2))
     C.found = true
-    if e.kind == KNIFE or e.kind == MELEE then return say(string.format("item %d (%s) is the one for close combat", e.id, name(e.id))) end
+    sound("equip")
+    if close_combat(e) then return say(string.format("item %d (%s) is the one for close combat", e.id, name(e.id))) end
+    local way = steer(e)
+    C.bare = nil
     bag.hand = { id = e.id, weapon = bag.weapon(e.id), i = 1, at = C.n + 1 }
-    say(string.format("item %d (%s) asked for; weapon %s, in hand %s%s", e.id, name(e.id), tostring(bag.hand.weapon), tostring(in_hand()), e.slot and ", its slot had it already" or ""))
+    say(string.format("item %d (%s) asked for; weapon %s, in hand %s, place %d of the D-pad%s", e.id, name(e.id), tostring(bag.hand.weapon), tostring(in_hand()), way, e.slot and ", its slot had it already" or ""))
 end
-function bag.take()                             -- until it is in hand
+local function let_go(e)                        -- its slot is empty now, and its hands have to be
+    steer()
+    C.found = true
+    if close_combat(e) then return end
+    C.bare = true                               -- on purpose: its case does not have to be filled again
+    bag.hand = { id = e.id, weapon = bag.weapon(e.id), i = 1, at = C.n + 1, bare = true }
+end
+local function unequip(e)
+    bag.body:call("unequip(System.Guid, System.Boolean)", guid(e.q1, e.q2), false)
+    sound("off")
+    let_go(e)
+    say(string.format("item %d (%s) out of its slot", e.id, name(e.id)))
+end
+function bag.take()                             -- until it is in hand, or out of it
     local h = bag.hand
     if not h or C.n < h.at then return end
     if not C.p2 or C.two.down then bag.hand = nil return end
-    if in_hand() == h.weapon then
-        say(string.format("weapon %s is in hand, way %d", tostring(h.weapon), h.i - 1))
+    local now = in_hand()
+    if (now == h.weapon) ~= (h.bare == true) then
+        say(string.format("weapon %s is %s, way %d", tostring(h.weapon), h.bare and "out of the hand, which has " .. tostring(now) or "in hand", h.i - 1))
         bag.hand = nil
         return
     end
-    local w = WAYS[h.i]
-    if not w then say(string.format("weapon %s did not get to the hand, it has %s", tostring(h.weapon), tostring(in_hand()))) bag.hand = nil return end
+    local w = (h.bare and LEAVE or TAKE)[h.i]
+    if not w then say(string.format("weapon %s did not get %s the hand, it has %s", tostring(h.weapon), h.bare and "out of" or "to", tostring(now))) bag.hand = nil return end
     h.i, h.at = h.i + 1, C.n + 75
-    C.p2:call("get_HeadUpdater"):call(w, 0)
+    w()
 end
 local function use(e)
     local hp = C.two.hp
     local full, now = hp:call("get_DefaultHitPoint"), hp:call("get_CurrentHitPoint")
     local g, more = loot.worth(e.item, full)
-    if more then return hint("Only player 1 can use this") end
-    if now >= full then return hint("Health is full") end
-    loot.eat(e.id, min(full - now, g))
+    if more then                                -- both have the same limit, and the game saves the one of player 1
+        C.p1:call("get_HeadUpdater"):call("addMaxHitPoint(System.Int32)", more)
+        local top = C.p1:call("get_HitPoint"):call("get_DefaultHitPoint")
+        if top > full then full = top hp:call("set_DefaultHitPoint", full) end
+        say(string.format("item %d raises the limit of both by %d: %d", e.id, more, full))
+    elseif now >= full then sound("no") return hint("Health is full") end
+    loot.eat(e.id, min(full - now, g), guid(e.q1, e.q2))
+    if more then hint("Maximum health of both players raised") end
     bag.hp = nil
 end
+---- several changes at once: the game tries them on a copy of the case first, and does all of them or none
+local OPERATION, LIST = "chainsaw.gui.inventory.InventoryOperation_", "System.Collections.Generic.List`1<chainsaw.gui.inventory.InventoryOperationBase>"
+local function apply(list)
+    local l = sdk.create_instance(LIST):add_ref()
+    l:call(".ctor()")
+    for _, o in ipairs(list) do l:call("Add(chainsaw.gui.inventory.InventoryOperationBase)", o) end
+    return quiet(function() return bag.case:call("applyOperations(" .. LIST .. ", System.Boolean)", l, true) end) == true
+end
+local function operation(kind, e, ...)
+    local o, a, b, c = sdk.create_instance(OPERATION .. kind):add_ref(), ...
+    o:call(".ctor()")
+    o:write_qword(0x10, e.q1) o:write_qword(0x18, e.q2)
+    if kind == "Move" then o:write_dword(0x20, 0) o:write_dword(0x24, a) o:write_dword(0x28, b) o:write_dword(0x2C, c and 1 or 0)
+    elseif kind == "ChangeCount" then o:write_dword(0x20, a)
+    else o:write_qword(0x20, a.q1) o:write_qword(0x28, a.q2) end
+    return o
+end
+---- making things
 local function carried(id) return bag.case:call("getItemCountSum(chainsaw.ItemID)", id) or 0 end
-local function recipes(e)                       -- what the game can make with it
-    local out = {}
-    local list = single("chainsaw.CraftManager"):call("getCraftableRecipeList(chainsaw.ItemID)", e.id)
-    for i = 0, min(list and list:call("get_Count") or 0, 40) - 1 do
-        local r = list:call("get_Item", i)
-        local res = r and bag.case:call("getCraftResultCount(chainsaw.ItemCraftRecipe)", r)
-        local need = r and r:call("get_RequiredItems")
-        if res and need then
-            local x = { r = r:add_ref(), id = res:read_dword(0x10), n = max(1, res:read_dword(0x14)), need = {}, ok = true }
+local INFO = "chainsaw.gui.commandmenu.CraftMenuDrawInfo"
+local function learned(e)                       -- the recipes the game would list for it: those player 1 has found
+    local d = sdk.create_instance(INFO):add_ref()
+    d:call(".ctor(chainsaw.ContextID, System.Guid, chainsaw.ItemID, chainsaw.CsInventoryController, chainsaw.UniqueInventoryController)", bag.case:call("getOwnerContextID()"), guid(e.q1, e.q2), e.id, bag.case, keys_of())
+    local out = objects(node(d, 0x30))
+    for i, r in ipairs(out) do out[i] = r:add_ref() end
+    return out
+end
+local function every(e)                         -- if that does not work: all that need it
+    local list, out = single("chainsaw.CraftManager"):call("getCraftableRecipeList(chainsaw.ItemID)", e.id), {}
+    for i = 0, min(list and list:call("get_Count") or 0, 40) - 1 do local r = list:call("get_Item", i) if r then out[#out + 1] = r:add_ref() end end
+    return out
+end
+local function recipes(e)                       -- what can be made with it
+    local out = { e = e, i = 1 }
+    local ok, list = pcall(learned, e)
+    if not ok then
+        bag.unread = (bag.unread or 0) + 1
+        if bag.unread <= 3 then say("recipes of the game: " .. tostring(list)) end
+        list = every(e)
+    end
+    for _, r in ipairs(list) do
+        local res = bag.case:call("getCraftResultCount(chainsaw.ItemCraftRecipe)", r)
+        local need = r:call("get_RequiredItems")
+        if res and need and #out < 8 then
+            local x = { r = r, id = res:read_dword(0x10), n = max(1, res:read_dword(0x14)), need = {}, ok = true, time = max(0, min(1.5, r:call("get_CraftTime") or 0)) }
             local all = {}
             for _, m in ipairs(need:get_elements()) do       -- an array
                 all[m:call("get_ItemID")] = (all[m:call("get_ItemID")] or 0) + max(1, m:call("get_RequiredNum") or 1)
@@ -4983,34 +5218,158 @@ local function recipes(e)                       -- what the game can make with i
             if #x.need > 0 then out[#out + 1] = x end
         end
     end
-    table.sort(out, function(a, b) if a.ok ~= b.ok then return a.ok end return a.id < b.id end)
-    while #out > 8 do table.remove(out) end
-    if (bag.crafts or 0) < 5 then bag.crafts = (bag.crafts or 0) + 1 say(string.format("recipes with item %d: %d", e.id, #out)) end
+    if (bag.crafts or 0) < 8 then bag.crafts = (bag.crafts or 0) + 1 say(string.format("recipes with item %d: %d%s", e.id, #out, ok and "" or ", all that need it")) end
     return out
 end
-local function craft(x)
-    if not x.ok then return hint("Something is missing") end
+local function by_hand(x)                       -- if the game does not do it
     for _, m in ipairs(x.need) do bag.case:call("reduce(chainsaw.ItemID, System.Int32)", m[1], m[2]) end
     local left = loot.give(bag.case, x.id, x.n)
-    if left == x.n then                         -- no room for it: everything as it was
-        for _, m in ipairs(x.need) do loot.give(bag.case, m[1], m[2]) end
-        return hint("No room in the case")
-    end
-    C.found = true
-    if not C.twin.got(x.id, x.n - left) then loot.note(name(x.id) .. " +" .. (x.n - left)) end
-    say(string.format("made item %d (%s), %d", x.id, name(x.id), x.n - left))
+    if left < x.n then return true end
+    for _, m in ipairs(x.need) do loot.give(bag.case, m[1], m[2]) end      -- no room for it: everything as it was
 end
-local function options(e)
-    local out = {}
-    if e.kind == GUN or e.kind == MELEE or e.kind == THROWN or e.kind == KNIFE then if not e.held then out[#out + 1] = { "Equip", equip } end
-    elseif loot.worth(e.item, 1) > 0 or select(2, loot.worth(e.item, 1)) then out[#out + 1] = { "Use", use } end
-    if e.kind ~= GUN and e.kind ~= KNIFE and e.kind ~= MELEE then
-        local ok, list = pcall(recipes, e)
-        if not ok then say("recipes: " .. tostring(list)) elseif #list > 0 then out[#out + 1] = { "Craft", function() bag.recipes, bag.pick = list, 1 end } end
+local function craft(x, e)
+    if not x.ok then sound("no") return hint("Something is missing") end
+    local had = carried(x.id)
+    local ok, r = pcall(function()
+        local o = sdk.create_instance(OPERATION .. "Craft"):add_ref()
+        o:call(".ctor(chainsaw.ItemCraftRecipe, chainsaw.CsInventoryController, chainsaw.CsInventoryItem, chainsaw.gui.commandmenu.CraftSlotGui.CraftMaterialVariation)", x.r, bag.case, e.s, nil)
+        return apply({ o })
+    end)
+    if not ok then
+        say("making it: " .. tostring(r))
+        r = carried(x.id) > had or by_hand(x)
     end
-    if not e.held and not e.slot then out[#out + 1] = { "Discard", function() bag.ask = e end } end
+    local n = carried(x.id) - had
+    say(string.format("%s item %d (%s), %d%s", r and "made" or "did not make", x.id, name(x.id), n, ok and "" or ", by hand"))
+    if not r then sound("bad") return hint("No room in the case") end
+    C.found = true
+    hint(name(x.id) .. " +" .. n)
+end
+---- parts of a gun: a list of what goes with it, and choosing one puts it on or takes it off
+local PART = 3                                  -- ItemType
+local function on_gun(part)                     -- the gun that has it
+    local g = bag.case:call("getPartsEquippedID(System.Guid)", guid(part.q1, part.q2))
+    return g and (g:read_qword(0) ~= 0 or g:read_qword(8) ~= 0) and g:read_qword(0) .. " " .. g:read_qword(8) or nil
+end
+local function fittings(e)
+    local mine = e.kind == PART
+    local out = { e = e, i = 1 }
+    for _, k in ipairs(ids(bag.body:call((mine and "getPartsEquippableIDList" or "getEquippablePartsIDList") .. "(System.Guid)", guid(e.q1, e.q2)))) do
+        local o = find(k)
+        if o and #out < 8 then
+            local part, gun = mine and e or o, mine and o or e
+            out[#out + 1] = { o = o, part = part, gun = gun, on = on_gun(part) == gun.key }
+        end
+    end
+    say(string.format("parts for item %d: %d", e.id, #out))
     return out
 end
+local function fit(x)
+    local part, gun, on = guid(x.part.q1, x.part.q2), guid(x.gun.q1, x.gun.q2), on_gun(x.part)
+    quiet(function()
+        if on then bag.case:call("unequipParts(System.Guid)", part) end
+        if on ~= x.gun.key then bag.case:call("equipParts(System.Guid, System.Guid)", gun, part) end
+    end)
+    C.found = true
+    sound(on == x.gun.key and "off" or "equip")
+    say(string.format("part %d %s item %d: it is on %s now", x.part.id, on == x.gun.key and "taken from" or "put on", x.gun.id, tostring(on_gun(x.part))))
+end
+---- the D-pad: four directions with two places each
+local DIRECTIONS = { [LEFT] = 0, [RIGHT] = 1, [DOWN] = 2, [UP] = 3 }    -- ShortcutDirection
+local function place_of(way, k)                 -- what is there
+    local i = bag.case:call("getShortcutInfo(chainsaw.EquipType, chainsaw.ShortcutType, chainsaw.ShortcutDirection)", 0, k, way)
+    local id = i and i:read_dword(0x2C) or -1
+    return id ~= 0xFFFFFFFF and id > 0 and { id = id, key = i:read_qword(0x10) .. " " .. i:read_qword(0x18), n = i:read_dword(0x30) } or nil
+end
+local function wheel(e)
+    local g = guid(e.q1, e.q2)
+    local way, k = bag.case:call("getRegisteredShortcutDirection(System.Guid)", g), bag.case:call("getRegisteredShortcutType(System.Guid)", g)
+    return { e = e, way = way and way >= 0 and way <= 3 and way or 3, k = k == 2 and 2 or 0 }
+end
+local function register(w)
+    bag.case:call("regist(System.Guid, chainsaw.EquipType, chainsaw.ShortcutType, chainsaw.ShortcutDirection)", guid(w.e.q1, w.e.q2), 0, w.k, w.way)
+    C.found = true
+    sound("yes")
+    local p = place_of(w.way, w.k)
+    say(string.format("item %d in place %d %d of the D-pad: it has %s", w.e.id, w.way, w.k, tostring(p and p.id)))
+end
+---- the options: which ones each thing has, when they can be chosen and how they are called is up to the game
+local USE, EQUIP_IT, UNEQUIP, PARTS, WHEEL, CRAFT, LOOK, DISCARD = 0, 1, 2, 3, 6, 7, 8, 10       -- ItemCommandType
+local WORDS = { [USE] = "Use", [EQUIP_IT] = "Equip", [UNEQUIP] = "Unequip", [PARTS] = "Attach Parts", [WHEEL] = "Set Shortcut", [CRAFT] = "Craft", [LOOK] = "Examine", [DISCARD] = "Discard" }
+local ORDER = { [USE] = 1, [EQUIP_IT] = 2, [UNEQUIP] = 3, [CRAFT] = 4, [PARTS] = 5, [WHEEL] = 6, [LOOK] = 7, [DISCARD] = 8 }
+local WHY = { [USE] = "Health is full", [EQUIP_IT] = "It is broken", [CRAFT] = "No recipe for it yet", [PARTS] = "Nothing in the case goes with it" }
+local COMMANDS = sdk.find_type_definition("chainsaw.ItemCommandEnumExtension")
+local function word(k)
+    local key = "option " .. k
+    if bag.texts[key] then return bag.texts[key] end
+    local ok, v = pcall(function() return sdk.find_type_definition("via.gui.message"):get_method("get(System.Guid)"):call(nil, COMMANDS:get_method("getMsgId(chainsaw.ItemCommandType)"):call(nil, k)) end)
+    local s = ok and v and tostring(v):gsub("<[^>]*>", ""):gsub("%s+", " ") or ""
+    if s == "" then s = WORDS[k] say(string.format("no word for option %d: %s", k, ok and "empty" or tostring(v))) end
+    bag.texts[key] = s
+    return s
+end
+local function rank(k)
+    if not bag.ranks[k] then
+        local ok, v = pcall(function() return single("chainsaw.InventoryManager"):call("getCommandMenuPriority(chainsaw.ItemCommandType)", k) end)
+        bag.ranks[k] = ok and type(v) == "number" and v or 1000 + ORDER[k]
+    end
+    return bag.ranks[k]
+end
+local ASK = "chainsaw.InventoryManager.GetCommandMenuArgs"
+local function by_game(e)                       -- option, and whether it can be chosen now
+    local a = sdk.create_instance(ASK):add_ref()
+    a:call(".ctor()")
+    a:set_field("InventoryController", bag.case)
+    a:set_field("UniqueInventoryController", keys_of())
+    a:write_dword(0x20, 0) a:write_dword(0x24, e.r) a:write_dword(0x28, e.c)
+    a:set_field("Item", e.item)
+    local d = single("chainsaw.InventoryManager"):call("getItemCommandMenu(" .. ASK .. ")", a)
+    if not d then error("no answer", 0) end
+    local out, n = {}, 0
+    for k = 0, 15 do if d:call("ContainsKey(chainsaw.ItemCommandType)", k) == true then out[k], n = d:call("get_Item(chainsaw.ItemCommandType)", k) == true, n + 1 end end
+    if n == 0 then error("no options", 0) end
+    return out
+end
+local function by_rules(e)                      -- the same, if it does not answer
+    local out = { [LOOK] = true, [DISCARD] = true }
+    if e.kind == GUN or close_combat(e) then
+        out[e.slot and UNEQUIP or EQUIP_IT] = true
+        if not FEW[e.id] then out[WHEEL] = true end
+        if e.kind == GUN and #fittings(e) > 0 then out[PARTS] = true end
+    elseif e.kind == THROWN then if not e.slot then out[EQUIP_IT] = true end
+    elseif e.kind == PART then out[PARTS] = #fittings(e) > 0
+    elseif loot.worth(e.item, 1) > 0 or select(2, loot.worth(e.item, 1)) then out[USE] = C.two.hp:call("get_CurrentHitPoint") < C.two.hp:call("get_DefaultHitPoint") or select(2, loot.worth(e.item, 1)) and true or false end
+    if e.kind ~= GUN and not close_combat(e) and e.kind ~= PART and #recipes(e) > 0 then out[CRAFT] = true end
+    return out
+end
+local ACTS = { [USE] = use, [EQUIP_IT] = equip, [UNEQUIP] = unequip,
+    [PARTS] = function(e) local l = fittings(e) if #l > 0 then bag.parts = l else hint(WHY[PARTS]) end end,
+    [WHEEL] = function(e) bag.wheel = wheel(e) end,
+    [CRAFT] = function(e) local l = recipes(e) if #l > 0 then bag.recipes = l else hint(WHY[CRAFT]) end end,
+    [LOOK] = function(e) bag.look = { e = e, key = e.key, yaw = 0, pitch = 0, near = 1, at = C.n } end,
+    [DISCARD] = function(e) bag.ask = { e = e } end }
+local function options(e, at)                   -- at: the one to start from
+    local ok, can = pcall(by_game, e)
+    if not ok then
+        bag.guess = (bag.guess or 0) + 1
+        if bag.guess <= 3 then say("options of the game: " .. tostring(can)) end
+        can = by_rules(e)
+    end
+    if e.slot and not e.held and can[UNEQUIP] ~= nil then can[EQUIP_IT] = true end      -- its slot has it, but the hand has something else
+    local out, other = { e = e, i = 1 }, ""
+    for k, on in pairs(can) do if ACTS[k] then out[#out + 1] = { word(k), ACTS[k], on, k } else other = other .. " " .. k end end
+    table.sort(out, function(a, b) if rank(a[4]) ~= rank(b[4]) then return rank(a[4]) < rank(b[4]) end return a[4] < b[4] end)
+    for i = #out, 1, -1 do if out[i][3] then out.i = i end end
+    for i, o in ipairs(out) do if o[4] == at then out.i = i end end
+    bag.listed = (bag.listed or 0) + 1
+    if bag.listed <= 16 then
+        local s = {}
+        for i, o in ipairs(out) do s[i] = string.format("%s (%d, %s)%s", o[1], o[4], tostring(rank(o[4])), o[3] and "" or " not now") end
+        say(string.format("options of item %d, kind %d%s: %s%s", e.id, e.kind, ok and "" or ", by our rules", table.concat(s, ", "), other ~= "" and "; left out" .. other or ""))
+    end
+    return out
+end
+---- moving things
 local function free(e, r, c, w, h)              -- what is in the way of it there: nothing, one thing, or false
     if r < 0 or c < 0 or r + h > bag.rows or c + w > bag.cols then return false end
     local one
@@ -5020,98 +5379,200 @@ local function free(e, r, c, w, h)              -- what is in the way of it ther
     end end
     return true, one
 end
-function bag.fits()                             -- can what is being moved be put here?
+function bag.fits()                             -- can what is being moved be put here? over one thing, they are joined or they change places
     local m = bag.move
-    local ok, other = free(m.e, bag.r, bag.c, m.w, m.h)
-    return ok and (not other or other.id == m.e.id) or false
+    return (free(m.e, bag.r, bag.c, m.w, m.h))
 end
-local function put(m)
+local function mixes(a, b)                      -- do they make something when they are put together?
+    local key = a.id .. " " .. b.id
+    if bag.pairs[key] == nil then
+        local ok, r = pcall(function()
+            local k = sdk.create_instance("chainsaw.ItemCombineKey"):add_ref()
+            k:call(".ctor(chainsaw.ItemID, chainsaw.ItemID)", a.id, b.id)
+            return single("chainsaw.ItemManager"):call("get_ItemDefinitionManager"):call("existsCombineDefinition(chainsaw.ItemCombineKey)", k) == true
+        end)
+        if not ok then say("putting them together: " .. tostring(r)) end
+        bag.pairs[key] = ok and r
+    end
+    return bag.pairs[key]
+end
+local function commit(p, what)                  -- what was done with things in the hand, once it is empty
+    bag.plan, bag.move = nil, nil
+    local list = {}
+    local ok, r = pcall(function()
+        for i, o in ipairs(p.ops) do list[i] = operation(table.unpack(o, 1, 6)) end
+        return apply(list)
+    end)
+    if not ok and #p.ops == 1 and p.ops[1][1] == "Move" then           -- the simple way
+        local o = p.ops[1]
+        say("moving: " .. tostring(r))
+        r = bag.body:call("move(System.Guid, chainsaw.InventorySlotType, chainsaw.CsSlotIndex, chainsaw.ItemDirection)", guid(o[2].q1, o[2].q2), 0, index(o[3], o[4]), o[5] and 1 or 0)
+        ok = true
+    end
+    if ok and r then C.found = what ~= "put" or C.found sound(what) else sound("bad") hint("That cannot be done") end
+    bag.moves = (bag.moves or 0) + 1
+    if bag.moves <= 24 then
+        local s = {}
+        for i, o in ipairs(p.ops) do s[i] = string.format("%s item %d %s", o[1], o[2].id, type(o[3]) == "table" and "with " .. o[3].id or table.concat({ tostring(o[3]), tostring(o[4]), tostring(o[5]) }, " ")) end
+        say(string.format("%s: %s", table.concat(s, "; "), ok and tostring(r) or "ERR " .. tostring(r)))
+    end
+    bag.read()
+end
+local function put(m)                           -- as in the case of player 1
     local e = m.e
     local ok, other = free(e, bag.r, bag.c, m.w, m.h)
-    if not ok then return hint("It does not fit") end
-    if other then
-        if other.id == e.id and other.n < other.most then           -- the same thing: one pile
-            local k = min(e.n, other.most - other.n)
-            bag.body:call("reduce(System.Guid, System.Int32)", guid(e.q1, e.q2), k)
-            other.item:call("setItemCount", other.n + k)
-            bag.move = nil
-            return
-        end
-        return hint("Something is there")
+    if not ok then sound("bad") return hint("It does not fit") end
+    if not other and not bag.plan and e.r == bag.r and e.c == bag.c and e.turned == m.turned then       -- back where it was
+        bag.move = nil
+        sound("put")
+        return bag.read()
     end
-    local dir = m.turned and 1 or 0
-    local r = bag.body:call("move(System.Guid, chainsaw.InventorySlotType, chainsaw.CsSlotIndex, chainsaw.ItemDirection)", guid(e.q1, e.q2), 0, index(bag.r, bag.c), dir)
-    bag.move = nil
+    local p = bag.plan or { ops = {}, at = {}, n = {} }
+    local function op(...) p.ops[#p.ops + 1] = { ... } end
+    if other and mixes(e, other) then op("Combine", e, other) return commit(p, "join") end
+    if other and other.id == e.id and other.n < other.most then         -- the same thing: one pile
+        local k = min(e.n, other.most - other.n)
+        op("ChangeCount", other, other.n + k) op("ChangeCount", e, e.n - k)
+        if k == e.n then return commit(p, "join") end
+        p.n[other.key], p.n[e.key], bag.plan = other.n + k, e.n - k, p   -- the rest stays in the hand
+        sound("join")
+        return bag.read()
+    end
+    op("Move", e, bag.r, bag.c, m.turned)
+    if not other then return commit(p, "put") end
+    p.at[e.key], p.at[other.key], bag.plan = { r = bag.r, c = bag.c, w = m.w, h = m.h, turned = m.turned }, nil, p      -- they change places: the other one is in the hand now
+    bag.move = { e = other, key = other.key, w = other.w, h = other.h, turned = other.turned }
+    bag.r, bag.c = max(0, min(bag.rows - other.h, bag.r)), max(0, min(bag.cols - other.w, bag.c))
+    sound("join")
     bag.read()
-    local now
-    for _, o in ipairs(bag.list) do if o.key == e.key then now = o end end
-    bag.moves = (bag.moves or 0) + 1
-    if bag.moves <= 12 then say(string.format("item %d moved to %d %d: %s, it is at %s %s, %s x %s", e.id, bag.c, bag.r, tostring(r), tostring(now and now.c), tostring(now and now.r), tostring(now and now.w), tostring(now and now.h))) end
 end
 ---- the buttons
+local SUBS = { "ask", "look", "wheel", "parts", "recipes", "menu" }      -- what can be open over the case
 local function go(dx, dy)
-    if bag.move then
-        bag.r, bag.c = max(0, min(bag.rows - bag.move.h, bag.r + dy)), max(0, min(bag.cols - bag.move.w, bag.c + dx))
-        return
-    end
-    local e = under()                           -- from the edge of the thing it is on
     local r, c = bag.r, bag.c
-    if e then
-        if dx > 0 then c = e.c + e.w - 1 elseif dx < 0 then c = e.c end
-        if dy > 0 then r = e.r + e.h - 1 elseif dy < 0 then r = e.r end
+    if bag.move then
+        r, c = max(0, min(bag.rows - bag.move.h, r + dy)), max(0, min(bag.cols - bag.move.w, c + dx))
+    else
+        local e = under()                       -- from the edge of the thing it is on
+        if e then
+            if dx > 0 then c = e.c + e.w - 1 elseif dx < 0 then c = e.c end
+            if dy > 0 then r = e.r + e.h - 1 elseif dy < 0 then r = e.r end
+        end
+        r, c = r + dy, c + dx
+        if r < 0 or c < 0 or r >= bag.rows or c >= bag.cols then return end
     end
-    r, c = r + dy, c + dx
-    if r < 0 or c < 0 or r >= bag.rows or c >= bag.cols then return end
+    if r ~= bag.r or c ~= bag.c then sound("slide") end
     bag.r, bag.c = r, c
 end
-function bag.input(b, down, x, y)
+local function back_to(s, k) sound("back") bag.menu = options(s.e, k) end        -- from what an option opened to the options
+local function choose(l, dy)                    -- up and down a list
+    if dy == 0 or #l < 2 then return end
+    l.i, l.since = (l.i - 1 + dy) % #l + 1, nil
+    sound("slide")
+end
+local function pick_up(e) bag.move = { e = e, key = e.key, w = e.w, h = e.h, turned = e.turned } end
+function bag.input(b, down, x, y, rx, ry)
     if not bag.on then return end
     local d = b & 15                            -- the D-pad, or the left stick
     if d == 0 and max(abs(x), abs(y)) > 0.55 then d = abs(x) > abs(y) and (x > 0 and RIGHT or LEFT) or (y > 0 and UP or DOWN) end
-    local now, dx, dy = os.clock(), 0, 0
-    if d ~= 0 and (d ~= bag.dir or now > bag.next) then
-        bag.next = now + (d ~= bag.dir and 0.35 or 0.09)
+    local now, dx, dy, fresh = os.clock(), 0, 0, d ~= 0 and d ~= bag.dir
+    if d ~= 0 and (fresh or now > bag.next) then
+        bag.next = now + (fresh and 0.35 or 0.09)
         dx, dy = (d & RIGHT ~= 0 and 1 or 0) - (d & LEFT ~= 0 and 1 or 0), (d & DOWN ~= 0 and 1 or 0) - (d & UP ~= 0 and 1 or 0)
         if dx ~= 0 then dy = 0 end
     end
     bag.dir = d
     local yes, no = down & X ~= 0, down & O ~= 0
-    if down & R3 ~= 0 then local s = C.model.faces.flip() if s then hint(s) end end
+    if down & R3 ~= 0 and not bag.look then local s = C.model.faces.flip() if s then hint(s) end end
     if down ~= 0 then                           -- what is in the case may have changed since: never act on what was there before
         if not bag.read() then return bag.close("it cannot be read") end
-        for _, k in ipairs({ "menu", "ask" }) do
-            local old = bag[k] and (k == "menu" and bag.menu.e or bag.ask)
-            if old then
-                local now
-                for _, e in ipairs(bag.list) do if e.key == old.key then now = e end end
-                if not now then bag[k] = nil elseif k == "menu" then bag.menu.e = now else bag.ask = now end
-            end
+        for _, k in ipairs(SUBS) do
+            local s = bag[k]
+            local e = s and find(s.e.key)
+            if e then s.e = e elseif s then bag[k] = nil end
         end
     end
     if bag.ask then
+        local s = bag.ask
         if yes then
-            local e = bag.ask
             bag.ask = nil
-            bag.body:call("remove(System.Guid)", guid(e.q1, e.q2))
+            quiet(function() bag.body:call("remove(System.Guid)", guid(s.e.q1, s.e.q2)) end)
             C.found = true
-            say(string.format("item %d (%s) thrown away", e.id, name(e.id)))
+            sound("off")
+            say(string.format("item %d (%s) thrown away%s", s.e.id, name(s.e.id), s.e.slot and ", it was in its slot" or ""))
+            if s.e.slot then let_go(s.e) end
             bag.read()
-        elseif no then bag.ask = nil end
+        elseif no then bag.ask = nil back_to(s, DISCARD) end
+        return
+    end
+    if bag.look then
+        local s = bag.look
+        local dt = min(0.05, now - (s.t or now))
+        s.t = now
+        local h, v = (rx or 0) + (b & RIGHT ~= 0 and 1 or 0) - (b & LEFT ~= 0 and 1 or 0), (ry or 0) + (b & UP ~= 0 and 1 or 0) - (b & DOWN ~= 0 and 1 or 0)
+        s.yaw = (s.yaw + h * 2.8 * dt) % (2 * math.pi)
+        s.pitch = max(-1.5, min(1.5, s.pitch - v * 2.8 * dt))
+        s.near = max(0.7, min(2, s.near * (1 + (b & 15 == 0 and y or 0) * 1.4 * dt)))
+        if no then bag.look = nil back_to(s, LOOK) end
+        return
+    end
+    if bag.wheel then
+        local w = bag.wheel
+        if fresh and DIRECTIONS[d] then
+            if DIRECTIONS[d] == w.way then w.k = w.k == 0 and 2 or 0 else w.way, w.k = DIRECTIONS[d], 0 end
+            sound("slide")
+        end
+        if yes then
+            bag.wheel = nil
+            register(w)
+            bag.read()
+        elseif down & SQ ~= 0 and place_of(w.way, w.k) then
+            bag.case:call("unregist(chainsaw.EquipType, chainsaw.ShortcutType, chainsaw.ShortcutDirection)", 0, w.k, w.way)
+            sound("off")
+        elseif no then bag.wheel = nil back_to(w, WHEEL) end
+        return
+    end
+    if bag.parts then
+        local l = bag.parts
+        choose(l, dy)
+        if yes then
+            fit(l[l.i])
+            bag.read()
+            local e = find(l.e.key)
+            local after = e and fittings(e) or {}
+            after.i = min(l.i, #after)
+            bag.parts = #after > 0 and after or nil
+        elseif no then bag.parts = nil back_to(l, PARTS) end
         return
     end
     if bag.recipes then
-        bag.pick = (bag.pick - 1 + dy) % #bag.recipes + 1
-        if yes then local p = bag.recipes[bag.pick] craft(p) bag.recipes = nil bag.read() elseif no then bag.recipes = nil end
+        local l = bag.recipes
+        choose(l, dy)
+        local p = l[l.i]
+        if yes then l.since = now end
+        if l.since and b & X == 0 then l.since = nil end
+        if l.since and (not p.ok or now - l.since >= p.time) then           -- held as long as the game wants
+            l.since = nil
+            craft(p, l.e)
+            bag.read()
+            local e = find(l.e.key)             -- it may have been used up
+            local after = e and recipes(e) or {}
+            after.i = min(l.i, #after)
+            bag.recipes = #after > 0 and after or nil
+        elseif no then bag.recipes = nil back_to(l, CRAFT) end
         return
     end
     if bag.menu then
-        bag.menu.i = (bag.menu.i - 1 + dy) % #bag.menu + 1
+        local m = bag.menu
+        choose(m, dy)
         if yes then
-            local m = bag.menu
+            local o = m[m.i]
+            if not o[3] then sound("no") return hint(WHY[o[4]] or "Not now") end
             bag.menu = nil
-            m[m.i][2](m.e)
+            if o[4] ~= EQUIP_IT and o[4] ~= UNEQUIP then sound("yes") end
+            o[2](m.e)
             bag.read()
-        elseif no then bag.menu = nil end
+        elseif no then sound("back") bag.menu = nil end
         return
     end
     if dx ~= 0 or dy ~= 0 then go(dx, dy) end
@@ -5121,18 +5582,19 @@ function bag.input(b, down, x, y)
             m.w, m.h, m.turned = m.h, m.w, not m.turned
             go(0, 0)
         end
-        if yes or down & SQ ~= 0 then put(m) elseif no then bag.move = nil end
+        if yes or down & SQ ~= 0 then put(m)
+        elseif no then                          -- everything as it was before it was picked up
+            bag.move, bag.plan = nil, nil
+            sound("back")
+            bag.read()
+        end
         return
     end
     local e = under()
-    if yes and e then
-        local list = options(e)
-        if #list > 0 then list.e, list.i = e, 1 bag.menu = list else hint("Nothing to do with it") end
-    elseif down & SQ ~= 0 and e then
-        bag.r, bag.c = e.r, e.c
-        bag.move = { e = e, key = e.key, w = e.w, h = e.h, turned = e.turned }
-    elseif down & L3 ~= 0 then bag.case:call("sort()") bag.read() say("sorted")
-    elseif no or down & TRI ~= 0 then bag.close("by its player") end
+    if yes and e then sound("yes") bag.menu = options(e)
+    elseif down & SQ ~= 0 and e then sound("hold") bag.r, bag.c = e.r, e.c pick_up(e)
+    elseif down & L3 ~= 0 then bag.case:call("sort()") sound("put") bag.read() say("sorted")
+    elseif no or down & TRI ~= 0 then sound("back") bag.close("by its player") end
 end
 ---- how it looks
 local function picture(o, id, gun)              -- the pictures of the case; the ones of the panel if those are not loaded
@@ -5176,7 +5638,7 @@ local function lines(s, w)                      -- broken where it does not fit
     return out
 end
 local function key(k, x, y)
-    if k == "L1" or k == "L3" then
+    if #k == 2 then
         draw.filled_rect(x - 14, y - 10, 28, 20, 0x80202020) draw.outline_rect(x - 14, y - 10, 28, 20, 0xFFD8D8D8)
         imgui.push_font_size(15) draw.text(k, x - width(k) / 2, y - 8, WHITE) imgui.pop_font_size()
         return
@@ -5184,16 +5646,18 @@ local function key(k, x, y)
     plate(x, y)
     if k == "X" then cross(x, y)
     elseif k == "O" then draw.outline_circle(x, y, 5.5, WHITE)
-    elseif k == "S" then draw.outline_rect(x - 5, y - 5, 10, 10, WHITE) end
+    elseif k == "S" then draw.outline_rect(x - 5, y - 5, 10, 10, WHITE)
+    elseif k == "+" then draw.filled_rect(x - 7, y - 2, 14, 5, WHITE) draw.filled_rect(x - 2, y - 7, 5, 14, WHITE)
+    else imgui.push_font_size(15) draw.text(k, x - width(k) / 2, y - 8, WHITE) imgui.pop_font_size() end
 end
-local function keys(...)                        -- the line at the bottom, as the game writes it
+local function keys(low, ...)                   -- the line at the bottom, as the game writes it
     imgui.push_font_size(19)
     local list, w = { ... }, 0
     for _, k in ipairs(list) do w = w + 38 + width(k[2]) + 22 end
     local x = 1440 - (w - 22) / 2
     for _, k in ipairs(list) do
-        key(k[1], x + 12, 1022)
-        draw.text(k[2], x + 34, 1012, 0xFFD0D0D0)
+        key(k[1], x + 12, low)
+        draw.text(k[2], x + 34, low - 10, 0xFFD0D0D0)
         x = x + 38 + width(k[2]) + 22
     end
     imgui.pop_font_size()
@@ -5233,6 +5697,89 @@ local function open_case(gx, gy, gw, gh)        -- as big as the one of player 1
     draw.filled_quad(1440 - 62, y + 12, 1440 + 62, y + 12, 1440 + 54, y + 28, 1440 - 54, y + 28, 0xFF26282A)
     draw.filled_rect(1440 - 60, y + 12, 120, 1, 0xFF6A6E70)
 end
+local FULL, HALF, WEAK = 0xFFFFFFFF, 0x70FFFFFF, 0xFF4040E8
+local function list_box(title, n, row, mid, f)  -- a list over the case, with one of its lines chosen
+    local h = 56 + n * row
+    local top = max(24, mid - h / 2)
+    box(1080, top, 720, h, title)
+    for i = 1, n do f(i, top + 48 + (i - 1) * row) end
+end
+local function over(real, spot)                 -- the options of a thing and what they open
+    local mid = real and 432 or 540
+    if bag.menu then
+        local a, w, h = bag.menu, 170, 12 + #bag.menu * 38
+        imgui.push_font_size(22)
+        for _, k in ipairs(a) do w = max(w, width(k[1]) + 38) end
+        local x, top = spot(a.e.r, a.e.c + a.e.w)
+        x = x + 8
+        if x + w > 1910 then x = max(968, spot(a.e.r, a.e.c) - w - 8) end
+        top = max(20, min(top, 1000 - h))
+        box(x, top, w, h)
+        for i, k in ipairs(a) do
+            if i == a.i then draw.filled_rect(x + 5, top + 6 + (i - 1) * 38, w - 10, 38, k[3] and 0xFF5A625E or 0xFF343836) end
+            draw.text(k[1], x + 18, top + 13 + (i - 1) * 38, not k[3] and DARK or i == a.i and WHITE or GREY)
+        end
+        imgui.pop_font_size()
+    elseif bag.recipes then
+        local l = bag.recipes
+        list_box(word(CRAFT), #l, 74, mid, function(i, y)
+            local p = l[i]
+            if i == l.i then
+                draw.filled_rect(1086, y, 708, 72, 0xFF4A524E)
+                if l.since and p.time > 0 then draw.filled_rect(1086, y + 67, 708 * min(1, (os.clock() - l.since) / p.time), 5, WHITE) end
+            end
+            icon(p.id, loot.KIND:call(nil, p.id), 1094, y + 4, 64, 64, p.ok and FULL or HALF)
+            imgui.push_font_size(20)
+            draw.text(name(p.id) .. (p.n > 1 and " x" .. p.n or ""), 1170, y + 24, p.ok and WHITE or DARK)
+            for k, q in ipairs(p.need) do
+                local x, have = 1790 - (#p.need - k + 1) * 104, carried(q[1])
+                icon(q[1], 0, x, y + 10, 52, 52, p.ok and FULL or HALF)
+                draw.text(have .. "/" .. q[2], x + 52, y + 38, have >= q[2] and WHITE or WEAK)
+            end
+            imgui.pop_font_size()
+        end)
+    elseif bag.parts then
+        local l = bag.parts
+        list_box(word(PARTS), #l, 74, mid, function(i, y)
+            local p = l[i]
+            if i == l.i then draw.filled_rect(1086, y, 708, 72, 0xFF4A524E) end
+            icon(p.o.id, p.o.kind, 1094, y + 4, 128, 64)
+            imgui.push_font_size(20)
+            draw.text(name(p.o.id), 1236, y + 24, WHITE)
+            if p.on then draw.filled_circle(1764, y + 36, 7, WHITE) draw.filled_circle(1764, y + 36, 4, 0xFF60C070) end
+            imgui.pop_font_size()
+        end)
+    elseif bag.wheel then
+        local w = bag.wheel
+        box(1140, mid - 250, 600, 500, word(WHEEL))
+        draw.filled_rect(1440 - 30, mid + 22 - 10, 60, 20, 0xFF50585A) draw.filled_rect(1440 - 10, mid + 22 - 30, 20, 60, 0xFF50585A)
+        for way, at in pairs({ [0] = { -196, 0 }, { 196, 0 }, { 0, 142 }, { 0, -142 } }) do        -- left, right, down, up
+            for k = 0, 2, 2 do
+                local x, y = 1440 + at[1] - 74, mid + 22 + at[2] - 56 + k * 28
+                local on, p = w.way == way and w.k == k, place_of(way, k)
+                draw.filled_rect(x, y, 148, 54, on and 0xFF5A625E or 0xFF202422)
+                draw.outline_rect(x, y, 148, 54, on and WHITE or 0xFF50585A)
+                if p then
+                    icon(p.id, loot.KIND:call(nil, p.id), x + 20, y + 2, 108, 50, p.key == w.e.key and FULL or HALF)
+                    if p.key == w.e.key then draw.filled_circle(x + 138, y + 10, 5, WHITE) draw.filled_circle(x + 138, y + 10, 3, 0xFF60C070) end
+                elseif on then icon(w.e.id, w.e.kind, x + 20, y + 2, 108, 50, 0x50FFFFFF) end
+            end
+        end
+    elseif bag.ask then
+        local e = bag.ask.e
+        box(1240, mid - 60, 400, 120)
+        imgui.push_font_size(22) centered("Discard this item?", 1440, mid - 36) centered(name(e.id), 1440, mid + 6) imgui.pop_font_size()
+    end
+end
+local function guide()                          -- what the buttons do now
+    if bag.move then return { { "L1", "Rotate" }, { "X", "Place" }, { "O", "Cancel" } } end
+    if bag.recipes then return { { "X", bag.recipes[bag.recipes.i].time > 0 and "Hold to craft" or "Craft" }, { "O", "Back" } } end
+    if bag.parts then return { { "X", bag.parts[bag.parts.i].on and "Take off" or "Attach" }, { "O", "Back" } } end
+    if bag.wheel then return { { "+", "Choose" }, { "X", "Confirm" }, { "S", "Clear" }, { "O", "Back" } } end
+    if bag.look then return { { "R", "Rotate" }, { "L", "Zoom" }, { "O", "Back" } } end
+    if bag.menu or bag.ask then return { { "X", "Confirm" }, { "O", "Cancel" } } end
+    return { { "L3", "Auto-sort" }, { "S", "Move" }, { "X", "Confirm" }, { "O", "Close" } }
+end
 function bag.draw()
     if not bag.at then return end
     local rows, cols = bag.rows, bag.cols
@@ -5248,16 +5795,14 @@ function bag.draw()
         local x1, y1 = spot(rows, cols)
         gx, gy, gw, gh = x0, y0, x1 - x0, y1 - y0
         s = gw / cols
-        for i = 0, 11 do draw.filled_rect(960, 826 + i * 6, 960, i == 11 and 188 or 6, (i + 1) * 14 << 24 | 0x101010) end
-        for i = 0, 7 do draw.filled_rect(960, 200 - i * 12, 960, 12, (i + 1) * 11 << 24 | 0x101010) end
-        draw.filled_rect(960, 0, 960, 116, 0x60101010)
+        for i = 0, 11 do draw.filled_rect(960, 726 + i * 6, 960, i == 11 and 288 or 6, (i + 1) * 14 << 24 | 0x101010) end
     else
         draw.filled_rect(960, 0, 960, 1080, 0xA0101010)
         open_case(gx, gy, gw, gh)
         for c = 1, cols - 1 do draw.filled_rect(gx + c * s, gy, 1, gh, 0x38B0B4B8) end
         for r = 1, rows - 1 do draw.filled_rect(gx, gy + r * s, gw, 1, 0x38B0B4B8) end
     end
-    local up = real and 60 or 0
+    local up = real and 20 or 0
     draw.outline_rect(1424, 150 - up, 32, 20, 0xFFD0D0D0) draw.outline_rect(1434, 145 - up, 12, 6, 0xFFD0D0D0) draw.filled_rect(1424, 158 - up, 32, 1, 0xFFD0D0D0)
     draw.filled_rect(1405, 180 - up, 70, 2, 0xFFD0D0D0)
     imgui.push_font_size(20) centered("ITEMS", 1440, 188 - up) imgui.pop_font_size()
@@ -5303,58 +5848,28 @@ function bag.draw()
         end
         if e.held then draw.filled_circle(tx - 11, ty + 11, 5, 0xFFF0F0F0) draw.filled_circle(tx - 11, ty + 11, 3, 0xFF60C070) end
     end
+    local see = bag.look
     for _, e in ipairs(bag.list) do if not (real and m and e.key == m.key) then tile(e, e.r, e.c, e.w, e.h, e == sel, m and e.key == m.key) end end
+    if see and not (real and C.model.has(see.key)) then
+        box(1180, (real and 432 or 540) - 180, 520, 360)
+        icon(see.e.id, see.e.kind, 1200, (real and 432 or 540) - 160, 480, 320)
+    end
     if m then
         tile(m.e, bag.r, bag.c, m.w, m.h, true)
         if not faces then frame(bag.r, bag.c, m.h, m.w, bag.fits() and 0x4060C060 or 0x603030D0) end
     elseif not sel and not faces then if real then frame(bag.r, bag.c, 1, 1, 0x20FFFFFF, WHITE) else draw.outline_rect(gx + bag.c * s + 1, gy + bag.r * s + 1, s - 1, s - 1, WHITE) end end
-    local e, y = m and m.e or sel, real and 872 or gy + gh + 72
+    local e, y = m and m.e or sel, real and 764 or gy + gh + 72
     if e then
         imgui.push_font_size(26) centered(name(e.id), 1440, y) imgui.pop_font_size()
         imgui.push_font_size(19)
-        for i, l in ipairs(lines(text_of(e.id, "getCaptionMsgID"), 620)) do if i <= (real and 3 or 5) then draw.text(l, 1440 - width(l) / 2, y + 16 + i * 25, 0xFFC0C0C0) end end
+        for i, l in ipairs(lines(text_of(e.id, "getCaptionMsgID"), 620)) do if i <= (real and 3 or 5) then draw.text(l, 1440 - width(l) / 2, y + 17 + i * 25, 0xFFC0C0C0) end end
         imgui.pop_font_size()
     end
     if bag.hint and os.clock() < bag.hint_t then
-        imgui.push_font_size(22) centered(bag.hint, 1440, real and 838 or 976) imgui.pop_font_size()
+        imgui.push_font_size(22) centered(bag.hint, 1440, real and 728 or 976) imgui.pop_font_size()
     end
-    if bag.menu then
-        local a, w, h = bag.menu, 170, 12 + #bag.menu * 38
-        local x, top = spot(a.e.r, a.e.c + a.e.w)
-        x = x + 8
-        if x + w > 1910 then x = max(968, spot(a.e.r, a.e.c) - w - 8) end
-        top = min(top, 1000 - h)
-        box(x, top, w, h)
-        imgui.push_font_size(22)
-        for i, k in ipairs(a) do
-            if i == a.i then draw.filled_rect(x + 5, top + 6 + (i - 1) * 38, w - 10, 38, 0xFF5A625E) end
-            draw.text(k[1], x + 18, top + 13 + (i - 1) * 38, i == a.i and WHITE or GREY)
-        end
-        imgui.pop_font_size()
-    elseif bag.recipes then
-        local h = 56 + #bag.recipes * 74
-        local top = 540 - h / 2
-        box(1080, top, 720, h, "Craft")
-        for i, p in ipairs(bag.recipes) do
-            local ry = top + 48 + (i - 1) * 74
-            if i == bag.pick then draw.filled_rect(1086, ry, 708, 72, 0xFF4A524E) end
-            icon(p.id, loot.KIND:call(nil, p.id), 1094, ry + 4, 64, 64, p.ok and 0xFFFFFFFF or 0x70FFFFFF)
-            imgui.push_font_size(20)
-            draw.text(name(p.id) .. (p.n > 1 and " x" .. p.n or ""), 1170, ry + 24, p.ok and WHITE or DARK)
-            for k, q in ipairs(p.need) do
-                local qx = 1790 - (#p.need - k + 1) * 104
-                icon(q[1], 0, qx, ry + 10, 52, 52, p.ok and 0xFFFFFFFF or 0x70FFFFFF)
-                draw.text(carried(q[1]) .. "/" .. q[2], qx + 52, ry + 38, carried(q[1]) >= q[2] and WHITE or 0xFF4040E8)
-            end
-            imgui.pop_font_size()
-        end
-    elseif bag.ask then
-        box(1240, 470, 400, 110)
-        imgui.push_font_size(22) centered("Discard this item?", 1440, 490) centered(name(bag.ask.id), 1440, 530) imgui.pop_font_size()
-    end
-    if m then keys({ "L1", "Rotate" }, { "X", "Place" }, { "O", "Cancel" })
-    elseif bag.menu or bag.recipes or bag.ask then keys({ "X", "Confirm" }, { "O", "Cancel" })
-    else keys({ "L3", "Auto-sort" }, { "S", "Move" }, { "X", "Confirm" }, { "O", "Close" }) end
+    over(real, spot)
+    keys(real and 997 or 1022, table.unpack(guide()))
 end
 function bag.report()
     local bad = 0
@@ -5457,7 +5972,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("fog", C.fog.step)
 end)
 re.on_frame(function()
-    if C.n == 1 then log.info("@Co-op test 31" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
+    if C.n == 1 then log.info("@Co-op test 32" .. (__arsenal and " with weapons" or "") .. ". Load a save you can afford to lose and do not save over it.") end
     if C.n % 1800 == 0 and C.n > 0 then
         local h, m, k, a, x = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))

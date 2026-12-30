@@ -45,7 +45,7 @@ El estado de cada parte está en la [tabla en inglés](README.md#status).
 | Cambiar el aspecto del jugador 2 | Jugador 2 | Mantener **L3 + R3** 2 segundos |
 | Curarse | Jugador 2 | Mantener **Triángulo** |
 | Abrir o cerrar su maletín | Jugador 2 | Apretar **Triángulo** |
-| En el maletín | Jugador 2 | **Cruz** opciones, **Cuadrado** mover, **L1 / R1** girar, **L3** ordenar, **R3** números y cursor originales o dibujados, **Círculo** cerrar |
+| En el maletín | Jugador 2 | **Cruz** opciones, **Cuadrado** mover (soltar un objeto sobre otro los combina, los junta o los intercambia), **L1 / R1** girar, **L3** ordenar, **R3** números y cursor originales o dibujados, **Círculo** cerrar |
 | Levantar al otro jugador | Cualquiera | Mantener **X** a su lado |
 
 El registro de cada partida queda en `/data/re4core/re4coop.txt`.

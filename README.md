@@ -83,11 +83,13 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Each player changing weapons with its own D-pad | Works on console |
 | Ladders, chests and boxes for player 2 | From version 23, not yet tested on console |
 | Interface of the game on the half of player 2 | Works on console |
-| Case of player 2 in its own half, without stopping the game | Works on console: moving, options, equipping. A gun already in the slot but not in hand can be equipped from version 29 |
-| Case of player 2 with the original models | Shown and in focus on console with version 29, with the lid closed. It opens from version 30, not yet tested on console; player 1 has to open its case once |
-| Plates, numbers and cursor of the game in the case of player 2 | From version 31, not yet tested on console; player 1 has to open its case once |
+| Case of player 2 in its own half, without stopping the game | Works on console: moving, turning, sorting, equipping |
+| Case of player 2 with the original models, plates, numbers and cursor | Works on console; player 1 has to open its case once |
+| Every option of a thing in the case of player 2: D-pad, parts, examine, discard, put away | From version 32, not yet tested on console |
+| Combining, stacking, exchanging and crafting in the case of player 2 | From version 32, not yet tested on console |
 | Panel of the D-pad for player 2 | Works on console |
-| Recoil and shake of the weapons of player 2 | From version 30, not yet tested on console |
+| Recoil and shake of the weapons of player 2 | Works on console |
+| Shots of player 2 as loud as the ones of player 1 | From version 32, not yet tested on console |
 | Fog on the half of player 2 | Works on console |
 | Same light and color on both halves | From version 23, not yet tested on console |
 | Adaptive triggers for player 2 | Set on console, feel not confirmed |
@@ -137,7 +139,7 @@ Player 2 uses the game's own controls, plus:
 | Change how player 2 looks | Player 2 | Hold **L3 + R3** for 2 seconds |
 | Heal | Player 2 | Hold **Triangle** |
 | Open or close its case | Player 2 | Press **Triangle** |
-| In the case | Player 2 | **Cross** options, **Square** move, **L1 / R1** rotate, **L3** sort, **R3** original or drawn numbers and cursor, **Circle** close |
+| In the case | Player 2 | **Cross** options, **Square** move (dropping a thing on another one combines, stacks or exchanges them), **L1 / R1** rotate, **L3** sort, **R3** original or drawn numbers and cursor, **Circle** close |
 | Lift the other player | Either | Hold **Cross** next to it |
 
 ## Troubleshooting

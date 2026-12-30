@@ -2,6 +2,17 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 32
+
+- Everything in the case of player 2 can be used. What can be done with a thing is now asked to the game, with the case and the thing of player 2, instead of worked out from a list, and is shown with its words and in its order: use, equip or put away, D-pad, craft, parts, examine, discard. Before, what was in the hand had nothing to offer, and neither had several others
+- Combining works as in the case of player 1: what is being moved is dropped on another thing, and it is stacked, combined (after asking) or exchanged with it. What does not fit in the stack stays in the hand. Crafting has the list of recipes player 1 knows, with what is needed and what there is, and is done by holding the button
+- All of it goes through the operations of the game's own case, tried on a copy first: either everything a step needs can be done, or nothing changes
+- A place of the D-pad is chosen for a weapon or a grenade as in the original, parts can be put on and taken off, and things are examined with their model. With the weapon put away player 2 stays with its bare hands
+- The limit of health that player 1 reaches with yellow herbs counts for player 2 as well
+- Moving, turning, equipping and combining sound as in the case of player 1
+- The shots of player 2 are as loud as the ones of player 1. The game listens from camera 1 and treats as the player's own only the shots of the first player of its list: the others get no echo of the place, come from a point, fade with the distance to camera 1 and are muffled by what stands in between. Now they pass for shots of that player while the game decides about them, and their distance is scaled to the one from camera 2. The same goes for the voice and the steps of player 2
+- The report tells how the first shots of each player were treated, and where the sounds of the game come out, which is what is needed for the speaker of controller 2
+
 ## 31
 
 - The plates under the things, the amounts and marks on them, and the cursor of the case of player 2 are the ones of the game. They are interfaces that stand in the case like one more object, each with a component that fills it in. The first time player 1 opens its case, what they are and where the squares are for them is written down with the rest (a copy made by an earlier version does not have them, so it has to be opened again). The same three are then made for player 2, on the output of its camera, and told what is in its case and where. The game keeps one component of each kind, and goes on keeping the ones of player 1
