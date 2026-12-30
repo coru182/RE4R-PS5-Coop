@@ -90,7 +90,7 @@ bool tdb_method_param_byref(const Tdb *t, uint32_t m, uint32_t i) {
     uint32_t n; const uint8_t *p = plist(t, m, &n);
     if (i >= n || !WIDE(t)) return false;
     uint32_t id = r32(p + 8 + 4 * i);
-    return id < t->nparams && r32(t->params + (size_t)id * SZ_PARAM + 8) >> 20 & 1;
+    return id < t->nparams && r32(t->params + (size_t)id * SZ_PARAM + 4) >> 31;      /* bit 20 of the next word: only the ones that are out */
 }
 uint32_t tdb_method_return(const Tdb *t, uint32_t m) {
     uint32_t n; const uint8_t *p = plist(t, m, &n);

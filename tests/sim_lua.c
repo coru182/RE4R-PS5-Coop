@@ -321,7 +321,38 @@ static void shapes(void) {                                   /* both states must
     if (one && k == 1 && split && !whole++) puts("interface given back");
     if (half != (k > 1.99f) && off++ > 200) { puts("WRONG ICON SCALE"); bad++; }
 }
+/* the game says every shot, of both players, and shakes the camera of player 1; the shaking one of player 2 raises its camera 5 cm */
+static int shakes; static uint64_t shake1;
+static float f_curve(void *c, uint64_t o, float r) { (void)c; (void)o; if (r < 0 || r > 1) { puts("WRONG MOMENT OF THE KICK"); bad++; } return 1 - r * r; }
+static void f_shaken(void *c, uint64_t o, float *p, float *q, uint64_t cam, float dt, float rate) {
+    (void)c; double l = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    if (o == shake1 || !cam || dt <= 0 || dt > 0.5f || rate != 1 || l < .98 || l > 1.02 || p[0] != p[0]) { printf("WRONG SHAKE: %f %f %f\n", dt, rate, l); bad++; }
+    p[1] += 0.05f;
+}
+static uint64_t f_shakeasked(void *c, uint64_t o, uint64_t s, const float *p, float r) { (void)c; if (!s || p[0] != p[0] || r != 0) { puts("WRONG SHAKE ASKED"); bad++; } if (o != shake1) shakes++; return 0; }
+static void fire(uint64_t gear) { ((void (*)(void *, uint64_t))(void *)(g + 0x64f53d0))(ctx, gear); }
+static uint64_t f_fired(void *c, uint64_t gear) {
+    static float at[4] = {1, 2, 3, 0};
+    if (gear == shared(T_GEAR)) return 0;
+    static uint64_t cam; if (!cam) cam = obj(T_PCAM, 0x400);
+    ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x3c1b490))(c, cam, 0);
+    ((void (*)(void *, uint64_t, uint64_t, const float *, float))(void *)(g + 0x4e9ebc0))(c, shake1, obj(T_JOLT, 0x80), at, 0);
+    return 0;
+}
+static void boom(void) {                                     /* and an explosion, which both cameras feel */
+    static float at[4] = {4, 5, 6, 0}; uint64_t s = obj(T_JOLT, 0x80), far = obj(T_ARG, 0x80); int was = shakes;
+    w64(s + 0x18, obj(T_ARG, 0x80)); w64(s + 0x20, far); *(uint8_t *)(uintptr_t)(far + 0x48) = 1;
+    ((void (*)(void *, uint64_t, uint64_t, const float *, float))(void *)(g + 0x4e9ebc0))(ctx, shake1, s, at, 0);
+    if (shakes != was + 1) { puts("WRONG: THE EXPLOSION DID NOT REACH CAMERA 2"); bad++; }
+}
+static void shots(void) {
+    static uint64_t other; static int n; if (!other) { other = obj(T_GEAR, 0x400); shake1 = obj(T_SHAKECTL, 0x100); }
+    if (++n % 90 == 30) fire(other);
+    if (n == 460 && !casting()) boom();
+    if (n % 90 == 0) { int was = shakes; fire(shared(T_GEAR)); if (shakes == was && n > 400 && !casting()) { puts("WRONG: NO SHAKE FOR PLAYER 2"); bad++; } }
+}
 static void shoot(uint64_t head) {                           /* what aiming and firing would call */
+    shots();
     static uint64_t shot, gun, bomb; static float out[8] __attribute__((aligned(16)));
     if (!shot) { shot = obj(T_SHOT, 0x200); w64(shot + 0x28, head); gun = obj(T_GUN, 0x200); w64(gun + 0x68, shared(T_GEAR)); bomb = obj(T_THROW, 0x200); }
     memset(out, 0, sizeof out);
@@ -601,6 +632,7 @@ static void redirect(uint8_t *mt) {
         if (k == 'a' && v == T_FICON) panel_icon = *(uint64_t *)(uintptr_t)(x + 0x20);
         if (k == 'o' && v == T_CAMERA) eye = x;
         if (k == 'o' && v == T_GUIM) { guim = x; if (!strcmp(mode, "twin")) w64(x + 0x70, first_table = obj(T_TABLE, 0x80)); }
+        if (k == 'o' && v == T_RECOIL) { float *r = (float *)(uintptr_t)(x + 0x18); r[0] = -1; r[1] = 2; r[2] = 3; r[3] = 1; r[6] = 0.4f; r[7] = 0.1f; }
         if (k == 'o' && v == T_COLOR) w64(x + 0x18, obj(v, 0x100));
         if (k == 's') x = shared(v);
         if (k == 'd') x = obj(T_GO, 0x100);                  /* an object of its own */
@@ -610,7 +642,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
@@ -623,7 +655,7 @@ static void redirect(uint8_t *mt) {
     }
     w64(A(g) + 0xc70f938, A(memcpy));                        /* the game's import, used by the wrappers that return a structure */
     if (the_go) {                                            /* the ones the script hooks and that need more of the game than there is here */
-        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}, {0x3aa91b0, f_nothing}, {0x1e1a510, f_shortcuts}};
+        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}, {0x3aa91b0, f_nothing}, {0x1e1a510, f_shortcuts}, {0x64f53d0, f_fired}, {0x4e9ebc0, f_shakeasked}, {0x3c1b490, f_nothing}, {0x2d19b50, f_nothing}};
         for (unsigned i = 0; i < sizeof own / sizeof *own; i++) {
             uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
             memcpy(code + 10, &own[i].to, 8); memcpy(g + own[i].at, code, sizeof code);

@@ -47,12 +47,20 @@ TYPES["via.Transform"] = { get_LocalPosition = function(t) return t.p end, get_L
     set_Position = function(t, v) assert(not t.up) t.p = v end, set_Rotation = function(t, v) assert(not t.up) t.q = v end,
     get_Parent = function(t) return t.up end, get_GameObject = function(t) return t.go end, get_Child = function(t) return t.down[1] end,
     get_Next = function(t) for i, x in ipairs(t.up and t.up.down or {}) do if x == t then return t.up.down[i + 1] end end end,
-    set_Parent = function(t, u) t.up = u u.down[#u.down + 1] = t end, get_Joints = function(t) return t.joints and { get_elements = function() return t.joints end } end }
+    set_Parent = function(t, u) t.up = u u.down[#u.down + 1] = t end, get_Joints = function(t) return t.joints and { get_elements = function() return t.joints end } or false end,
+    getJointByName = function(t, n) for _, j in ipairs(t.joints or {}) do if j.name == n then return j end end return false end }
 TYPES["via.GameObject"] = { get_Transform = function(g) return g.t end, get_Name = function(g) return g.name end, get_Draw = function(g) return g.draw end, get_DrawSelf = function(g) return g.draw end,
     get_Components = function(g) return { get_elements = function() return g.list end } end, get_Folder = "folder", get_Valid = function(g) return not g.dead end,
     getComponent = function(g, t) for _, c in ipairs(g.list) do if c.type == t then return c end end end }
-local function joint(n, q) return obj("via.Joint", { get_LocalPosition = function(j) return j.p end, get_LocalRotation = function(j) return j.q end, get_LocalScale = function(j) return j.s end,
-    set_LocalPosition = function(j, v) j.p = v end, set_LocalRotation = function(j, v) j.q = v end, set_LocalScale = function(j, v) j.s = v end }) end
+local function seen(j)                           -- as the game does it: a joint that follows another one is wherever that one is
+    while j.follows do j = j.follows end
+    local up = j.up and seen(j.up) or select(2, world(j.own))
+    return qmul(up, j.q)
+end
+TYPES["via.Joint"] = { get_LocalPosition = function(j) return j.p end, get_LocalRotation = function(j) return j.q end, get_LocalScale = function(j) return j.s end,
+    set_LocalPosition = function(j, v) j.p = v end, set_LocalRotation = function(j, v) j.q = v end, set_LocalScale = function(j, v) j.s = v end,
+    get_BaseLocalPosition = function(j) return j.p0 end, get_BaseLocalRotation = ONE, get_BaseLocalScale = V(1, 1, 1), get_Name = function(j) return j.name end,
+    get_Parent = function(j) return j.up or false end, get_ConstraintJoint = function(j) return j.follows or false end, get_Rotation = seen }
 local function give(go, type) local c = obj(type) c.go = go go.list[#go.list + 1] = c c.parts, c.mats = {}, { true, true } for i = 1, 256 do c.parts[i] = true end return c end
 local function thing(name, up, p, q, s)
     local g, t = obj("via.GameObject"), obj("via.Transform")
@@ -61,24 +69,40 @@ local function thing(name, up, p, q, s)
     if up then t:call("set_Parent", up.t) end
     return g
 end
+local HINGE, LID = V(0, 0.03, -0.17), 190
 local JOINTS = { ["case.mesh"] = 197, ["gun.mesh"] = 3 }
-local function joined(t, path) local n = JOINTS[path] if n and not t.joints then t.joints = {} for i = 1, n do local j = joint() j.p, j.q, j.s = V(0, 0, 0), ONE, V(1, 1, 1) t.joints[i] = j end end end
+local function joined(t, path, more)
+    local n = JOINTS[path]
+    if not n or t.joints then return end
+    t.joints = {}
+    for i = 1, n + (more or 0) do
+        local j = obj("via.Joint")
+        j.name = i == 1 and "root" or path ~= "case.mesh" and "bone_" .. i or i == LID + (more or 0) and "_01" or i == LID + 1 + (more or 0) and "_00" or i > LID + (more or 0) and "Charm_" .. i or "Slot_" .. i
+        j.p, j.q, j.s, j.own, j.up = j.name == "_01" and HINGE or V(0, 0, 0), ONE, V(1, 1, 1), t, t.joints[1]
+        j.p0 = j.p
+        t.joints[i] = j
+        for _, k in ipairs(t.up and t.up.joints or {}) do if k.name == j.name then j.follows = k end end
+    end
+end
 local function holder(p, type) return p and obj(type, { get_ResourcePath = p }) end
 TYPES["via.render.Mesh"] = { getMesh = function(m) return holder(m.mesh, "via.render.MeshResourceHolder") end, get_Material = function(m) return holder(m.mat, "via.render.MeshMaterialResourceHolder") end,
     setMesh = function(m, h) m.mesh = h:call("get_ResourcePath") joined(m.go.t, m.mesh) end, set_Material = function(m, h) m.mat = h:call("get_ResourcePath") end,
     getPartsEnableCount = 256, getMaterialsEnableCount = 2, getMaterialsEnable = function(m, i) return m.mats[i + 1] end, setMaterialsEnable = function(m, i, on) m.mats[i + 1] = on end, getPartsEnable = function(m, i) return m.parts[i + 1] end, setPartsEnable = function(m, i, on) m.parts[i + 1] = on end, get_DrawDefault = true,
-    get_MeshReady = function(m) return m.mesh ~= nil end, get_MaterialReady = true, set_RenderOutputID = function(m, i) m.out = i end, get_RenderOutputID = function(m) return m.out end, set_DrawShadowCast = function() end }
+    get_MeshReady = function(m) return m.mesh ~= nil end, get_MaterialReady = true, get_SharedSkeleton = false, set_RenderOutputID = function(m, i) m.out = i end, get_RenderOutputID = function(m) return m.out end, set_DrawShadowCast = function() end }
 for _, n in ipairs({ "SpotLight", "PointLight" }) do TYPES["via.render." .. n] = { get_Enabled = true, set_RenderOutputID = function(m, i) m.out = i end } end
 ---- the case of player 1, in front of its camera
 local eye = thing("camera", nil, V(120, 4, -33), axis(0.2, 1, 0.1, 70))
 local ahead = select(2, world(eye.t))
 local CASE_Q = qmul(ahead, axis(1, 0, 0, 25))
 local root = thing("case", nil, eye.t.p + qv(ahead, V(0, -0.25, -1.1)), CASE_Q)
-local cm = give(root, "via.render.Mesh")
+joined(root.t, "case.mesh", 2)                 -- the object that opens and closes; its model only follows it
+root.t.joints[LID + 2].q = axis(1, 0, 0, -100)
+local shell = thing("DispModel", root)
+local cm = give(shell, "via.render.Mesh")
 cm.mesh, cm.mat = "case.mesh", "case.mdf2"
 cm.parts[2], cm.parts[200], cm.mats[2] = false, false, false
-joined(root.t, "case.mesh")
-root.t.joints[3].q = axis(1, 0, 0, 100)
+joined(shell.t, "case.mesh")
+assert(shell.t.joints[LID].q == ONE and shell.t.joints[LID].follows == root.t.joints[LID + 2])
 local grid = thing("grid", root, V(0, 0.01, 0)) local gm = give(grid, "via.render.Mesh") gm.mesh, gm.mat = "grid.mesh", "grid.mdf2"
 local dark = thing("hidden", root) give(dark, "via.render.Mesh").mesh = "no.mesh" dark.draw = false
 local lamps = thing("lamp", nil, eye.t.p + qv(ahead, V(0.3, 1, -1)), ahead)
@@ -194,7 +218,10 @@ for _, e in ipairs(bag.list) do
     check(math.abs(off.x) + math.abs(off.y) + math.abs(off.z) < 1e-4 and near(math.abs(wq.x * wantq.x + wq.y * wantq.y + wq.z * wantq.z + wq.w * wantq.w), 1, 1e-4) and near(ws.x, 0.5 * s.x, 1e-5), "and its model stands on them, turned as it should")
 end
 local c = rig.pieces[1]
-check(c.m.out == 2 and not c.m.parts[2] and not c.m.parts[200] and c.m.parts[3] and not c.m.mats[2] and near(c.t.joints[3].q.x, math.sin(math.rad(50)), 1e-4), "only for camera 2, with its parts and with the lid open")
+local function opened(j, deg) return near(j.q.x, -math.sin(math.rad(deg / 2)), 1e-4) and near(j.q.w, math.cos(math.rad(deg / 2)), 1e-4) and near(j.p.z, HINGE.z, 1e-6) end
+check(c.m.out == 2 and not c.m.parts[2] and not c.m.parts[200] and c.m.parts[3] and not c.m.mats[2], "only for camera 2, and with its parts")
+check(#c.p.moved == 1 and c.p.moved[1].n == "_01" and opened(c.t.joints[LID], 100), "the lid is open, as the one of player 1")
+for i, j in ipairs(c.t.joints) do assert(i == LID or j.q == ONE and j.p == j.p0) end
 local l = rig.lights[1].go.list[2]
 check(l.out == 2 and near(l.values.Intensity, 200 * s.x * s.x * 2, 1e-3) and near(l.values.ReferenceEffectiveRange, 3 * s.x, 1e-4) and l.values.ShadowEnable == false, "the lights shrink with it")
 eye2.t.p, eye2.t.q = V(5, 2, 5), axis(0, 1, 0.1, 15) frames(1)
@@ -202,11 +229,26 @@ x, y = screen(world(c.t) + qv(select(2, world(c.t)), V(0, 0.02 * s.x, 0))) check
 bag.r, bag.c, bag.move = 3, 3, { key = bag.list[1].key, w = 3, h = 2, turned = false } local before = world(rig.things[bag.list[1].key].list[1].t) frames(1)
 check(select(3, screen(world(rig.things[bag.list[1].key].list[1].t))) < 0.35 - 0.01, "what is moved is lifted") bag.move = nil
 local gone = table.remove(bag.list) frames(1) check(not rig.things[gone.key], "what is used up goes away")
-c.t.joints[3].q = ONE frames(30) check(near(c.t.joints[3].q.x, math.sin(math.rad(50)), 1e-4), "the lid is kept open")
+c.t.joints[LID].q = ONE frames(30) check(opened(c.t.joints[LID], 100), "the lid is kept open")
 bag.on, bag.closed = false, env.C.n frames(10) check(alive == 0 and not model.rig and blur.on, "nothing is left when it closes, and the focus is back")
 ---- another session
 files["re4coop_models.json"] = kept model = start() env.C.menu = nil
-bag.on = true frames(120) check(model.ready(), "the next session does not need to look at it again") env.C.menu = true frames(2) check(alive == 0, "a menu puts it away") env.C.menu = nil
+local far = {}
+bag.on = true
+for i = 1, 120 do frames(1) if model.ready() then far[#far + 1] = math.deg(-2 * math.asin(model.rig.pieces[1].t.joints[LID].q.x)) end end
+check(model.ready(), "the next session does not need to look at it again")
+local steady = #far > 40 and near(far[1], 0, 0.01) and near(far[#far], 100, 0.01)
+for i = 2, #far do if far[i] < far[i - 1] - 1e-6 or far[i] - far[i - 1] > 15 then steady = false end end
+check(steady, "the lid opens little by little when it comes up")
+ env.C.menu = true frames(2) check(alive == 0, "a menu puts it away") env.C.menu = nil
 bag.on = true frames(60) files["re4coop_models_try.json"] = { build = model.BUILD, trying = "build" } model = start() check(model.off, "if the game closed, it is left out")
 model = start() check(not model.off, "it is tried again later") files["re4coop_models_try.json"] = { build = model.BUILD, trying = "build", strikes = 1 } model = start() model = start() check(model.off, "and twice is enough")
+---- what an older version wrote down did not say how the lid was
+files["re4coop_models_try.json"] = nil
+for _, l in ipairs({ kept.case.pieces, kept.items["1"], kept.items["2"], kept.items["3"] }) do for _, p in ipairs(l) do p.joints = {} for i = 1, p.n do p.joints[i] = { { 0, 0, 0 }, { 0, 0, 0, 1 }, { 1, 1, 1 } } end p.n, p.moved, p.lid = nil, nil, nil end end
+kept.version = 2
+model = start() env.C.menu, bag.on = nil, true frames(120)
+check(model.ready() and opened(model.rig.pieces[1].t.joints[LID], 110), "with an older copy it is opened as far as the game does")
+env.C.menu, phase = true, 7 frames(200) env.C.menu, phase = nil, 0 frames(120)
+check(model.data.version == model.VERSION and model.ready() and opened(model.rig.pieces[1].t.joints[LID], 100), "until the one of player 1 is seen again")
 print("RESULT: the models of the case work")

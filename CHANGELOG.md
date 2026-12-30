@@ -2,6 +2,14 @@
 
 Numbers are the versions of `re4coop`, shown when it starts. There are no releases yet.
 
+## 30
+
+- The weapons of player 2 have recoil. With every shot the game asks the camera of whoever fired for a kick and a shake, and player 2 has no such camera, so its view never moved. Camera 2 now does both, with the numbers the game keeps for each weapon, its upgrades and its parts, and with the same steps: the view goes up along the curve of the weapon, what the curve does not undo stays in the aim, one shot after another climbs, and the stick can end it. The arms and the shots of player 2 follow the view as it is shown
+- Explosions and anything else that shakes the world by distance is also felt on the half of player 2, and so are its own kicks and falls
+- The lid of the case of player 2 opens. The joints of the model follow the ones of the object that holds it, and what they say of themselves is the closed case, which is what had been written down. The place is now taken from the joint that rules each one, and the lid opens little by little as the case comes up. With what version 29 wrote down it opens by a fixed angle until player 1 opens its case again
+- Vectors passed by reference to a method of the game come back changed, and every parameter passed by reference is recognized, not only the ones that are for output
+- The report compares the recoil of both players: the numbers of each shot and how many degrees each view went up. It also says what the plates, numbers and cursor of the case of the game are made of
+
 ## 29
 
 - The case of player 2 showed another case on top of it, closed, and none of its things. All the sizes of the case are in one model of 256 parts, and only the first 64 were written down as on or off. All of them are now, with the materials and all the joints. Player 1 has to open its case once more for it to be written down again

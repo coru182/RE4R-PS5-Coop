@@ -293,6 +293,12 @@ static bool invoke(void *c, lua_State *L, uint32_t m, uint64_t obj, int first, i
         *ex = 0; game_exceptions++;
         return luaL_error(L, "%s.%s: the game raised an exception (%s)", T->full[tdb_method_declaring(T, m)], tdb_method_name(T, m), t ? T->full[t] : "?");
     }
+    for (uint32_t i = 0, k = 0; i < np; i++) {                /* a vector passed by reference comes back changed */
+        enum Kind pk = kind_of(tdb_method_param_type(T, m, i));
+        if (pk < K_VEC2 || pk > K_QUAT) continue;
+        if (tdb_method_param_byref(T, m, i)) memcpy((void *)(uintptr_t)recore_to_vec(L, first + (int)i), tmp[k], pk == K_VEC2 ? 8 : pk == K_VEC3 ? 12 : 16);
+        k++;
+    }
     /* The Create button never reaches games: the touchpad acts as Back. */
     if (m == pad_m[0] || m == pad_m[1] || m == pad_m[2]) f.out |= (f.out & 0x10000) >> 2;
     if (rk == K_F32) { double d; float x; memcpy(&d, &f.out, 8); x = (float)d; memcpy(ret, &x, 4); }   /* comes back as a double */
