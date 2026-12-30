@@ -25,7 +25,7 @@ El jugador 1 juega la campaña como siempre y el jugador 2 entra cuando quiere c
 </p>
 
 > [!WARNING]
-> **Es una alpha.** Los primeros capítulos se pueden jugar de a dos, pero nadie la recorrió entera, y lo nuevo de esta versión solo se probó en un simulador. Usá una partida que no te importe perder.
+> **Es una alpha.** Los primeros capítulos se pueden jugar de a dos, pero nadie la recorrió entera, y parte de lo nuevo de esta versión solo se probó en un simulador. Usá una partida que no te importe perder.
 
 <p align="center">
   <img src="docs/images/case-player2.jpg" width="880" alt="El jugador 2 mueve un arma en su maletín mientras el jugador 1 sigue jugando">

@@ -204,7 +204,7 @@ local watched = 0
 local env = setmetatable({ min = math.min, max = math.max, abs = math.abs, floor = math.floor, IN_HAND = "hand", NEXT_EQUIP = "next", APPLY = 0x28, EQUIP = 0, feel = {},
     C = { tr = function(en) return en end, slots = function() return { table.unpack(slots) } end, n = 0, armed = true, play = true, two = { hp = hp }, pad = obj { get_Button = 0 },
         twin = { got = function() return true end, with = function(what, f) watched = watched + 1 f() end },
-        pane = { list = {}, can = function() return true end, up = function() return false end, show = function() return false end },
+        pane = { list = {}, curtain = function() end, can = function() return true end, up = function() return false end, show = function() return false end },
         model = { ready = function() return false end, soon = function() return false end, faces = { flip = function() end } },
         p1 = obj { get_HitPoint = function() return hp1 end, get_HeadUpdater = function() return obj { get_UniqueInventoryController = "keys", addMaxHitPoint = function(_, n) hp1.full = hp1.full + n end } end },
         p2 = obj { get_HeadUpdater = function() return obj { requestEquipInventory = function() asked = asked + 1 if quick then hand = slot_weapon() end end, requestWeaponEquip = function() guns, hand = guns + 1, slot_weapon() end,
@@ -443,7 +443,7 @@ local function lit()                            -- which ones are chosen there
 end
 local signs, marked = {}, 0
 local first, missed = {}, {}
-env.C.pane = { list = {}, can = function(k) return true end, first = function(k) if k > 1 then first[k] = (first[k] or 0) + 1 end end, seen = function(k) assert(k > 1) end, miss = function(k, e) missed[#missed + 1] = e end, up = function(k) return signs[k] ~= nil and signs[k].n >= env.C.n - 2 end, marks = function(t, l) t.marks = l marked = #l end, stand = { use = function(t, k, n, e) t.spot, t.lines, t.side = e, n, e.c > 6 and 1 or 0 return t.side end },
+env.C.pane = { list = {}, curtain = function() end, can = function(k) return true end, first = function(k) if k > 1 then first[k] = (first[k] or 0) + 1 end end, seen = function(k) assert(k > 1) end, miss = function(k, e) missed[#missed + 1] = e end, up = function(k) return signs[k] ~= nil and signs[k].n >= env.C.n - 2 end, marks = function(t, l) t.marks = l marked = #l end, stand = { use = function(t, k, n, e) t.spot, t.lines, t.side = e, n, e.c > 6 and 1 or 0 return t.side end },
     show = function(k, sign, before, after)
         local t = signs[k]
         if not t or t.n < env.C.n - 1 then t = { b = panel[k] } signs[k], env.C.pane.list[k] = t, t before(panel[k], t) end

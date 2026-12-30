@@ -30,7 +30,7 @@ local function interface(name, on, out)
     local go = obj("via.GameObject", { get_Name = name, get_DrawSelf = function() return g.on end, get_Valid = function() return not g.dead end })
     local panel = obj("via.gui.Panel", { get_ResolutionAdjust = true, get_ResAdjustAnchor = 4, get_ResAdjustCondition = 0, get_ResAdjustScale = 0, get_Name = "main", get_Position = { x = 10, y = 10, z = 0 }, get_GlobalPosition = { x = 960, y = 540, z = 0 } })
     local view = obj("via.gui.View", {}) view.m[0x1D8], view.m[0x1DC], view.m[0x118] = 1920, 1080, panel.a
-    g = obj("via.gui.GUI", { get_Valid = function(o) return not o.dead end, get_Ready = true, get_View = view, get_GameObject = go, get_RenderOutputID = out or 1, get_RenderTarget = function() return nil end })
+    g = obj("via.gui.GUI", { get_Valid = function(o) return not o.dead end, get_Ready = function(o) return not o.shut end, get_View = view, get_GameObject = go, get_RenderOutputID = out or 1, get_RenderTarget = function() return nil end })
     g.m[0x50], g.m[0x320 + 4 * 16], g.on, g.name = 1920, 960, on, name
     fill(g)
     all[#all + 1] = g
@@ -85,6 +85,19 @@ for i = 1, 40 do                                -- made while they are being sor
 end
 check(math.abs(own.m[0x1E0 + 48] - 1.82) < 1e-9, "whenever they are made, they are corrected once")
 back() check(every(clean), "and given back as they were")
+---- the split ends and starts again, as with every menu of player 1: some are closed by then, others open in the meantime
+frames(60) check(every(right, { new, seen[1] }) and math.abs(own.m[0x1E0 + 48] - 1.82) < 1e-9, "split again")
+frames(1, function() hud.fit(own, 0.91) end) local shut = { new, own, seen[1], seen[2] }
+for _, g in ipairs(shut) do g.shut = true end back() check(every(clean), "one that is closed is given back what it had, too") hud.forget()
+check(#hud.order > 200 and hud.list[own.a] and hud.list[own.a].k == 0.91, "and all of them are remembered: " .. #hud.order)
+for _, g in ipairs(shut) do g.shut = nil end frames(1) check(every(right, { seen[1], seen[2], seen[3] }), "after it, right in the first frame")
+frames(120, function() hud.fit(own, 0.91) end) check(math.abs(own.m[0x1E0 + 48] - 1.82) < 1e-9 and math.abs(own.m[0x1E0 + 52] - 0.91) < 1e-9 and own.m[0x1E0 + 6 * 16] == 2, "the ones made here, with their size")
+hud.list, hud.order, hud.search = {}, {}, nil frames(130, function() hud.fit(own, 0.91) end)
+local flat = every(function(g) return g == own or g.name:find("^re4coop") or right(g) end)
+check(flat and math.abs(own.m[0x1E0 + 48] - 1.82) < 1e-9 and math.abs(own.m[0x1E0 + 52] - 0.91) < 1e-9, "even if all is forgotten without giving it back, nothing is corrected twice")
+back() check(every(clean), "and it is given back all the same")
+hud.list, hud.order, hud.search = {}, {}, nil frames(1) for i = 1, 12 do hud.search = nil hud.at = -99 frames(1) local o = interface("re4coop_late_" .. i, true, 2) hud.at = -99 frames(3) hud.fit(o, 0.91) frames(20, function() hud.fit(o, 0.91) end) if math.abs(o.m[0x1E0 + 48] - 1.82) > 1e-9 or not hud.list[o.a].own then check(false, "asked for while it was being found: " .. o.m[0x1E0 + 48]) end end
+check(true, "also those that are found just before they are asked for") back() hud.forget()
 ---- another scene
 for _, g in ipairs(all) do g.dead = true end mem[a1.a].does.get_Scale = function() error("it was destroyed") end
 all, floats, reticles = {}, {}, {} for i = 1, 30 do interface("Gui_other" .. i, true) end local a2 = icon("chainsaw.FloatIconGuiBehavior", floats)

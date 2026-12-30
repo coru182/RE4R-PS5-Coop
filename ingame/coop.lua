@@ -9,7 +9,7 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 3      -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 4      -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both.
 C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, auto = false }, {}
@@ -252,6 +252,18 @@ function cast.done()
     cast.now = nil
     if c then manager():call("get_CostumeManager"):call("release(chainsaw.CharacterKindID, System.UInt32)", c.kind, c.costume) end
 end
+function cast.whole(list)                        -- the game counts on a body, a head and hair: for one this costume lacks it gets another of its pieces
+    local b, any, none = C.p2:call("get_BodyUpdater"), nil, {}
+    for _, k in ipairs({ "Body", "Head", "Hair" }) do
+        local m = b:call("get_" .. k .. "Mesh")
+        if m then any = any or m else none[#none + 1] = k end
+    end
+    local e = not any and list and list:get_field("_entries")
+    for i = 0, (e and min(20, e:read_dword(0x1C)) or 0) - 1 do any = any or cast.at(e, 0x20 + i * 24 + 16) end
+    if #none == 0 then return end
+    log.info("this look comes without: " .. table.concat(none, ", "))
+    for _, k in ipairs(any and none or {}) do b:call("set_" .. k .. "Mesh(via.render.Mesh)", any) end
+end
 function cast.watch()                           -- once it is there: did the costume arrive?
     if cast.keep and os.clock() > cast.keep then cast.keep = nil C.keep() end      -- remembered once it has worked for a while
     if not cast.since then return end
@@ -260,6 +272,7 @@ function cast.watch()                           -- once it is there: did the cos
     if C.p2:call("get_IsCostumeChanging") ~= true then
         local list = C.p2:call("get_CostumeMeshList")
         log.info(string.format("player 2 looks like %s after %.1f s, %s meshes", cast.now and cast.now.name or "player 1", waited, tostring(list and list:call("get_Count"))))
+        if cast.now then try("pieces of the look", cast.whole, list) end
         cast.since, cast.keep = nil, C.kept_look ~= cast.name and os.clock() + 20 or nil
     elseif waited > 25 then
         cast.since = nil
@@ -325,7 +338,12 @@ end, nil)
 
 local function remove(why)                      -- undoes request(), in the same order as the game
     log.info("removing player 2: " .. why)
+    try("case", C.bag.close, why)               -- while it is still there: its case, its interface and its controller
     if C.p2 and C.armed then try("case", C.remember) end
+    try("second interface", C.twin.drop, why)
+    try("triggers", C.feel.loosen)
+    C.past = nil                                -- its body stays for a few frames more, and goes on asking for its reticle
+    if C.p2 and C.head then try("head", function() C.past = { head = C.head, keep = hold(C.p2:call("get_HeadUpdater")), n = C.n } end) end
     local cm, id = manager(), S.id
     C.p2, C.head, C.gear, C.armed, C.armt = nil, nil, nil, nil, nil
     C.two = {}
@@ -346,7 +364,7 @@ local function describe(c)
         tostring(c:call("get_BodyUpdater") ~= nil), tostring(h and h:call("get_CurrentHitPoint")), tostring(h and h:call("get_DefaultHitPoint")), tostring(c:call("get_DeviceUser")), tostring(c:call("get_CurrentStageID")), vec(c:call("get_Position")))
 end
 local function adopt(c)
-    C.p2, C.head = hold(c), addr(c:call("get_HeadUpdater"))
+    C.p2, C.head, C.past = hold(c), addr(c:call("get_HeadUpdater")), nil
     log.info("player 2 created: " .. describe(c))
     try("health", function()
         local h, full = c:call("get_HitPoint"), C.p1:call("get_HitPoint"):call("get_DefaultHitPoint")
@@ -365,11 +383,8 @@ local function adopt(c)
     go_to("ready")
 end
 -- Player 2 joins and leaves when it wants to. Until it joins, the game is the one of always.
-local function leave(why)                       -- in order, and while it is still there
+local function leave(why)
     C.wanted, C.recast = false, nil
-    try("case", C.bag.close, "player 2 leaves")
-    try("second interface", C.twin.drop, "player 2 leaves")
-    try("triggers", C.feel.loosen)
     remove(why)
 end
 function C.toggle()
@@ -1164,6 +1179,67 @@ function feel.buzz()                            -- every frame
     local k = feel.want or 0
     if k ~= (feel.power or 0) then push(k) end
 end
+-- The light of a controller tells how its player is. A component of the game does it, for controller 1 only: it is asked
+-- for the colour that goes with the health of player 2, and controller 2 gets it. When the light of player 1 means
+-- something else, because of the companion or because nobody is playing, both have the same.
+;(function()
+local glow = { BAR = 0x4E4, SETTINGS = 0x50, NOBODY = 0x20, TAKEN = 0x58, HURT = 0x5C, DANGER = 0x48, told = 0 }
+feel.glow = glow                                -- PSGamePadDevice: its colour; LightbarController: settings, colour of the menus, times of the two blinks; PlayerCommonParamUserData._DangerThresholdHitPoint
+local COLOR = sdk.find_type_definition("via.Color")
+function glow.rate(c)                           -- as the game works it out: 0.6 to 0.9, and from 0.3 down to 0 in danger
+    local h, state = c:call("get_HitPoint"), c:call("get_HitPointVital") or 0
+    local life, full = h:read_dword(0x14), h:read_dword(0x10)
+    local head = c:call("get_HeadUpdater")
+    local p = head and head:call("get_CharacterParameter")
+    p = p and p:call("get_PlayerCommonParamUserData")
+    local d = p and p:read_dword(glow.DANGER) or 0
+    if state == 3 then return life / max(full, 1) end
+    if state == 2 or state == 4 or life <= d then return min(0.3, life * 0.3 / max(d, 1)) end
+    return 0.6 + max(0, min(0.3, (life - d) * 0.3 / max(full - d, 1)))
+end
+local function sony(pad)                        -- others have no light
+    if pad ~= glow.pad then glow.pad, glow.fits = pad, pad:get_type_definition():is_a("via.hid.PSGamePadDevice") end
+    return glow.fits
+end
+function glow.off(why)                          -- the one the console gives it
+    if not glow.color then return end
+    glow.color = nil
+    if C.pad and sony(C.pad) then C.pad:call("resetLightBarColor") end
+    log.info("light of controller 2: left to the console, " .. why)
+end
+function glow.step(ctl)                         -- right after controller 1 got its own
+    if not C.p2 then return glow.off("there is no player 2") end
+    if not C.pad or C.n % 3 ~= 0 or not sony(C.pad) then return end
+    local set = managed(ctl:read_qword(glow.SETTINGS))
+    if not set then return end
+    local his = C.pad1 and C.pad1:get_type_definition():is_a("via.hid.PSGamePadDevice") and C.pad1:read_dword(glow.BAR)
+    local color, rate = his, nil
+    local blinks = ctl:read_float(glow.TAKEN) >= 0 or ctl:read_float(glow.HURT) >= 0
+    if not his or not blinks and (C.play or his ~= set:read_dword(glow.NOBODY)) then
+        rate = C.two.down and 0 or glow.rate(C.p2)
+        if rate ~= glow.last or not glow.mine then
+            local v = ctl:call("determineCurrentColor_PlayerHP(System.Single)", rate)
+            glow.last, glow.mine = rate, type(v) == "number" and v or v:read_dword(0)
+        end
+        color = glow.mine
+    end
+    if color == glow.color and C.n - (glow.at or 0) < 60 then return end
+    if color ~= glow.color and glow.told < 12 then
+        glow.told = glow.told + 1
+        log.info(string.format("light of controller 2: %06x (blue, green, red), %s; the one of controller 1: %06x", color & 0xFFFFFF, rate and string.format("health %.2f", rate) or "as the one of player 1", (his or 0) & 0xFFFFFF))
+    end
+    glow.color, glow.at = color, C.n
+    glow.v = glow.v or ValueType.new(COLOR)
+    glow.v:write_dword(0, color)
+    C.pad:call("set_LightBarColor(via.Color)", glow.v)
+end
+sdk.hook(sdk.find_type_definition("chainsaw.LightbarController"):get_method("lateUpdate"), function(args)
+    thread.get_hook_storage().ctl = args[2]
+end, function(ret)
+    try("light of controller 2", glow.step, sdk.to_managed_object(thread.get_hook_storage().ctl))
+    return ret
+end)
+end)()
 function feel.report() return string.format("vibrations given %d; kept from controller 1: %d and %d + %d recordings, speaker %d times; in its own speaker %d; the game: %d vibrations, %d recordings, %d sounds; as loud as player 1: %d scaled, up to %.1f, %d passed", feel.own or 0, feel.shakes, feel.fine or 0, feel.rest or 0, feel.quiet or 0, mouth.given, feel.all or 0, feel.calls or 0, feel.posts or 0, loud.scaled, loud.most, loud.passed) end
 end
 
@@ -1506,10 +1582,17 @@ local function measure(h, v)                    -- would the comfortable size pu
     h.k = wide and SMALL or BIG
     return notes
 end
+local function given(g, t, i)                   -- what the engine puts in an entry: it never makes one side twice the other, so that is a correction
+    local x, y = g:read_float(t + i * 16), g:read_float(t + i * 16 + 4)
+    if abs(x - 2 * y) > 0.01 * abs(y) then return x, y, x, y end
+    local w, h = g:read_float(t), g:read_float(t + 4)          -- nobody touches the first one: the size of the picture
+    local s = i > 5 and i < 9 and max(w, h) or min(w, h)
+    return s, s, x, y
+end
 local function shape(h, on)                     -- corrects the tables of one interface, or gives back what they had
-    local v = on_screen(h.g)
-    if not v then return end
     local g, touched = h.g, false
+    local v = on_screen(g)
+    if not v and (on or g:call("get_Valid") ~= true) then return end      -- one that is closed gets it back too: it may be opened on the whole screen
     if on and g:read_float(FITTED) <= 0 then return end         -- not filled by the engine yet
     if on and h[3] and g:read_float(FIT + 48) == h[3][3] and g:read_float(FIT + 52) == h[3][4] then return end
     if on and not h.k then
@@ -1525,21 +1608,27 @@ local function shape(h, on)                     -- corrects the tables of one in
     end
     for t = 0, 1 do
         for i = 3, 9 do
-            local at, n = (t == 0 and FIT or SAFE) + i * 16, t * 10 + i
-            local x, y, m = g:read_float(at), g:read_float(at + 4), h[n]
+            local base = t == 0 and FIT or SAFE
+            local at, n = base + i * 16, t * 10 + i
+            local ox, oy, x, y = given(g, base, i)
+            local m = h[n]
             local same = m and x == m[3] and y == m[4]              -- still what was written here
             if on and not same then                                 -- never written, or filled again by the engine
                 local fx, fy = factor(i, h.k)
-                g:write_float(at, x * fx) g:write_float(at + 4, y * fy)
-                h[n] = { x, y, g:read_float(at), g:read_float(at + 4) }
+                g:write_float(at, ox * fx) g:write_float(at + 4, oy * fy)
+                h[n] = { ox, oy, g:read_float(at), g:read_float(at + 4) }
                 touched = true
-            elseif not on and m then
-                if same then g:write_float(at, m[1]) g:write_float(at + 4, m[2]) touched = true end
+            elseif not on then
+                if same then ox, oy = m[1], m[2] end
+                if ox ~= x or oy ~= y then g:write_float(at, ox) g:write_float(at + 4, oy) touched = true end
                 h[n] = nil
             end
         end
     end
-    if touched then dirty(v, 400) hud.fixed = (hud.fixed or 0) + 1 end
+    if touched then
+        if v then dirty(v, 400) end
+        hud.fixed = (hud.fixed or 0) + 1
+    end
 end
 function hud.fit(g, k)                          -- one made here, meant for the whole screen: it keeps this height, and is corrected on every frame
     local a = addr(g)
@@ -1636,6 +1725,7 @@ function hud.seek(most)
                 if not h then
                     h = { g = hold(g), go = hold(g:call("get_GameObject")) }
                     h.live = h.go:call("get_DrawSelf") == true
+                    hud.list[a] = h             -- it may be one of ours, asked for before all of them are sorted out
                 end
                 s.list[a], s.order[#s.order + 1] = h, h
             end
@@ -1645,7 +1735,12 @@ function hud.seek(most)
     for a, h in pairs(hud.list) do if h.own and not s.list[a] and h.g:call("get_Valid") == true then s.list[a] = h end end       -- one made here in the meantime
     hud.list, hud.order, hud.i, hud.search = s.list, s.order, 0, nil
 end
-function hud.forget() hud.list, hud.order, hud.nodes, hud.loose, hud.search = {}, {}, {}, nil, nil end          -- they were of a scene that is over
+function hud.forget()                           -- the split is over, and maybe the scene: what is still there is remembered
+    local list, order = {}, {}
+    for a, h in pairs(hud.list) do if h.g:call("get_Valid") == true then list[a] = h end end
+    for _, h in ipairs(hud.order) do if list[addr(h.g)] == h then order[#order + 1] = h end end
+    hud.list, hud.order, hud.nodes, hud.loose, hud.search = list, order, {}, nil, nil
+end
 hud.PART, hud.BUDGET = 25, 0.0015               -- how many are sorted out in a frame; seconds for those that are corrected after a split
 local function interfaces()                     -- every frame while the screen is split; a few of them at a time
     if not hud.on then
@@ -2749,7 +2844,11 @@ end)
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerTargetSelector"):get_method("openGui"), function(args)
     local st = thread.get_hook_storage()
     st.wrapped = nil
-    if not own_selector(args[2]) then return end
+    if not own_selector(args[2]) then
+        local o = C.past and sdk.to_managed_object(args[2])
+        if o and o:read_qword(melee.HEAD) == C.past.head then return sdk.PreHookResult.SKIP_ORIGINAL end       -- it is leaving
+        return
+    end
     if C.twin.usable(87) and cam.on and not C.menu and C.twin.enter(sdk.to_int64(args[1])) then st.wrapped = true return end
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, function(ret)
@@ -2825,7 +2924,7 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign.ActionSignGuiUn
     thread.get_hook_storage().wrapped = nil
     local u = sdk.to_managed_object(args[2])
     local o = u and u:read_qword(OWNER) or 0
-    if not own(o) then return end
+    if not own(o) then return C.past and o ~= 0 and o == sign.at and sdk.PreHookResult.SKIP_ORIGINAL or nil end         -- also when it is leaving
     o = sdk.to_managed_object(sdk.to_ptr(o))
     local parry, avoid = info(o, PARRY), info(o, AVOID)
     if parry or avoid then
@@ -3802,6 +3901,7 @@ function twin.dim()
     end
 end
 twin.INPUT_HEAD, twin.STATE = 0x18, 0x270       -- PlayerActionUpdaterInputUnit.PlayerHeadUpdater; PlayerBaseContext.State
+twin.HEAD_CONTEXT = 0x50                        -- CharacterHeadUpdater: the character it belongs to
 twin.HOLD = 0x100                               -- PlayerDefine.State: aiming
 twin.LEFT, twin.STAGE = 0x204, 0x1F0            -- ReticleGuiBehavior: RemainingDisplayTimeSec, CurrStep
 -- The game asks for the reticle every frame, from whichever thread is free, and takes it away two frames after the last
@@ -3810,12 +3910,25 @@ twin.LEFT, twin.STAGE = 0x204, 0x1F0            -- ReticleGuiBehavior: Remaining
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerActionUpdaterInputUnit"):get_method("procReticleGui"), function(args)
     local a = sdk.to_int64(args[2])
     if twin.sighting and twin.sighting == a and sdk.to_int64(args[1]) == twin.main then return end
-    local o = C.head and C.p2 and sdk.to_managed_object(args[2])
-    if not o or o:read_qword(twin.INPUT_HEAD) ~= C.head then return end
+    local o = (C.past or C.head and C.p2) and sdk.to_managed_object(args[2])
+    local h = o and o:read_qword(twin.INPUT_HEAD)
+    if h and C.past and h == C.past.head then return sdk.PreHookResult.SKIP_ORIGINAL end       -- it is leaving: the interface of player 1 would show it when it is not there any more
+    if not h or not C.p2 or h ~= C.head then return end
     if a ~= twin.sight_a then twin.sight_a, twin.sight = a, o:add_ref() end
     local s = C.p2:read_qword(twin.STATE)
     twin.asks = (twin.asks or 0) + 1
     if s & twin.HOLD ~= 0 then twin.sight_n, twin.sight_s = C.n, s end
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+-- A reticle that was asked for is shown by the interface later on, and asks the one who wanted it what to show. The game
+-- does not expect it to be gone by then.
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerActionUpdaterInputUnit"):get_method("applyGuiParam(chainsaw.ReticleGuiBehavior.OpenParam)"), function(args)
+    local o = sdk.to_managed_object(args[2])
+    local h = o and o:read_qword(twin.INPUT_HEAD) or 0
+    h = h ~= 0 and sdk.to_managed_object(sdk.to_ptr(h))
+    if h and h:read_qword(twin.HEAD_CONTEXT) ~= 0 then return end
+    twin.orphans = (twin.orphans or 0) + 1
+    if twin.orphans <= 5 then log.info("a reticle of somebody who is not there any more is left empty") end
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
 -- What happens in the case of player 2 is told to its watcher from whichever thread is free, and outside of the moments in
@@ -4285,6 +4398,20 @@ local function walk(o, deep, left, f)           -- everything under an element o
         c = c:call("get_Next")
     end
 end
+local function deep(o, depth, left, sx, sy, f)  -- the same, telling how much each one is enlarged, by itself and by what it hangs from
+    local c = o:call("get_Child")
+    while c and left[1] > 0 do
+        left[1] = left[1] - 1
+        local d = c:get_type_definition()
+        if d:is_a("via.gui.TransformObject") then
+            local s = c:call("get_Scale")
+            local kx, ky = sx * s.x, sy * s.y
+            if not d:is_a("via.gui.Control") then f(c, d, kx, ky, sx, sy)
+            elseif depth > 0 then deep(c, depth - 1, left, kx, ky, f) end
+        end
+        c = c:call("get_Next")
+    end
+end
 local function size_of(o) local s = o:call("get_Size") if s then return s:get_field("w"), s:get_field("h") end end      -- a text has none
 local function widen(o, w, h, kx, ky)           -- around its middle
     pane.size = pane.size or ValueType.new(sdk.find_type_definition("via.Size"))
@@ -4319,14 +4446,48 @@ function pane.marks(t, panels, places)
         end) end
         if best then t.cells[#t.cells + 1] = hold(best) end
     end
-    local v = t.g:call("get_View")
-    if v then walk(v, 4, { 240 }, function(c, d)
+    local v, left, s, rest = t.g:call("get_View"), { 1500 }, {}, {}
+    if v then deep(v, 12, left, 1, 1, function(c, d, sx, sy, px, py)
         local w, h = size_of(c)
-        if w and w > 900 and h > 900 then t.cloth[#t.cloth + 1] = { o = hold(c), w = w, h = h, d = d:get_full_name() } end
+        if not w then return end
+        local wide, high = abs(w * sx), abs(h * sy)
+        local what = string.format("%s of %.0f x %.0f", d:get_full_name(), wide, high)
+        if wide > 900 and high > 900 then s[#s + 1] = what t.cloth[#t.cloth + 1] = { o = hold(c), sx = sx, sy = sy, px = px, py = py }
+        elseif wide * high > 1e5 and #rest < 8 then rest[#rest + 1] = what end
     end) end
-    local s = {}
-    for i, x in ipairs(t.cloth) do s[i] = string.format("%s of %.0f x %.0f", x.d, x.w, x.h) end
-    say(string.format("%s: %d of its places found; behind it: %s", NAMES[t.k], #t.cells, #s > 0 and table.concat(s, ", ") or "nothing"))
+    say(string.format("%s: %d of its places found; %d pieces looked at, behind it: %s", NAMES[t.k], #t.cells, 1500 - left[1], #s > 0 and table.concat(s, ", ") or "nothing; the big ones: " .. table.concat(rest, ", ")))
+end
+-- What darkens the screen behind it has a light side and a dark one, and was made for the place it has on the whole screen:
+-- once this is in the middle of the half, it is brought to the edges it does not reach.
+local EDGE = 24
+local function cover(t)
+    local k = t.tall or TALL
+    for _, x in ipairs(t.cloth) do
+        local p, c, w, h = x.o:call("get_GlobalPosition"), x.o:call("get_ControlPoint") or 0, size_of(x.o)
+        local cx, cy, kx, ky = (c & 3) / 2, (c >> 2) / 2, 2 * k * x.sx, k * x.sy          -- from its size to the one it has on the screen
+        local l, u = p.x - w * kx * cx, p.y - h * ky * cy
+        local r, d = l + w * kx, u + h * ky
+        if kx > 0 and ky > 0 and l > -1e4 and r < 1e4 and u > -1e4 and d < 1e4 and (l > 0 or r < 1920 or u > 0 or d < 1080) then
+            local l2, r2, u2, d2 = min(l, -EDGE), max(r, 1920 + EDGE), min(u, -EDGE), max(d, 1080 + EDGE)
+            pane.size = pane.size or ValueType.new(sdk.find_type_definition("via.Size"))
+            pane.size:set_field("w", (r2 - l2) / kx + 0.0) pane.size:set_field("h", (d2 - u2) / ky + 0.0)
+            local q = x.o:call("get_Position")
+            x.o:call("set_Size(via.Size)", pane.size)
+            x.o:call("set_Position", Vector3f.new(q.x + (l2 + (r2 - l2) * cx - p.x) / (2 * k * x.px), q.y + (u2 + (d2 - u2) * cy - p.y) / (k * x.py), q.z))
+            t.covers = (t.covers or 0) + 1
+            if t.covers <= 4 then say(string.format("%s: what is behind it went from %.0f to %.0f and from %.0f to %.0f, brought to the edges", NAMES[t.k], l, r, u, d)) end
+        end
+    end
+end
+-- If it was not found, the edges it leaves are drawn, as they were seen on the screen: lighter to the left.
+function pane.curtain()
+    local t = pane.list[99]
+    if not t or not t.cloth or #t.cloth > 0 or not t.placed or (t.phase or 9) > 2 or t.tall then return end
+    draw.filled_rect(1792, 0, 128, 1080, 0xEC0E0E0E)
+    for i = 0, 15 do
+        local c = math.floor(255 * min(0.94, 0.25 + i * i * 0.075)) << 24 | 0x0E0E0E
+        draw.filled_rect(960 + i * 52, 0, 52, 48, c) draw.filled_rect(960 + i * 52, 1032, 52, 48, c)
+    end
 end
 -- What cuts the lines of a list at its edges is worked out for the whole screen: in a half it falls at half the distance
 -- from the edge, over the lines. It is made so wide that it only cuts above and below.
@@ -4367,7 +4528,6 @@ local function middle(t)
             x0, x1, y0, y1 = min(x0, x - w * k), max(x1, x + w * k), min(y0, y - h * k / 2), max(y1, y + h * k / 2)
         end
     end
-    if t.cloth then again(t.cloth, 4, 1.4) end
     if x1 < x0 then return end
     local at, wide = (x0 + x1) / 2, x1 - x0
     t.told = (t.told or 0) + 1
@@ -4383,6 +4543,7 @@ local function middle(t)
     if wide > 1880 and not t.tall then t.tall = TALL * 1860 / wide return end
     local far = 960 - at
     t.placed = abs(far) < 20
+    if t.placed and t.cloth then cover(t) end
     if t.placed or abs(far) > 2000 then return end
     local c = node(t.b, CONTROL)
     local p = c:call("get_Position")
@@ -6923,7 +7084,7 @@ local function over(real, spot)                 -- the options of a thing and wh
             imgui.pop_font_size()
         end)
     elseif bag.wheel then
-        if C.pane.up(99) then return end
+        if C.pane.up(99) then return C.pane.curtain() end
         local w = bag.wheel
         box(1140, mid - 250, 600, 500, word(WHEEL))
         draw.filled_rect(1440 - 30, mid + 22 - 10, 60, 20, 0xFF50585A) draw.filled_rect(1440 - 10, mid + 22 - 30, 20, 60, 0xFF50585A)

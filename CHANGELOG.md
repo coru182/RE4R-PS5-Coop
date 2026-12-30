@@ -16,7 +16,7 @@ The first version meant for everybody.
 - The case of player 2 stays open. The panels around it were counted by the game among its own open menus, those of player 1, so the screen went back to one player and the case closed by itself after a few seconds
 - In the case of player 2, ammunition dropped on its gun goes into it, as when it is reloaded. What does not fit is left where it was, and a gun that is already full says so. A part dropped on a gun that it goes with is put on. In the original both only change places, and that is still what they do in the case of player 1
 - With its case open, the right stick of player 2 no longer turns its camera
-- The panel of the D-pad of the game is there from the first moment, in the middle of the half of player 2, over a background that covers all of it, and never together with the drawn one. The game stops the controller of each of these panels when it is closed, and only starts it again when it opens the panel itself: opened by the mod, they stayed in their first frame, out of sight. Now they do not stop. If one is not on the screen in less than a second, the drawn one takes its place and the other does not come later
+- The panel of the D-pad of the game is there from the first moment, in the middle of the half of player 2, and never together with the drawn one. The game stops the controller of each of these panels when it is closed, and only starts it again when it opens the panel itself: opened by the mod, they stayed in their first frame, out of sight. Now they do not stop. If one is not on the screen in less than a second, the drawn one takes its place and the other does not come later
 - The name and the description of a thing are there every time the case is opened, not only the first one
 - The lists of what can be made and of the parts are seen whole. What cuts their lines at the edges was worked out for the whole screen, and cut them in the middle of a half
 - Health and ammunition of player 2 come and go as those of player 1 do, instead of a drawn ring that was always there while the game had its own put away
@@ -27,6 +27,11 @@ The first version meant for everybody.
 - Putting a part on a gun in the case of player 2 works. The game was given the gun and the part the other way round, and did nothing
 - A message says why when something can not be done: no second controller, somebody is down, there is no room to join
 - What the mod writes on the screen is in Spanish when the game is
+- The light of the second controller shows the health of player 2, with the colours of the game. The game has a component for that, which only looks at player 1. When the light of player 1 blinks because of the companion, both do
+- The game no longer closes when player 2 changes its look or leaves. Its body stays for a few frames after it has been told to go, and in them it asked the interface of player 1 for a reticle, which the game showed when nobody was there any more. Now its case and its interface are put away first, and what the body asks for in those frames is not listened to
+- The texts and the buttons around the case of player 2 keep their shape after a menu of player 1. What makes an interface fit in half a screen was not taken back from the ones that were closed when the whole screen returned, and was applied again on top the next time
+- What darkens the screen behind the panel of the D-pad of player 2 reaches the edges of its half
+- A look that lacks a body, a head or hair of its own gets another of its pieces in their place: the game counts on the three of them, for instance to look through a scope
 - Each frame takes less time. What wrote down, every few frames, how the interfaces of the game are made has done its job and is gone. The report now tells which parts of the mod take the longest, which is what is needed to go on making it lighter
 - Texts that were there for testing are gone
 

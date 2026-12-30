@@ -34,7 +34,7 @@ One Leon was never enough for that village. Player 1 plays the campaign as usual
 </p>
 
 > [!WARNING]
-> **This is an alpha.** The first chapters can be played by two people, but it has not been through the whole campaign, and what is new in this version has only been tried in a simulator. Use a save you can afford to lose, and have a look at [what works](#status) first.
+> **This is an alpha.** The first chapters can be played by two people, but it has not been through the whole campaign, and part of what is new in this version has only been tried in a simulator. Use a save you can afford to lose, and have a look at [what works](#status) first.
 
 ## What this is
 
@@ -47,7 +47,7 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 - **A full second player:** walk, run, aim, shoot with recoil, reload, kick, finish enemies on the ground, open and burst doors, pick things up
 - **Their own attaché case**, with the models, plates and panels of the original, on their half of the screen and without stopping the game: move, turn, sort, equip, combine, craft, put parts on, set the D-pad. It stays as they left it after a scene and in each save
 - **Their own interface**, made of the game's own elements: health, ammunition, D-pad, icons of doors and items, reticle
-- **DualSense of player 2:** adaptive triggers, vibration and speaker for what player 2 does, and only that
+- **DualSense of player 2:** adaptive triggers, vibration and speaker for what player 2 does, and only that, and the light with their health
 - **Down, not dead:** a player without health falls and the other one lifts them. The game ends when both are down
 - **Co-op menu** in the game: damage, infinite ammo, looks, camera speed and more. In English and Spanish, following the language of the game
 - **Full-screen menus:** the map, the pause and the case of player 1 use the whole screen, then it splits again
@@ -78,16 +78,18 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Damage, falling and lifting each other | Works on console |
 | Kicks and finishing moves for player 2 | Works on console |
 | Player 2 picking things up | Works on console: ammunition, herbs, resources, grenades and knives are theirs. Weapons, treasures, keys and money go to player 1 |
-| Case of player 2: opening at once, moving, turning, sorting, equipping, setting the D-pad | Works on console |
-| Case of player 2: combining, loading guns, stacking, crafting, parts, discarding | Not confirmed on console |
+| Case of player 2: opening at once, moving, turning, sorting, equipping, loading guns, setting the D-pad | Works on console |
+| Case of player 2: combining, stacking, crafting, parts, discarding | Not confirmed on console |
 | Weapons with the D-pad, each player their own | Works on console |
 | Health, ammunition, D-pad panel and icons of player 2 | Works on console |
 | Shots of player 2 as loud as the ones of player 1 | Works on console |
 | Vibration for player 2, and none of it on controller 1 | Works on console |
+| Light of controller 2 with the health of player 2 | New in 0.1.0-alpha, not yet tested on console |
 | Adaptive triggers for player 2 | Set on console, feel not confirmed |
 | Pause, map and case of player 1 on the whole screen | Works on console |
-| Joining with the second controller at any moment | Works on console |
-| Leaving, co-op menu, speaker of controller 2, original panels around the case of player 2 | New in 0.1.0-alpha, not yet tested on console |
+| Joining with the second controller at any moment, co-op menu | Works on console |
+| Original panels around the case of player 2: name and description, buttons, options, D-pad | Works on console |
+| Leaving, speaker of controller 2 | New in 0.1.0-alpha, not yet tested on console |
 | Player 2 looks like Ada, Ashley or Luis | Experimental, not yet tested on console |
 | What player 2 carries and how it is arranged, kept after scenes and for each save slot | New in 0.1.0-alpha, not yet tested on console |
 | Healing by holding the button, stopping attacks with the knife, breaking free of a grab | Not confirmed on console |

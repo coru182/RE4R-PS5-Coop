@@ -7,7 +7,7 @@ local menus = src:sub(src:find("local MENUS = {", 1, true), select(2, src:find("
 local function check(ok, what) if not ok then print("FAIL " .. what) print(debug.traceback()) os.exit(1) end print("ok   " .. what) end
 local file, logs, writes, closed = nil, {}, 0, nil           -- what is on the disk stays between one start and the next
 local function start(more)
-    local W = { n = 0, made = {}, gone = 0, logs = logs }
+    local W = { n = 0, made = {}, gone = 0, logs = logs, drawn = {} }
     local O, at, mem = {}, 0x1000, {}
     O.__index = O
     local function obj(type, calls) at = at + 0x1000 local o = setmetatable({ a = at, m = {}, f = {}, type = type, calls = calls or {} }, O) mem[at] = o return o end
@@ -18,7 +18,7 @@ local function start(more)
     function O:get_field(k) return self.f[k] end
     function O:set_field(k, v) self.f[k] = v end
     function O:add_ref() return self end
-    function O:get_type_definition() local t = self.type return { get_full_name = function() return t end, is_a = function(_, n) return t == n or n == "chainsaw.GuiBehaviorBase" and t:find("GuiBehavior$") ~= nil or n == "via.gui.Control" and (t == "via.gui.Panel" or t == "via.gui.ScrollList") end } end
+    function O:get_type_definition() local t = self.type return { get_full_name = function() return t end, is_a = function(_, n) return t == n or n == "chainsaw.GuiBehaviorBase" and t:find("GuiBehavior$") ~= nil or n == "via.gui.Control" and (t == "via.gui.Panel" or t == "via.gui.ScrollList") or n == "via.gui.TransformObject" and t:find("^via%.gui%.") ~= nil end } end
     function O:call(n, ...)
         local f = self.calls[n:match("^%.?[%w_]+")]
         if f == nil then error("not in the made-up game: " .. self.type .. "." .. n) end
@@ -27,13 +27,13 @@ local function start(more)
     end
     W.obj = obj
     local function texture(x, y, w, h, more)
-        local t = obj(more and more.type or "via.gui.Texture", { get_GlobalPosition = function(o) return { x = 960 + (o.x + W.shift - 960) * 2 * W.k, y = 540 + (o.y - 540) * W.k } end, get_Position = function(o) return { x = o.x, y = o.y, z = 0 } end, set_Position = function(o, v) o.x, o.y = v.x, v.y end,
+        local t = obj(more and more.type or "via.gui.Texture", { get_Scale = function(o) return o.scale or { x = 1, y = 1 } end, get_GlobalPosition = function(o) return { x = 960 + (o.x * (o.up or 1) + W.shift - 960) * 2 * W.k, y = 540 + (o.y * (o.up or 1) - 540) * W.k } end, get_Position = function(o) return { x = o.x, y = o.y, z = 0 } end, set_Position = function(o, v) o.x, o.y = v.x, v.y end,
             get_Size = function(o) return { get_field = function(_, k) return o[k] end } end, set_Size = function(o, v) o.w, o.h, o.sizes = v.f.w, v.f.h, (o.sizes or 0) + 1 end, get_MaskType = more and more.mask or 0, get_ControlPoint = 0, get_Next = function(o) return o.next end })
         t.x, t.y, t.w, t.h = x, y, w, h
         return t
     end
     W.shift, W.k, W.screen = 0, 1, 0
-    local function panel(...) local all = { ... } for i, o in ipairs(all) do o.next = all[i + 1] end return obj("via.gui.Panel", { get_Child = all[1] or false, get_Next = function(o) return o.next end }) end
+    local function panel(...) local all = { ... } for i, o in ipairs(all) do o.next = all[i + 1] end return obj("via.gui.Panel", { get_Child = all[1] or false, get_Next = function(o) return o.next end, get_Scale = function(o) return o.scale or { x = 1, y = 1 } end }) end
     ---- the game counts how many of each kind are open: when one opens, once it is closed, and when one goes away open
     local hooks, table_of, data, manager = {}, obj("array"), obj("count"), nil
     local function kind(k) local x = mem[table_of.m[0x20 + k * 8] or 0] if not x then x = obj("kind") x.m[0x10] = k table_of.m[0x20 + k * 8] = x.a end return x end
@@ -81,6 +81,7 @@ local function start(more)
     local ring = { middle = function(t) local p, s = t:call("get_GlobalPosition"), t:call("get_Size") local w, h = s:get_field("w"), s:get_field("h") return p.x + w / 2, p.y + h / 2, w, h end }
     local env = setmetatable({ cam = { on = true }, single = function(n) assert(n == "chainsaw.GuiManager") return manager end, addr = function(o) return o and o.a or 0 end, vec = function(p) return p.x .. " " .. p.y .. " " .. p.z end, C = C, min = math.min, max = math.max, abs = math.abs, ring = ring, hud = { fit = function(g, k) W.k = k g.fits = (g.fits or 0) + 1 end },
         node = function(o, i) return mem[o:read_qword(i)] end, hold = function(o) return o end, comp = function(go, n) for _, x in ipairs(go:call("get_Components"):get_elements()) do if x.type == n then return x end end end,
+        draw = { filled_rect = function(...) W.drawn[#W.drawn + 1] = { ... } end },
         ValueType = { new = function(t) assert(t.size) return obj("via.Size") end }, try = function(_, f, ...) return f(...) end, Vector3f = { new = function(x, y, z) return { x = x, y = y, z = z } end },
         json = { load_file = function() return file and load("return " .. file)() end, dump_file = function(_, t)
             writes = writes + 1
@@ -219,11 +220,21 @@ local function dpad(w, far, cells)              -- its middle is at 1239 of the 
 end
 local function off(w) return 960 + (1239 + w.shift - 960) * 2 * w.k - 960 end
 w = start() w.C.bag.on = true local ask99 = dpad(w, 330, true)
-w.frame(65) local cloth = w.texture(0, 0, 1920, 1080, { type = "via.gui.Rect" }) w[99].view.first = w.panel(cloth, w.texture(0, 0, 300, 300))
+local function under(o, n) for _ = 1, n do o = w.panel(o) end return o end
+local function many(n) local all = {} for i = 1, n do all[i] = w.texture(i, i, 40, 40) end return w.panel(table.unpack(all)) end
+local function edges(o) local k = 2 * w.k local p, up = o:call("get_GlobalPosition"), o.up or 1 return p.x, p.x + o.w * k * up, p.y, p.y + o.h * w.k * up end
+local function behind(o) local l, r, u, d = edges(o) return l <= 0 and r >= 1920 and u <= 0 and d >= 1080 and r < 2000 and u > -60 and d < 1140 end
+w.frame(65) local cloth = w.texture(-293, 0, 1920, 1080, { type = "via.gui.Rect" }) w[99].view.first = w.panel(many(300), under(cloth, 7), w.texture(0, 0, 300, 300))
 w.frame(2, ask99) check(w[99].body.dark, "not seen before it is in its place") w.frame(6, ask99) check(not w[99].body.dark and math.abs(off(w)) < 20, string.format("by its eight places: %.0f from the middle", off(w)))
-check(cloth.w == 1920 * 4 and cloth.x == -2880 and cloth.h == 1080 * 1.4 and math.abs(cloth.y + 216) < 1, "what darkens the screen behind it covers the half")
-w.frame(80, ask99) check(math.abs(off(w)) < 20 and cloth.sizes == 1, "and it stays there") cloth.w, cloth.h, cloth.x, cloth.y = 1920, 1080, 0, 0 w.frame(60, ask99) check(cloth.sizes == 2, "also if the game puts it as it was")
+check(cloth.sizes == 1 and behind(cloth) and math.abs(cloth.x + 293) < 0.01, string.format("what darkens the screen behind it is found among the rest, and reaches the edges: %.0f to %.0f, %.0f to %.0f", edges(cloth)))
+w.frame(80, ask99) check(math.abs(off(w)) < 20 and cloth.sizes == 1, "and it stays there") cloth.w, cloth.h, cloth.x, cloth.y = 1920, 1080, -293, 0 w.frame(60, ask99) check(cloth.sizes == 2 and behind(cloth), "also if the game puts it as it was")
+w.pane.curtain() check(#w.drawn == 0, "nothing is drawn for it")
 w.frame(40) w.frame(4, ask99) check(not w[99].body.dark and w[99].b.opens == 2, "the second time it is there at once")
+file = nil w = start() w.C.bag.on = true ask99 = dpad(w, 330, true) w.frame(65)
+cloth = w.texture(-146.5, 0, 480, 540, { type = "via.gui.Rect" }) cloth.scale, cloth.up = { x = 2, y = 1 }, 2 local big = under(cloth, 1) big.scale = { x = 2, y = 2 } w[99].view.first = under(big, 2)
+w.frame(12, ask99) local l, r, u, d = edges(cloth) r = l + cloth.w * 2 * 2 * w.k * 2 check(cloth.sizes == 1 and l <= 0 and r >= 1920 and r < 2000 and u <= 0 and d >= 1080 and d < 1140, string.format("also a small one that the game enlarges: %.0f to %.0f, %.0f to %.0f", l, r, u, d))
+file = nil w = start() w.C.bag.on = true ask99 = dpad(w, 330, true) w.frame(65) w[99].view.first = many(40) w.pane.curtain() check(#w.drawn == 0, "nothing before it is open")
+w.frame(12, ask99) w.pane.curtain() check(#w.drawn == 33, "without it, the edges it leaves are drawn: " .. #w.drawn)
 file = nil w = start() w.C.bag.on = true ask99 = dpad(w, 330, false) w.frame(65) w.frame(40, ask99) check(#w.pane.list[99].cells == 0 and math.abs(off(w) + 960 - (960 + ((1239 + 221 - 25 + 330 + 1239 - 246) / 2 - 1239) * -2 * 0.91 + 146)) < 30, string.format("without them, by what it has: %.0f", off(w)))
 ---- a controller that stops when its panel is closed
 file = nil
