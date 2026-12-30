@@ -136,7 +136,10 @@ case = obj { equip = function(_, g) body.hand.m[0x10], body.hand.m[0x18] = g.m[0
     unregist = function(_, e, k, way) local i = infos[way * 10 + k] i.m[0x10], i.m[0x18], i.m[0x2C] = 0, 0, 0xFFFFFFFF end,
     changeActiveShortcutDirection = function(_, e, k, way) active = { e, k, way } return true end,
     getPartsEquippedID = function(_, g) return guid_of(on_part[by(g)]) end,
-    equipParts = function(_, gun, part) assert(not on_part[by(part)]) on_part[by(part)] = by(gun) return true end,
+    equipParts = function(_, part, gun)         -- as the game: a part first and the gun after it, or nothing is done
+        if KINDS[by(part).it.id] ~= 3 or KINDS[by(gun).it.id] ~= 5 then return false end
+        assert(not on_part[by(part)]) on_part[by(part)] = by(gun) return true
+    end,
     unequipParts = function(_, part) on_part[by(part)] = nil end }
 local function recipe(gives, n, time, need)
     local all = {}

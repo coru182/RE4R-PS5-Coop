@@ -131,11 +131,29 @@ static void guarded(Frame *f, bool post) {
 __attribute__((naked)) static void on_stack(Frame *f, uint64_t post, void *top, void (*fn)(Frame *, bool)) {
     __asm__("pushq %rbp\n movq %rsp,%rbp\n movq %rdx,%rsp\n callq *%rcx\n movq %rbp,%rsp\n popq %rbp\n ret");
 }
+static uint64_t spent[MAX_HOOKS];                        /* only touched by whoever is using Lua */
 static bool run(Frame *f, bool post) {
     if (A->state != S_RUN || !lua_enter()) return false;
+    uint64_t t0 = __builtin_ia32_rdtsc();
     if (depth > 1) guarded(f, post); else on_stack(f, post, stack_top, guarded);
+    spent[f->slot - slots] += __builtin_ia32_rdtsc() - t0;
     lua_leave();
     return true;
+}
+void hooks_spent(double unit, double *all, char *most, size_t size) {
+    uint64_t sum = 0; size_t at = 0; most[0] = 0;
+    for (uint32_t i = 0; i < A->hooks; i++) sum += spent[i];
+    *all = (double)sum * unit;
+    for (int k = 0; k < 4; k++) {
+        uint32_t b = 0;
+        for (uint32_t i = 1; i < A->hooks; i++) if (spent[i] > spent[b]) b = i;
+        if (!spent[b]) break;
+        const char *type = T->full[tdb_method_declaring(T, slots[b].method[0])], *dot = strrchr(type, '.');
+        int n = snprintf(most + at, size - at, "%s%s.%s %.2f", k ? ", " : "", dot ? dot + 1 : type, tdb_method_name(T, slots[b].method[0]), (double)spent[b] * unit);
+        if (n < 0 || (size_t)n >= size - at) break;
+        at += (size_t)n; spent[b] = 0;
+    }
+    memset(spent, 0, sizeof spent);
 }
 /* 0 = go straight to the original, 1 = call it and then post, 2 = skip it */
 __attribute__((used)) static uint32_t hook_enter(Frame *f) {

@@ -49,6 +49,7 @@ run_lua: tests/run_lua.c $(LUA)
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 test: re4host re4dump_pc re4hook_pc run_lua
 	./run_lua tests/test_case.lua
+	./run_lua tests/test_keep.lua
 	./run_lua tests/test_models.lua
 	./run_lua tests/test_kick.lua
 	./run_lua tests/test_sound.lua

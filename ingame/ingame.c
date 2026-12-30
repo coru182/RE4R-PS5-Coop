@@ -137,7 +137,9 @@ static int l_state(lua_State *L) {
     uint64_t dn = A->cyc_n[k] - n; double avg = dn ? (double)(A->cyc_sum[k] - sum) / (double)dn * ms : 0;
     sum = A->cyc_sum[k]; n = A->cyc_n[k];
     lua_pushinteger(L, A->hooks); lua_pushinteger(L, A->missed); lua_pushinteger(L, A->heap_used >> 10); lua_pushnumber(L, avg); lua_pushnumber(L, (double)A->cyc_max[k] * ms);
-    A->cyc_max[k] = 0; return 5;
+    char most[320]; double all; hooks_spent(dn ? ms / (double)dn : 0, &all, most, sizeof most);
+    lua_pushnumber(L, all); lua_pushstring(L, most);
+    A->cyc_max[k] = 0; return 7;
 }
 /* Applies the fixes from compat.lua. Each anchor must appear exactly once; otherwise it is left alone. */
 static void step(void) {

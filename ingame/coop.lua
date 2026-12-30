@@ -22,8 +22,14 @@ C.wanted = C.set.auto                           -- is player 2 in? It joins and 
 
 ---------------------------------------------------------------- helpers
 local told = {}
+C.time = {}                                     -- what each step has taken since the last pulse: all together, and the longest
 local function try(name, f, ...)                -- an error does not stop the rest; each one is logged up to 3 times
+    local from = os.clock()
     local ok, a, b = pcall(f, ...)
+    local took, t = os.clock() - from, C.time[name]
+    if not t then t = { 0, 0 } C.time[name] = t end
+    t[1] = t[1] + took
+    if took > t[2] then t[2] = took end
     if ok then return a, b end
     local e = name .. ": " .. tostring(a)
     told[e] = (told[e] or 0) + 1
@@ -612,8 +618,9 @@ local function arm()
     C.armed, C.found, C.bare = true, nil, nil
     log.info("player 2 carries: " .. carried(to))
     try("hand over", hand_over, from, to)
-    try("own case", C.restore, to)
+    local its = try("own case", C.restore, to, from)
     if C.arsenal then try("test weapons", C.arsenal, to) end
+    if its then try("places of its case", C.bag.settle, its) end
     log.info("player 2 carries now: " .. carried(to))
     local eq = h2:call("get_Equipment")
     C.gear = addr(eq)
@@ -632,7 +639,7 @@ local function rearm()                          -- player 1 found its first gun,
         local id = c:call("get_HeadUpdater"):call("get_InventoryController"):call("getEquippedItemId(chainsaw.EquipType)", 0)
         return id ~= nil and id & EMPTY ~= EMPTY
     end
-    if has(C.p1) and not has(C.p2) then C.arms, C.armt = (C.arms or 0) + 1, C.n + 60 log.info("player 2 has no weapon in hand: filling its case again") end
+    if has(C.p1) and not has(C.p2) then C.arms, C.armt, C.topped = (C.arms or 0) + 1, C.n + 60, true log.info("player 2 has no weapon in hand: filling its case again") end
 end
 local function trigger()                        -- why a shot leaves or not: only the first ones are logged
     if (C.pulls or 0) >= 24 or not C.armed then return end
@@ -1591,77 +1598,6 @@ local function find_loose(scene)
         end
     end
 end
--- For the report: what the interfaces of the game are made of, the first times each one is on screen. This is what is
--- needed to use the same pieces on the half of player 2.
-do
-local NAMES = { "LargeActionSignGuiBase3Behavior", "LargeActionSign3GuiBehavior", "LargeActionSign_Grab3GuiBehavior", "ActionSign2GuiBehavior", "StealthKillIconGuiBehavior", "FloatIconGuiBehavior",
-    "VitalGuiBehavior", "RemainingBulletGuiBehavior", "KnifeHudGuiBehavior", "ReticleGuiBehavior", "WeaponShortcut2GuiBehavior" }
-local PHASE = 0x8C                              -- GuiBehaviorBase.Phase
-local pieces = { list = {}, i = 0, lines = 0, seen = {} }
-local function look(b, name, tree)              -- the parts and their states, or only the states in one line
-    local g = comp(b:call("get_GameObject"), "via.gui.GUI")
-    local v = g and g:call("get_Ready") == true and g:call("get_View")
-    if not v then return end
-    local states, left = {}, tree and 80 or 200
-    local function walk(o, depth)
-        local c = node(o, CHILD)
-        while c and left > 0 do
-            left = left - 1
-            local t, s = c:get_type_definition(), nil
-            if t:is_a("via.gui.Control") then s = tostring(c:call("get_PlayState")) states[#states + 1] = s end
-            if tree then
-                local line = string.rep(" ", depth) .. tostring(c:call("get_Name")) .. ":" .. t:get_name()
-                if t:is_a("via.gui.TransformObject") then local p = c:call("get_Position") line = line .. string.format(" @%.0f,%.0f", p.x, p.y) end
-                if t:is_a("via.gui.Text") then line = line .. " \"" .. tostring(c:call("get_Message")):sub(1, 40) .. "\"" end
-                if s then
-                    local all = {}
-                    for i = 0, min(c:call("getPlayStateNamesCount") or 0, 24) - 1 do all[#all + 1] = tostring(c:call("getPlayStateNames(System.UInt64)", i)) end
-                    line = line .. " [" .. table.concat(all, " ") .. "] in " .. s
-                end
-                pieces.lines = pieces.lines + 1
-                log.info("piece " .. line)
-            end
-            if s and depth < 7 then walk(c, depth + 1) end
-            c = node(c, NEXT)
-        end
-    end
-    walk(v, 1)
-    return table.concat(states, " "), g
-end
-function hud.pieces(scene)                      -- one kind at a time
-    if C.n % 60 == 0 and scene then
-        pieces.i = pieces.i % #NAMES + 1
-        local name = NAMES[pieces.i]
-        local def = sdk.find_type_definition("chainsaw." .. name)
-        local all = def and scene:call("findComponents(System.Type)", sdk.typeof("chainsaw." .. name))
-        for _, b in ipairs(all and all:get_elements() or {}) do
-            local a = addr(b)
-            if not pieces.list[a] then pieces.list[a] = { b = hold(b), name = b:get_type_definition():get_name() } end
-        end
-    end
-    if pieces.lines > 1500 then return end
-    for a, p in pairs(pieces.list) do
-        if p.b:call("get_Valid") ~= true then pieces.list[a] = nil
-        else
-            local phase = p.b:read_dword(PHASE)
-            local s, g = look(p.b, p.name, false)
-            s = s and phase .. " " .. s
-            local k = pieces.seen[p.name] or { n = 0 }
-            pieces.seen[p.name] = k
-            if s and s ~= p.s and not k[s] and k.n < 14 then
-                p.s, k[s], k.n = s, true, k.n + 1
-                if k.n == 1 or k.n == 4 then
-                    local asset = g:call("get_Asset")
-                    log.info(string.format("piece %s on %s, layer %s, output %s, resource %s", p.name, tostring(p.b:call("get_GameObject"):call("get_Name")), tostring(g:call("get_Segment")), tostring(g:call("get_RenderOutputID")), tostring(asset and asset:call("ToString"))))
-                    look(p.b, p.name, true)
-                end
-                pieces.lines = pieces.lines + 1
-                log.info("piece " .. p.name .. " phase and states: " .. s:sub(1, 700))
-            end
-        end
-    end
-end
-end
 local function interfaces()                     -- every frame while the screen is split; a few of them at a time
     if not hud.on then hud.since = C.n end
     if C.n - hud.at >= 60 or not hud.on then
@@ -1678,7 +1614,7 @@ local function interfaces()                     -- every frame while the screen 
             end
         end
         hud.list, hud.i = list, 0
-        if scene then try("icons", find_loose, scene) hud.scene = hold(scene) end
+        if scene then try("icons", find_loose, scene) end
     end
     -- Right after a split everything is wrong at once: what is already known takes no time to correct, so it is all done
     -- in the first frames; the rest is measured little by little. Later on only a few are checked, plus the icons.
@@ -1696,7 +1632,6 @@ local function interfaces()                     -- every frame while the screen 
         end
     end
     try("icons", loose, true)
-    if C.n % 10 == 0 then try("pieces", hud.pieces, hud.scene) end
 end
 local function interfaces_back()                -- the whole screen again: everything as the game left it
     if not hud.on then return end
@@ -2382,11 +2317,15 @@ end, function(ret)
     end
     return ret
 end)
--- What player 2 carries is not in the saves of the game: it is kept in a file of ours, one list for each slot, written
--- when the game finishes saving and read when it finishes loading. Weapons are always those of player 1.
+-- What player 2 carries is not in the saves of the game: it is kept in a file of ours, one for each slot, written when
+-- the game finishes saving and read when it finishes loading. Weapons are always those of player 1; ammunition, herbs and
+-- the like, where each thing is, the D-pad, the parts and what was in hand are its own. There is one for each kind of
+-- character player 1 is, because each of them has a different case.
 loot.FILE = "re4coop_case.json"
 loot.kept = json.load_file(loot.FILE) or {}
 loot.kept.slots = loot.kept.slots or {}
+loot.now = {}
+function loot.copy(t) local out = {} for k, v in pairs(t or {}) do out[k] = v end return out end
 cast.name = loot.kept.look
 C.kept_look = cast.name
 function C.keep() loot.kept.look, C.kept_look = cast.name, cast.name json.dump_file(loot.FILE, loot.kept) end
@@ -2405,11 +2344,36 @@ function loot.count(case)
     loot.each(case, function(id, item) out[tostring(id)] = (out[tostring(id)] or 0) + (item:call("get_CurrentItemCount") or 0) end)
     return out
 end
-function C.remember()                           -- player 2 leaves for a moment: it comes back with the same
-    if loot.fresh then return end               -- a load has just said what it carries
-    loot.now = { items = loot.count(loot.case()), found = C.found }
+function loot.snap()                            -- what it carries and how its player has it, or nil if that cannot be told any more
+    local case = C.p2 and C.armed and C.p2:call("get_Valid") == true and loot.case()
+    if not case or not contents(case) then return nil end
+    local items, l = loot.count(case), try("places in its case", C.bag.layout)         -- without them, what it carries still counts
+    if l and #l.things == 0 or not l and not next(items) then return nil end
+    return { items = items, found = C.found, layout = l }
 end
-function C.forget() loot.now, loot.fresh, C.found = nil, nil, nil end      -- and the next time it gets what player 1 has
+function C.remember()                           -- every few seconds, and when player 2 leaves for a moment: it comes back with the same
+    if loot.fresh or not S.kind then return end -- a load has just said what it carries
+    loot.now[tostring(S.kind)] = loot.snap() or loot.now[tostring(S.kind)]
+end
+function C.forget()                             -- and the next time it gets what player 1 has
+    if S.kind then loot.now[tostring(S.kind)] = nil end
+    loot.fresh, C.found, C.bag.gone = nil, nil, {}
+end
+function loot.same(l, case, loaded)             -- is this of the game being played? a weapon keeps its identifier for good
+    local have, all, known = {}, 0, 0
+    for _, x in ipairs(C.slots(contents(case))) do
+        local item = node(x, 0x10)
+        if item then have[item:read_qword(0x18) .. " " .. item:read_qword(0x20)], have[item:call("get_ItemId")] = true, true end
+    end
+    for _, x in ipairs(l and l.things or {}) do
+        local id, key = C.bag.key_of(x)
+        if not loot.name(id) then
+            if have[key] then return true end
+            all, known = all + 1, known + (have[id] and 1 or 0)
+        end
+    end
+    return loaded and known * 2 >= all or all == 0          -- the slot that was loaded says it is, so there it takes less
+end
 function loot.give(case, id, n)
     while n > 0 do
         local item = sdk.create_instance("chainsaw.Item"):add_ref()
@@ -2423,39 +2387,54 @@ function loot.give(case, id, n)
     end
     return 0
 end
-function C.restore(case)                        -- after its case was filled with a copy of the one of player 1
-    loot.fresh = nil
-    local found, want = loot.now and loot.now.found, loot.now and loot.now.items
-    if not want then return end
-    loot.now = nil
-    local have, less, more, lost = loot.count(case), 0, 0, 0
+function C.restore(case, from)                  -- after its case was filled with a copy of from, the one of player 1. Tells how it was arranged
+    local loaded, kind, more = loot.fresh, tostring(S.kind), C.topped      -- topped: only so that it has a weapon, so nothing is taken out
+    loot.fresh, C.topped = nil, nil
+    local had = loot.now[kind] or loot.now.items and { items = loot.now.items, found = loot.now.found }
+    if not had or not had.items then return end
+    if not loot.same(had.layout, from, loaded) then
+        loot.now[kind] = nil
+        log.info("what player 2 had is of another game: it starts with what player 1 has")
+        return
+    end
+    local want, l = had.items, had.layout
+    if l then try("hands of player 2", C.bag.hands, l) end
+    local have, less, plus, lost = loot.count(case), 0, 0, 0
     for id, n in pairs(have) do
-        local over = n - (want[id] or 0)
+        local over = more and 0 or n - (want[id] or 0)
         if over > 0 then case:call("reduce(chainsaw.ItemID, System.Int32)", tonumber(id), over) less = less + over end
     end
+    if l then try("room in its case", C.bag.arrange, l) end       -- what is missing goes to the places that are free now
     for id, n in pairs(want) do
         local miss = n - (have[id] or 0)
-        if miss > 0 then local k = loot.give(case, tonumber(id), miss) more, lost = more + miss - k, lost + k end
+        if miss > 0 then local k = loot.give(case, tonumber(id), miss) plus, lost = plus + miss - k, lost + k end
     end
-    C.found = found
-    log.info(string.format("case of player 2 as it was: %d taken out, %d put in, %d without room", less, more, lost))
+    C.found = had.found
+    log.info(string.format("case of player 2 as it was: %d taken out, %d put in, %d without room", less, plus, lost))
+    return l
 end
 sdk.hook(sdk.find_type_definition("chainsaw.SaveLoadMenuGuiManager"):get_method("onGameSaveCompleted"), function(args)
     local a = sdk.to_managed_object(args[3])
     local slot = a and a:call("get_SlotId")
-    if not slot or not C.p2 or not C.armed or C.arsenal then return end
+    if not slot or C.arsenal then return end
     try("saving the case", function()
-        loot.kept.slots[tostring(slot)] = { items = loot.count(loot.case()), found = C.found }
+        C.remember()
+        local h = not C.p2 and not loot.fresh and C.p1 and C.p1:call("get_HeadUpdater")       -- it left: is what it had of this game?
+        local from, kind = h and h:call("get_InventoryController"), h and tostring(C.p1:call("get_KindID"))
+        if from and loot.now[kind] and not loot.same(loot.now[kind].layout, from) then loot.now = {} end
+        local k, any = tostring(slot), next(loot.now) ~= nil
+        if not any and not loot.kept.slots[k] then return end     -- nobody has played as player 2 in it
+        loot.kept.slots[k] = any and loot.copy(loot.now) or nil
         C.keep()
-        log.info("the game was saved in slot " .. slot .. ": case of player 2 saved too")
+        log.info("the game was saved in slot " .. slot .. (any and ": case of player 2 saved too" or ": nothing of player 2 in it any more"))
     end)
 end, nil)
 sdk.hook(sdk.find_type_definition("chainsaw.SaveLoadMenuGuiManager"):get_method("onGameLoadCompleted"), function(args)
     local a = sdk.to_managed_object(args[3])
     local slot = a and a:call("get_SlotId")
     if not slot then return end
-    loot.now, loot.fresh = loot.kept.slots[tostring(slot)], true
-    log.info("the game loaded slot " .. slot .. (loot.now and ": player 2 has a case of its own there" or ": nothing of player 2 there"))
+    loot.now, loot.fresh = loot.copy(loot.kept.slots[tostring(slot)]), true
+    log.info("the game loaded slot " .. slot .. (next(loot.now) and ": player 2 has a case of its own there" or ": nothing of player 2 there"))
 end, nil)
 -- Healing: holding the button uses the item of its case that wastes the least. The ones that raise the health for good
 -- are left alone.
@@ -5428,7 +5407,7 @@ end)()
 -- drawn on the half of player 2 while the game goes on. What is in it, where each thing is, the pictures, the names and
 -- the recipes are those of the game, and the game moves, equips, stacks and takes out.
 ;(function()
-local bag = { n = 0, r = 0, c = 0, list = {}, texts = {}, bad = {}, pairs = {}, ranks = {}, told = 0 }
+local bag = { n = 0, r = 0, c = 0, list = {}, texts = {}, bad = {}, pairs = {}, ranks = {}, gone = {}, told = 0 }
 C.bag = bag
 local CELLS, TURNED, PLACE, GUID, ID = 0x20, 0x28, 0x30, 0x18, 0x28     -- CsInventoryItem: ConnectedSlotIndexes, CurrDirection, CurrSlotType; Item: ID, ItemID
 local UP, DOWN, LEFT, RIGHT, TRI, X, SQ, O, L1, R1, L3, R3 = 1, 2, 4, 8, 16, 32, 64, 128, 256, 1024, 4096, 8192
@@ -5762,10 +5741,10 @@ local function fit(x)
     local part, gun, on = guid(x.part.q1, x.part.q2), guid(x.gun.q1, x.gun.q2), on_gun(x.part)
     quiet(function()
         if on then bag.case:call("unequipParts(System.Guid)", part) end
-        if on ~= x.gun.key then bag.case:call("equipParts(System.Guid, System.Guid)", gun, part) end
+        if on ~= x.gun.key then bag.case:call("equipParts(System.Guid, System.Guid)", part, gun) end      -- in this order: the other way round the game does nothing
     end)
     C.found = true
-    sound(on == x.gun.key and "off" or "equip")
+    sound("equip")                              -- the same for both, as in the original
     say(string.format("part %d %s item %d: it is on %s now", x.part.id, on == x.gun.key and "taken from" or "put on", x.gun.id, tostring(on_gun(x.part))))
 end
 ---- the D-pad: four directions with two places each
@@ -5786,6 +5765,181 @@ local function register(w)
     sound("yes")
     local p = place_of(w.way, w.k)
     say(string.format("item %d in place %d %d of the D-pad: it has %s", w.e.id, w.way, w.k, tostring(p and p.id)))
+end
+---- how its player has it: each time player 2 comes back its case is filled again with a copy of the one of player 1, so
+-- where things are, the D-pad, the parts, what is loaded and what is in hand are noted before and put back after
+do
+local THING = "%d %d %d %d %d %d %d %d %d %d %d %d"     -- item, how many, row, column, turned, identifier (2), loaded, wear, gun it is on, its identifier (2)
+local function words(s) local out = {} for w in tostring(s):gmatch("%S+") do out[#out + 1] = math.tointeger(tonumber(w)) or 0 end return out end
+local function in_slot(i)                       -- what its player has in the slot of guns (0) or of knives (1)
+    local e = entry(bag.body, IN_HAND, i)
+    return e and find(e:read_qword(0x10) .. " " .. e:read_qword(0x18)) or nil
+end
+function bag.key_of(x) local v = words(x) return v[1] or 0, (v[6] or 0) .. " " .. (v[7] or 0) end
+function bag.layout()                           -- as lines of numbers, which is how it is kept in the file
+    local plan, move = bag.plan, bag.move
+    bag.plan, bag.move = nil, nil               -- for the game, what is being moved is still in its place
+    local ok, l = pcall(function()
+        if not bag.read() then return nil end
+        local l = { things = {}, pad = {}, hand = {}, gone = {} }
+        for i, e in ipairs(bag.list) do
+            local g = e.kind == PART and find(on_gun(e) or "") or { id = 0, q1 = 0, q2 = 0 }
+            l.things[i] = THING:format(e.id, e.n, e.r, e.c, e.turned and 1 or 0, e.q1, e.q2, e.ammo or -1, e.edge and e.item:call("get_CurrentDurability") or -1, g.id, g.q1, g.q2)
+        end
+        for way = 0, 3 do for k = 0, 2, 2 do
+            local p = place_of(way, k)
+            if p then l.pad[#l.pad + 1] = string.format("%d %d %d %s", way, k, p.id, p.key) end
+        end end
+        for i = 0, 1 do local e = in_slot(i) l.hand[i + 1] = e and e.id .. " " .. e.key or "0" end
+        for k in pairs(bag.gone) do l.gone[#l.gone + 1] = k end
+        return l
+    end)
+    bag.plan, bag.move = plan, move
+    if plan or move then bag.read() end
+    if not ok then error(l, 0) end
+    return l
+end
+local function then_and_now(l)                  -- each thing of now with what it was then: the same one, another pile like it, or one of its kind
+    local left, was = {}, {}
+    for i, x in ipairs(l.things or {}) do
+        local v = words(x)
+        left[i] = { id = v[1], n = v[2], r = v[3], c = v[4], turned = v[5] == 1, key = v[6] .. " " .. v[7], ammo = v[8], edge = v[9], on = v[10] > 0 and { id = v[10], key = v[11] .. " " .. v[12] } or nil }
+    end
+    for pass = 1, 3 do for _, e in ipairs(bag.list) do
+        for i, p in ipairs(was[e.key] and {} or left) do
+            if p.id == e.id and (p.key == e.key or pass == 2 and p.n == e.n or pass == 3) then
+                was[e.key] = table.remove(left, i)
+                break
+            end
+        end
+    end end
+    return was
+end
+local function now(id, key, was)                -- the thing that was that one
+    local e = find(key)
+    if e and e.id == id then return e end
+    for _, o in ipairs(bag.list) do if was[o.key] and was[o.key].key == key and o.id == id then return o end end
+    for _, o in ipairs(bag.list) do if o.id == id then return o end end
+end
+function bag.hands(l)                           -- before its amounts: what it had in hand, and out with what it had thrown away
+    if not bag.read() then return end
+    local was, out, n = then_and_now(l), {}, 0
+    for i = 0, 1 do
+        local v, y = words(l.hand and l.hand[i + 1] or ""), entry(bag.body, NEXT_EQUIP, i)
+        local e = v[3] and y and now(v[1], v[2] .. " " .. v[3], was)
+        if e and e ~= in_slot(i) and (i == 0 and e.kind == GUN or i == 1 and close_combat(e)) then
+            y:write_qword(0x10, e.q1) y:write_qword(0x18, e.q2) y:write_dword(APPLY, EQUIP)
+            bag.body:call("applyEquipInfo(chainsaw.EquipType)", i)
+            out[#out + 1] = tostring(e.id)
+        end
+    end
+    bag.gone = {}
+    for _, k in ipairs(l.gone or {}) do
+        local e = find(k)
+        bag.gone[k] = true
+        if e and e ~= in_slot(0) and e ~= in_slot(1) then
+            quiet(function() bag.body:call("remove(System.Guid)", guid(e.q1, e.q2)) end)
+            n = n + 1
+        end
+    end
+    say(string.format("back in hand: %s; thrown away before: %d", #out > 0 and table.concat(out, ", ") or "the same as player 1", n))
+end
+function bag.arrange(l)                         -- everything where it was. What was not there goes where there is room, and if there is none nothing is moved
+    if not bag.read() then return end
+    local was, busy, to, rest = then_and_now(l), {}, {}, {}
+    local function put(e, r, c, turned)
+        local w, h = e.w, e.h
+        if turned ~= e.turned then w, h = h, w end
+        if r < 0 or c < 0 or r + h > bag.rows or c + w > bag.cols then return false end
+        for i = r, r + h - 1 do for k = c, c + w - 1 do if busy[i * 100 + k] then return false end end end
+        for i = r, r + h - 1 do for k = c, c + w - 1 do busy[i * 100 + k] = true end end
+        to[e.key] = { r, c, turned }
+        return true
+    end
+    for _, e in ipairs(bag.list) do
+        local p = was[e.key]
+        if not p or not put(e, p.r, p.c, p.turned) then rest[#rest + 1] = e end
+    end
+    table.sort(rest, function(a, b) if a.w * a.h ~= b.w * b.h then return a.w * a.h > b.w * b.h end return a.key < b.key end)      -- the big ones first
+    for _, e in ipairs(rest) do
+        local done = put(e, e.r, e.c, e.turned)
+        for _, turned in ipairs({ e.turned, not e.turned }) do
+            for r = 0, bag.rows - 1 do for c = 0, bag.cols - 1 do done = done or put(e, r, c, turned) end end
+        end
+        if not done then return say("its case cannot be arranged as it was: there is no room for item " .. e.id) end
+    end
+    local list = {}
+    for _, e in ipairs(bag.list) do
+        local p = to[e.key]
+        if p[1] ~= e.r or p[2] ~= e.c or p[3] ~= e.turned then list[#list + 1] = operation("Move", e, p[1], p[2], p[3]) end
+    end
+    local ok = #list == 0 or apply(list)
+    say(string.format("arranged as it was: %d of %d things moved%s", #list, #bag.list, ok and "" or ", but the game did not take it"))
+    bag.read()
+end
+local function part(l, what, f)                 -- one that does not work does not stop the others
+    local ok, n = pcall(f)
+    l[#l + 1] = what .. " " .. (ok and tostring(n) or "ERR " .. tostring(n))
+end
+function bag.settle(l)                          -- the rest, once everything is in the case
+    bag.arrange(l)
+    local was, told = then_and_now(l), {}
+    part(told, "parts", function()
+        local off, on = {}, {}
+        for _, e in ipairs(bag.list) do
+            local p = e.kind == PART and was[e.key]
+            if p then
+                local g, has = p.on and now(p.on.id, p.on.key, was), on_gun(e)
+                if has ~= (g and g.key) then
+                    if has then off[#off + 1] = e end
+                    if g then on[#on + 1] = { e, g } end
+                end
+            end
+        end
+        quiet(function()
+            for _, e in ipairs(off) do bag.case:call("unequipParts(System.Guid)", guid(e.q1, e.q2)) end
+            for _, x in ipairs(on) do bag.case:call("equipParts(System.Guid, System.Guid)", guid(x[1].q1, x[1].q2), guid(x[2].q1, x[2].q2)) end
+        end)
+        return #off + #on
+    end)
+    part(told, "loaded or worn", function()     -- a knife that player 1 had repaired stays repaired: player 2 cannot go to the merchant
+        local n = 0
+        for _, e in ipairs(bag.list) do
+            local p = was[e.key]
+            if p and p.key == e.key then
+                if e.kind == GUN and p.ammo >= 0 and p.ammo ~= e.ammo and p.ammo <= e.full then e.item:call("forceSetAmmoCount(System.Int32)", p.ammo) n = n + 1 end
+                if e.edge and p.edge > (e.item:call("get_CurrentDurability") or 0) then e.item:call("setDurability(System.Int32)", p.edge) n = n + 1 end
+            end
+        end
+        if n > 0 then bag.body:call("updateReloadInfos()") end
+        return n
+    end)
+    part(told, "D-pad", function()
+        local want, n = {}, 0
+        for _, x in ipairs(l.pad) do
+            local v = words(x)                  -- direction, place, item, identifier (2)
+            local e = now(v[3], v[4] .. " " .. v[5], was)
+            if e or FEW[v[3]] then want[v[1] * 10 + v[2]] = { id = v[3], q1 = e and e.q1 or 0, q2 = e and e.q2 or 0, n = FEW[v[3]] and carried(v[3]) or 1 } end
+        end
+        for way = 0, 3 do for k = 0, 2, 2 do
+            local w, p = want[way * 10 + k], place_of(way, k)
+            if w and (not p or p.id ~= w.id or p.key ~= w.q1 .. " " .. w.q2) then
+                local d = sdk.create_instance("chainsaw.InventoryShortcutSaveData"):add_ref()      -- as when the game loads them
+                d:write_qword(0x10, w.q1) d:write_qword(0x18, w.q2)
+                for i, v in ipairs({ 0, k, way, w.id, w.n }) do d:write_dword(0x1C + i * 4, v) end
+                bag.body:call("loadShortcutInfo(chainsaw.InventoryShortcutSaveData)", d)
+                n = n + 1
+            elseif not w and p and was[p.key] then
+                bag.case:call("unregist(chainsaw.EquipType, chainsaw.ShortcutType, chainsaw.ShortcutDirection)", 0, k, way)
+                n = n + 1
+            end
+        end end
+        local e = in_slot(0)
+        if e then steer(e) end
+        return n
+    end)
+    say("as its player had it, changed: " .. table.concat(told, ", "))
+end
 end
 ---- the options: which ones each thing has, when they can be chosen and how they are called is up to the game
 local USE, EQUIP_IT, UNEQUIP, PARTS, WHEEL, CRAFT, LOOK, DISCARD = 0, 1, 2, 3, 6, 7, 8, 10       -- ItemCommandType
@@ -6004,6 +6158,7 @@ function bag.input(b, down, x, y, rx, ry)
             C.found = true
             sound("off")
             say(string.format("item %d (%s) thrown away%s", s.e.id, name(s.e.id), s.e.slot and ", it was in its slot" or ""))
+            if (loot.name(s.e.id) or "Knife") == "Knife" then bag.gone[s.e.key] = true end      -- the next copy of the case of player 1 would bring it back
             if s.e.slot then let_go(s.e) end
             bag.read()
         elseif no then bag.ask = nil back_to(s, DISCARD) end
@@ -6271,7 +6426,7 @@ local function gauge(m)                         -- how much is left to hold: on 
     if rate == (m.rate or 0) then return end
     m.rate = rate
     local t, g = C.pane.list[22], C.pane.list[51]
-    if t and t.menu == m then t.b:call("setCraftGauge(System.Single)", rate) end
+    if t and t.menu == m and C.pane.up(22) then t.b:call("setCraftGauge(System.Single)", rate) end
     if g and g.b and C.pane.up(51) then
         local p = g.b:get_field("_OpenParam")
         p:write_float(HOLD, rate * 100)
@@ -6766,7 +6921,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     end
     if C.n % 30 == 0 and ready > 0 then try("controllers", pads) end
     if ready >= 16 and C.p1 and (C.play or S.stage == "waiting") and C.n % 5 == 0 then try("spawn", spawn_step) end
-    if C.n % ((C.reports or 0) < 12 and C.p2 and 60 or 300) == 0 and ready >= 16 and C.p1 and (C.reports or 0) < 60 then C.reports = (C.reports or 0) + 1 try("report", report) end
+    if C.n % ((C.reports or 0) < 12 and C.p2 and 60 or C.arsenal and 300 or 1800) == 0 and ready >= 16 and C.p1 and (C.reports or 0) < 60 then C.reports = (C.reports or 0) + 1 try("report", report) end
     -- one second after the split, so that a problem here is easy to tell apart in the report
     if C.p2 and S.stage == "ready" and not C.armed and not C.armt and (C.arms or 0) < 5 and cam.on and C.user2 == SLOT then C.armt = C.n + 60 end
     if C.armt and C.n >= C.armt then
@@ -6776,6 +6931,10 @@ re.on_pre_application_entry("UpdateBehavior", function()
     end
     if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on and C.n % 30 == 0 then try("stray", stray) if not C.two.down then try("rearm", rearm) end end
     if C.p1 and C.play and C.n % 30 == 0 then try("endless ammunition", C.endless_step) end
+    if (C.n % 600 == 0 or C.noted ~= (C.bag.closed or 0) + loot.taken) and C.n % 30 == 0 and C.p2 and C.armed and S.stage == "ready" and C.play and not C.bag.on then
+        C.noted = (C.bag.closed or 0) + loot.taken      -- now and then, and after something changed
+        try("its case", C.remember)
+    end
     if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on then try("health", health) else hurt.clock = nil end
     try("menu of the co-op", C.board_step)
     try("control", control)
@@ -6823,8 +6982,16 @@ end
 re.on_frame(function()
     if C.n == 1 then log.info("@" .. C.VERSION .. (__arsenal and " with test weapons" or "") .. " is ready. Load your game. Player 2 joins with its touchpad held and Options.") end
     if C.n % 1800 == 0 and C.n > 0 then
-        local h, m, k, a, x = __stats()
+        local h, m, k, a, x, all, most = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
+        local l, out = {}, { {}, {} }
+        for name, t in pairs(C.time) do l[#l + 1] = { t[1] * 1000 / 1800, t[2] * 1000, name } end      -- some steps are part of others
+        for by = 1, 2 do
+            table.sort(l, function(p, q) if p[by] ~= q[by] then return p[by] > q[by] end return p[3] < q[3] end)
+            for i = 1, math.min(by == 1 and 7 or 5, #l) do out[by][i] = string.format("%s %.2f", l[i][3], l[i][by]) end
+        end
+        C.time = {}
+        log.info(string.format("ms in a frame: hooks %.2f (%s); steps: %s; the longest ones: %s", all, most, table.concat(out[1], ", "), table.concat(out[2], ", ")))
     end
     if cam.on then try("half of player 2", half_two) end
     try("menu of the co-op", C.board.draw)      -- on top of everything else

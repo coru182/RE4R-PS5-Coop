@@ -13,10 +13,13 @@ The first version meant for everybody.
 - Holding to craft has the bar and the sound of the game, and the text tells about what would be made. When it is done the cursor goes to it, and the list of parts closes once the change has been seen, both as in the case of player 1
 - In the menu of a thing, what cannot be done now is passed over, as in the case of player 1
 - The shots of player 2 also come out of the speaker of its own controller
+- Player 2 keeps what is its own. After a scene, a load, or leaving and joining again, its case has the same things in the same places, and with them the D-pad, the parts of its guns, what they had loaded and what it had in hand. Before, only the amounts came back. It is kept for each save slot, and for each character that the story makes player 1 be. After a death it goes back to what it had in the last save, like player 1. The weapons are still the ones of player 1, so a new one shows up in both cases
+- What player 2 throws away does not come back with the next copy of the case of player 1
+- Putting a part on a gun in the case of player 2 works. The game was given the gun and the part the other way round, and did nothing
 - A message says why when something can not be done: no second controller, somebody is down, there is no room to join
 - What the mod writes on the screen is in Spanish when the game is
+- Each frame takes less time. What wrote down, every few frames, how the interfaces of the game are made has done its job and is gone. The report now tells which parts of the mod take the longest, which is what is needed to go on making it lighter
 - Texts that were there for testing are gone
-
 
 ## 32
 

@@ -93,7 +93,8 @@ static uint64_t f_costumes(void) {
 }
 static uint64_t f_refitem(void *c, uint64_t x) { (void)c; return *(uint64_t *)(uintptr_t)(x + 0x10); }
 static uint64_t f_path(void) { return obj(T_STR, 0x40); }
-static uint64_t f_howmany(void) { static int n; return n++ ? 10 : 40; }          /* player 2 had 40; the copy brings 10 */
+static int filled;                                            /* times that the case of player 2 was filled with a copy */
+static uint64_t f_howmany(void) { return filled > 1 ? 10 : 40; }     /* player 2 had 40; the next copy brings 10 */
 static uint64_t f_cures(void) { return !strcmp(mode, "melee"); }
 static void objects(void) {
     types_at = g + TDB_AT + 0; uint64_t off; memcpy(&off, g + TDB_AT + 0x60, 8); types_at += off;
@@ -185,6 +186,7 @@ static uint64_t f_drop(void) {
     asked = 0; if (!strcmp(mode, "first")) { if (hp[1] || ((uint8_t *)hp)[9] || ((uint8_t *)hp)[10]) { puts("WRONG END"); bad++; } puts("player 1 is left to die"); }
     uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10); w64(arr + 0x20, cond); *cm_count = 1; return 0; }
 static uint64_t f_ctx(void) { return asked ? shared(T_P2) : 0; }
+static uint64_t f_idof(void *c, uint64_t x) { (void)c; static uint64_t id; if (x != shared(T_P2)) return shared(T_ID); if (!id) { id = obj(T_ID, 0x100); *(int *)(uintptr_t)(id + 0x1C) = 2; *(int *)(uintptr_t)(id + 0x20) = 9; } return id; }   /* the group and the index that the mod asks for */
 /* the second set of interface controllers: each one with one panel, and the table of the manager only changed for player 2 */
 static uint64_t f_case(void *c, uint64_t head); static uint64_t guim, first_table, panel_icon; static int lent;
 static uint64_t pooled(void) { uint64_t l = obj(T_POOL, 0x40), a = obj(T_ARR, 0x60), e = obj(T_POOLED, 0x40); *(uint32_t *)(uintptr_t)(a + 0x1C) = 1; w64(a + 0x20, e); w64(l + 0x10, a); *(uint32_t *)(uintptr_t)(l + 0x18) = 1; return l; }
@@ -208,7 +210,7 @@ static uint64_t f_native(void *c, uint64_t o) { (void)c; return given_to[o == de
 static uint64_t f_link(void *c, uint64_t s, uint64_t u, uint64_t p) { (void)c; (void)s; given_to[u & 1] = p; return 1; }
 static uint64_t hpp2;
 /* what the second controller does with the menu and to join: by default, that as soon as it can */
-static bool menuing(void) { return casting() && calls > 2600 && calls < 3400; }
+static bool menuing(void) { return casting() && calls > 2410 && calls < 3000; }      /* after the pause of the game, which is until 2400 */
 static unsigned long in_since;                                  /* it was seen: the controller is given to the second user */
 static bool coming(void) {
     if (!given_to[1]) return calls % 100 < 5 && (strcmp(mode, "join") || calls > 400);
@@ -220,7 +222,7 @@ static uint64_t f_button(void *c, uint64_t p) {
     (void)c;
     if (p == pad[1] && coming()) return 65536 | 32768;
     if (menuing() && p != pad[1]) return 0;
-    if (menuing()) return calls < 3050 ? 4096 | 8192 : calls > 3080 && calls < 3090 ? 1024 : calls > 3110 && calls < 3120 ? 8 : calls > 3140 && calls < 3150 ? 128 : 0;
+    if (menuing()) return calls < 2750 ? 4096 | 8192 : calls > 2780 && calls < 2790 ? 1024 : calls > 2810 && calls < 2820 ? 8 : calls > 2840 && calls < 2850 ? 128 : 0;
     int down = hp[1] == 1 || (hpp2 && ((int *)(uintptr_t)hpp2)[5] == 1), k = down && strcmp(mode, "grab") ? 32 : 0; if (!strcmp(mode, "twin")) return calls % 300 > 285 ? 16 : 0; if (!strcmp(mode, "melee") && hpp2 && ((int *)(uintptr_t)hpp2)[5] == 500) return 16; return k ? k : down ? 0 : calls % 250 > 200 ? 8 | 32 : calls % 250 > 150 ? 512 | 2048 : calls % 250 > 100 ? 512 : 0; }
 static uint64_t cmd[2], keys;
 static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t last) { (void)c; if (k != keys || d != devs[1] || given_to[1] != pad[1] || to != cmd[1] || (last & 1)) { puts("WRONG CONTROLLER"); bad++; } return 0; }
@@ -254,6 +256,7 @@ static uint64_t f_save(void) {
 }
 static uint64_t f_twin(void *c, uint64_t x) { (void)c; if (x != items[copies & 1]) { puts("WRONG ITEM"); bad++; } return twins[copies++ & 1] = obj(T_WEAPON, 0x80); }
 static uint64_t f_apply(void *c, uint64_t to, uint64_t s) {
+    filled++;
     uint64_t a = *(uint64_t *)(uintptr_t)(s + 0x38); (void)c;
     for (int i = 0; i < 2; i++) if (*(uint64_t *)(uintptr_t)(*(uint64_t *)(uintptr_t)(a + 0x20 + i * 8) + 0x10) != twins[i] || !twins[i]) { puts("ITEM NOT COPIED"); bad++; }
     for (int k = 0; k < 2; k++) if (*(uint64_t *)(uintptr_t)(pending[k] + 0x10) || *(uint64_t *)(uintptr_t)(pending[k] + 0x18)) { puts("WRONG: A PENDING WEAPON WAS LEFT"); bad++; }
@@ -311,7 +314,7 @@ static void camera(void) {                                   /* one frame of the
 }
 /* a door next to player 2: the area is reached, then the button is read, checked and drawn */
 static uint64_t f_icon(float *o) { o[0] = 1.25f + 5 * sinf(calls * .01f); o[1] = -1.5f; o[2] = 33.75f + 5 * cosf(calls * .01f); return A(o); }
-static uint64_t f_area(void *c, uint64_t x, uint64_t who, uint64_t area, uint64_t index) { (void)c; (void)x; (void)area; if (!(calls > 2600 && casting()) && index != (who == the_go ? 1 : 4)) { puts("WRONG PLAYER FOR THE DOOR"); bad++; } return 0; }
+static uint64_t f_area(void *c, uint64_t x, uint64_t who, uint64_t area, uint64_t index) { (void)c; (void)x; (void)area; if (!(calls > 2410 && casting()) && index != (who == the_go ? 1 : 4)) { puts("WRONG PLAYER FOR THE DOOR"); bad++; } return 0; }
 static void door(void) {
     static uint64_t work, other, key; static int opened, idle; if (!equipped || !asked) return;
     if (!work) { work = obj(T_WORK, 0x100); other = obj(T_WORK, 0x100); key = obj(T_TRIGGER, 0x400); w64(work + 0x30, the_go); w64(work + 0x70, key); w64(other + 0x30, key); w64(other + 0x70, key); }
@@ -527,7 +530,7 @@ static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (arming())
 static uint64_t f_sum(void) { return 21 + (uint64_t)stored; }
 static void pick(void) {
     static int step; static uint64_t info, who; if (step == 2) { ((int *)(uintptr_t)hpp2)[5] = 500; step++; } if (step > 1) return;
-    if (!info) { info = obj(T_INFO, 0x100); drop_ctx = obj(T_DROP, 0x200); bullet = obj(T_WEAPON, 0x80); who = shared(T_ID); }
+    if (!info) { info = obj(T_INFO, 0x100); drop_ctx = obj(T_DROP, 0x200); bullet = obj(T_WEAPON, 0x80); who = f_idof(0, shared(T_P2)); }
     dropped_kind = step ? 700 : 800;
     ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))(void *)(g + 0x43cd400))(ctx, info, who, drop_ctx, (uint64_t)dropped_kind, 0, 0);
     if (left != 10 || stored != 20) { printf("WRONG COUNT AFTER THE PICKUP: %d left, %d taken\n", left, stored); bad++; }
@@ -673,7 +676,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }

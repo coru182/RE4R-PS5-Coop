@@ -88,7 +88,7 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Pause, map and case of player 1 on the whole screen | Works on console |
 | Joining and leaving, co-op menu, speaker of controller 2, original panels around the case of player 2 | New in 0.1.0-alpha, not yet tested on console |
 | Player 2 looks like Ada, Ashley or Luis | Experimental, not yet tested on console |
-| What player 2 carries, kept for each save slot | Not confirmed on console |
+| What player 2 carries and how it is arranged, kept after scenes and for each save slot | New in 0.1.0-alpha, not yet tested on console |
 | Healing by holding the button, stopping attacks with the knife, breaking free of a grab | Not confirmed on console |
 | Ladders, chests and boxes for player 2 | Not confirmed on console |
 | Scopes for player 2 | Missing |
