@@ -74,6 +74,7 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 |---|---|
 | Second character, split screen, cameras | Works on console |
 | Moving, aiming, shooting, recoil, reticle | Works on console |
+| Gun, arms, head and camera of player 2 following its crosshair, with the numbers the game has for each weapon | New in 0.1.0-alpha, not yet tested on console |
 | Opening, pushing and bursting doors | Works on console |
 | Damage, falling and lifting each other | Works on console |
 | Kicks and finishing moves for player 2 | Works on console |
@@ -81,7 +82,7 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Case of player 2: opening at once, moving, turning, sorting, equipping, loading guns, setting the D-pad | Works on console |
 | Case of player 2: combining, stacking, crafting, parts, discarding | Not confirmed on console |
 | Weapons with the D-pad, each player their own | Works on console |
-| Health, ammunition, D-pad panel and icons of player 2 | Works on console |
+| Health, ammunition, D-pad panel and icons of player 2 | On screen on console. They showed the numbers of player 1; each half with its own is not yet tested there |
 | Shots of player 2 as loud as the ones of player 1 | Works on console |
 | Vibration for player 2, and none of it on controller 1 | Works on console |
 | Light of controller 2 with the health of player 2 | Works on console |
@@ -90,8 +91,8 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Joining and leaving with the second controller at any moment, co-op menu | Works on console |
 | Original panels around the case of player 2: name and description, buttons, options, D-pad | Works on console |
 | Speaker of controller 2 | New in 0.1.0-alpha, not confirmed on console |
-| Player 2 looks like Ada, Ashley or Luis | Experimental. Ada and Ashley appear on console; their own proportions, and Luis, not yet tested |
-| Friendly fire | New in 0.1.0-alpha, not yet tested on console |
+| Player 2 looks like Ada, Ashley or Luis, each with their own proportions | Works on console, with the characters that are loaded in that part of the game |
+| Friendly fire | Works on console from player 2 to player 1; the other way round is not confirmed |
 | What player 2 carries and how it is arranged, kept after scenes and for each save slot | New in 0.1.0-alpha, not yet tested on console |
 | Healing by holding the button, stopping attacks with the knife, breaking free of a grab | Not confirmed on console |
 | Ladders, chests and boxes for player 2 | Not confirmed on console |
@@ -160,7 +161,7 @@ In the case of player 2:
 | Play | Player 2 joins or leaves | |
 | | Bring player 2 to player 1 | |
 | | Friendly fire: the shots and blows of one player also hurt the other one | Off |
-| Player 2 | Look: like player 1, or a character that is loaded in that part of the game. *Experimental* | Like player 1 |
+| Player 2 | Look: like player 1, or a character that is loaded in that part of the game | Like player 1 |
 | | Infinite ammo: off, for player 2 or for both | Off |
 | | Damage taken: normal, half or none | Normal |
 | | Copy player 1's case: everything they are carrying, new weapons included | |

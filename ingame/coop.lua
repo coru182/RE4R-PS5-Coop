@@ -9,7 +9,7 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 5      -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 6      -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other.
 C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, friendly = false, auto = false }, {}
@@ -674,11 +674,21 @@ end
 -- component has started and found its character. Player 1 avoids it by getting control before it can move.
 local LOOK_HEAD = 0x88                          -- PlayerLookAt.HeadUpdater
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerLookAt"):get_method("requestCameraLookAt"), function(args)
+    local st = thread.get_hook_storage()
+    st.lent = nil
     local a = sdk.to_managed_object(args[2])
-    if a and a:read_qword(LOOK_HEAD) ~= 0 then return end
+    local h = a and a:read_qword(LOOK_HEAD) or 0
+    if h ~= 0 then
+        if h == C.head then st.lent = C.framing.lend() end     -- its head looks where camera 2 does
+        return
+    end
     C.early = (C.early or 0) + 1
     return sdk.PreHookResult.SKIP_ORIGINAL
-end, nil)
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if st.lent then C.framing.back(st.lent) st.lent = nil end
+    return ret
+end)
 
 ---------------------------------------------------------------- the commands of player 2
 -- Each character asks for the commands of its own user, but on PS5 the game ignores that user and reads the first
@@ -953,7 +963,8 @@ end, nil)
 -- the gun level whatever it looked at. The first result is how much of the range is used, the second the angle.
 do
 local UNIT_HEAD, LOW63 = 0x60, 0x7FFFFFFFFFFFFFFF    -- WeaponHoldStanceAdjusterUnit.HeadUpdater; the top bit of the results is a mark
-local range = { up = 1.0, down = 1.0 }               -- the limits of the camera, learned from player 1
+local range = { up = 1.4, down = 1.4 }               -- the limits of the camera: the ones of the game for each weapon, or learned from player 1
+C.reach = range
 sdk.hook(sdk.find_type_definition("chainsaw.WeaponHoldStanceAdjusterUnit"):get_method("getRotateStatusByCamera"), function(args)
     local st = thread.get_hook_storage()
     st.unit = nil
@@ -2066,6 +2077,7 @@ local function split(on)
             -- the field of view is horizontal: half the width needs a narrower one to keep the same height
             local f, wide = mcam:call("get_FOV"), mcam:call("get_AspectRatio")
             cam.fov = wide > 1.2 and math.deg(2 * math.atan(math.tan(math.rad(f) / 2) / 2)) or f
+            cam.usual = cam.fov
             local ok, e = pcall(build, mgo, mcam)
             if not ok then
                 cam.fail = true
@@ -2393,11 +2405,289 @@ end
 function kick.report() return string.format("shots %d, kicks %d, shakes %d (%d of movements, %d of the world), up to %.1f cm and %.2f degrees, %d left out", kick.heard, kick.n, kick.shakes or 0, kick.moves or 0, kick.world or 0, (kick.far or 0) * 100, math.deg(kick.bent or 0), kick.wild or 0) end
 end)()
 
+---------------------------------------------------------------- the camera of the game, for player 2
+-- While somebody aims, the game asks the camera of that character three things: how far the thing under the crosshair is,
+-- which turns the arms and the gun towards it; how much of its range the view has gone up or down; and where the head has to
+-- look. Player 2 has no such camera, on purpose: it would take the view away from player 1. So its gun was held as if
+-- everything were touching it, and pointed to one side of the crosshair. Here camera 2 takes the place of that camera for the
+-- moment in which the game asks, and never longer.
+-- The game also keeps, for each weapon and for what the character is doing, where its camera goes and how much it sees.
+-- Camera 2 goes by the same numbers, or by ours if those are missing or make no sense.
+;(function()
+local framing = { known = {}, told = {}, tried = {}, lines = 0, lent = 0, users = 0, used = {}, units = {}, steady = {}, FILE = "re4coop_camera.json", VERSION = 1 }
+C.framing = framing
+local CAMERA = 0x190                            -- CharacterContext.CameraController
+local SIZE, LIST, STATUS, LENS, WHERE, TURN = 0x1B0, 0x98, 0xD8, 0xE0, 0xF0, 0x100     -- MainCameraController: the cameras it has, how it is now, the one that draws, its place
+local OBJECT, HELD, COUNT, FIRST = 0x10, 0x8, 0x1C, 0x20       -- of any component, of any object and of a list
+local PARAM, STATE, NEXT_INFO = 0x188, 0x180, 0x28             -- PlayerCameraController: the numbers in use and what for; the ones it is going to
+local FOV, LIMITS = 0x18, 0x24                                 -- PlayerCameraParam: field of view and how far down and up, in degrees
+local GAZE = 0x3C                               -- via.Camera.LookAtDistance: the head looks at a point that far
+local NORMAL, JOG, SPRINT, CROUCH, HOLD, GRENADE, VARIED = 0, 2, 3, 4, 6, 16, 33       -- CameraDefine.PlayerCameraState
+local DOING, HURT = 0x270, 0x320                -- PlayerBaseContext: State and DamageType
+local EQUIPMENT, WEAPON, TARGET, THINKS = 0x68, 0x74, 0x80, 0xC4       -- WeaponHoldStanceAdjusterUnit
+do
+    local k = json.load_file(framing.FILE)
+    if k and k.version == framing.VERSION and k.trying then
+        framing.off = true
+        log.info("@The arms of player 2 do not follow its camera this time: the game closed just after trying it.")
+        json.dump_file(framing.FILE, { version = framing.VERSION })
+    end
+end
+local function trying(what)                     -- if the game closes by itself soon after something new, it is left out the next time
+    if framing.tried[what] then return end
+    framing.tried[what], framing.began = true, C.n
+    json.dump_file(framing.FILE, { version = framing.VERSION, trying = true })
+    log.info("camera 2 like the one of the game: " .. what)
+end
+local function axes(x, y, z, w)                 -- of a camera: to its right, up and back
+    return 1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y),
+        2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x),
+        2 * (x * z + w * y), 2 * (y * z - w * x), 1 - 2 * (x * x + y * y)
+end
+local function half(fov) return math.deg(2 * math.atan(math.tan(math.rad(fov) / 2) / 2)) end       -- half of the picture sees half as much, at the same size
+framing.half = half
+local function main()                           -- the camera of the game, the one that follows player 1 and the list it is in
+    local s = single("chainsaw.CameraSystem")
+    local c = s and s:call("get_MainCameraController")
+    local l = c and node(c, LIST)
+    local f = l and l:read_dword(COUNT) > 0 and node(l, FIRST)
+    return c, f and f:get_type_definition():get_full_name() == "chainsaw.PlayerCameraController" and f or nil, l
+end
+
+---- lending
+function framing.lend()                         -- player 2, if it was given
+    local p = C.p2
+    if framing.off or not p or not framing.fresh or C.n - framing.fresh > 1 then return end
+    if framing.users == 0 then
+        if p:read_qword(CAMERA) ~= 0 then return end
+        p:write_qword(CAMERA, framing.me)
+    end
+    framing.users, framing.lent = framing.users + 1, framing.lent + 1
+    return p
+end
+function framing.back(p)
+    framing.users = max(0, framing.users - 1)
+    if framing.users == 0 and p:read_qword(CAMERA) == framing.me then p:write_qword(CAMERA, 0) end
+end
+-- The game reads that camera from memory, so what it reads is written in some of our own: a copy of the camera of player 1
+-- in which the place, the direction and the lens are the ones of camera 2. Every frame, once camera 2 is in its place.
+function framing.stand(q, one)                  -- q: how camera 2 is turned, one: camera 1
+    if framing.users > 0 then                   -- nobody is asking now: one of the hooks was left without its turn
+        framing.users, framing.left = 0, (framing.left or 0) + 1
+        if C.p2 and C.p2:read_qword(CAMERA) == framing.me then C.p2:write_qword(CAMERA, 0) end
+    end
+    if framing.off or not C.p2 or not C.eye then framing.fresh = nil return end
+    local c, _, l = main()
+    if not c or not l then framing.fresh = nil return end
+    local s = framing.room
+    if not s then
+        local now = node(c, STATUS)
+        if not now then return end
+        trying("lent to its arms and head")
+        framing.status = hold(now:call("Clone"))
+        s = sdk.create_managed_string(("."):rep(500)):add_ref()        -- a text that nobody reads: a thousand bytes
+        framing.room, framing.me = s, addr(s) + 0x2F & ~0xF
+    end
+    local get, put, k = s.read_qword, s.write_qword, framing.me - addr(s)
+    for i = 0, SIZE - 8, 8 do put(s, k + i, get(c, i)) end
+    s:write_dword(k + HELD, 0x10000)            -- the game counts who uses each object: this one is never let go
+    local n, m = min(16, l:read_dword(COUNT)), k + SIZE + 0x10
+    for i = 0, 0x18, 8 do put(s, m + i, get(l, i)) end
+    s:write_dword(m + HELD, 0x10000) s:write_dword(m + COUNT, n)
+    for i = 0, n - 1 do put(s, m + FIRST + i * 8, 0) end       -- with nothing here it takes the point below
+    local o, e, f = framing.status, C.eye, C.fwd
+    local rx, ry, rz, ux, uy, uz, bx, by, bz = axes(q.x, q.y, q.z, q.w)
+    for i, v in ipairs({ e.x, e.y, e.z, false, q.x, q.y, q.z, q.w, false, false, false, false, cam.fov or 40, false, false, false, rx, ry, rz, false, ux, uy, uz, false, bx, by, bz }) do
+        if v then o:write_float(0xC + i * 4, v) end                    -- CameraStatus: place, rotation, field of view and the three axes
+    end
+    put(s, k + OBJECT, addr(cam.go)) put(s, k + LIST, addr(s) + m) put(s, k + STATUS, addr(o)) put(s, k + LENS, addr(cam.c))
+    for i, v in ipairs({ e.x + f.x * C.back, e.y + f.y * C.back, e.z + f.z * C.back }) do s:write_float(k + WHERE + i * 4 - 4, v) end     -- beside its shoulder: from there the game measures
+    for i, v in ipairs({ q.x, q.y, q.z, q.w }) do s:write_float(k + TURN + i * 4 - 4, v) end
+    if one then cam.c:write_float(GAZE, one:read_float(GAZE)) end
+    framing.fresh = C.n
+end
+-- The arms: every frame the game looks at what is under the crosshair, and when.
+local UNIT_HEAD = 0x60                          -- WeaponHoldStanceAdjusterUnit.HeadUpdater
+sdk.hook(sdk.find_type_definition("chainsaw.WeaponHoldStanceAdjusterUnit"):get_method("preupdate"), function(args)
+    local st = thread.get_hook_storage()
+    st.lent = nil
+    if not C.head then return end
+    local a = sdk.to_managed_object(args[2])
+    local h = a and a:read_qword(UNIT_HEAD) or 0
+    local who = h == C.head and 2 or h == C.head1 and 1
+    if not who then return end
+    local u = framing.units[who] or {}
+    framing.units[who], u.a, u.n = u, a:get_address(), C.n
+    if who == 2 then st.lent = framing.lend() end
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if st.lent then framing.back(st.lent) st.lent = nil end
+    return ret
+end)
+
+---- where it goes and how much it sees
+local function situation()                      -- what player 2 is doing, as the game sorts it for its camera; nothing if it is one of the moments in which ours stays as it was
+    local s = C.p2:read_qword(DOING)
+    if s & 0xC020 ~= 0 or s >> 44 & 1 ~= 0 or C.p2:read_dword(HURT) ~= 0 then return end       -- falling, climbing, jumping, dying, hurt
+    if s & 0x18 ~= 0 then return JOG end
+    if s & 0x300000 ~= 0 then return SPRINT end
+    if s & 0x100 ~= 0 then
+        local h = C.p2:call("get_HeadUpdater")
+        if h and h:call("get_IsEquipGrenade") == true then return GRENADE end
+        return C.p2:call("get_IsHoldVariation") == true and VARIED or HOLD
+    end
+    if s >> 59 & 1 ~= 0 then return CROUCH end
+    return s >> 60 & 1                          -- 1 with enemies around, 0 without
+end
+local function text(state, weapon) return string.format("situation %d, weapon %d", state, weapon) end
+local function line(...)
+    if framing.lines >= 60 then return end
+    framing.lines = framing.lines + 1
+    log.info(string.format(...))
+end
+local function numbers(state, weapon)           -- the ones the game has for that, or nothing
+    local key = state << 32 | weapon & 0xFFFFFFFF
+    local k = framing.known[key]
+    if k and C.n - k.n < 300 then return k.o and k or nil end
+    local known, c, f = k ~= nil, main()
+    if not f and k and k.o then k.n = C.n return k end         -- the game looks through another camera for a while: what it said is still good
+    k = { n = C.n }
+    framing.known[key] = k
+    if not f then return end
+    if not framing.ask then
+        framing.ask = sdk.create_instance("chainsaw.PlayerCameraStateParam"):add_ref()
+        framing.ask:call(".ctor()")
+    end
+    framing.ask:write_dword(0x10, state) framing.ask:write_dword(0x14, weapon & 0xFFFFFFFF)
+    local t = f:call("createTransitionParam(chainsaw.PlayerCameraStateParam)", framing.ask)
+    local p, body = t and t:call("get_Param"), C.p2:call("get_BodyGameObject")
+    if not p or not body then return end
+    local o = sdk.create_instance("chainsaw.CameraPositionParam"):add_ref()
+    o:call(".ctor(via.GameObject, chainsaw.PlayerCameraParam)", body, p)
+    k.o, k.p, k.name = o, hold(p), text(state, weapon)
+    k.fov = p:read_float(FOV) * (c:call("get_FovRate") or 1)   -- the option of the game
+    local low, long = p:read_float(LIMITS), p:read_float(LIMITS + 4)
+    if low < -20 and low > -90 and low + long > 20 and low + long < 90 then k.low, k.high = math.rad(low), math.rad(low + long) end
+    k.new = not known
+    return k
+end
+local function seen(a, q, e, t)                 -- how a camera is placed around a point: to its right, up and back, and how high it looks past it
+    local rx, ry, rz, ux, uy, uz, bx, by, bz = axes(q.x, q.y, q.z, q.w)
+    local x, y, z = e.x - a.x, e.y - a.y, e.z - a.z
+    return x * rx + y * ry + z * rz, x * ux + y * uy + z * uz, x * bx + y * by + z * bz, t and t.y - a.y
+end
+function framing.place(p, q)                    -- p where player 2 stands, q the rotation of camera 2: from which height, the way from there and the field of view
+    if framing.off or not C.p2 or not C.gear or (C.body or 0) == 0 then return end
+    trying(C.aim and "its place while aiming" or "its place")
+    local v = framing.v
+    if not v or v.body ~= C.body then v = { body = C.body, state = NORMAL } framing.v, framing.known = v, {} end
+    local state = situation() or v.state
+    if state == HOLD or state == VARIED or state == GRENADE then v.held = C.n end
+    if C.aim and v.held and C.n - v.held < 12 and v.state ~= state and (state == NORMAL or state == 1) then state = v.state end      -- between two motions the game forgets for a moment that it aims
+    v.state = state
+    local g = sdk.to_managed_object(sdk.to_ptr(C.gear))
+    local weapon = g and g:call("get_EquipWeaponID") or -1
+    local k = numbers(v.state, weapon)
+    if not k then framing.missing = (framing.missing or 0) + 1 return end
+    local j = k.o:call("get_Joint")
+    local a = j and j:call("get_Position") or p
+    local e, t = k.o:call("getCameraPosition(via.Quaternion)", q), k.o:call("getTargetPosition(via.Quaternion)", q)
+    local side, up, back, high = seen(a, q, e, t)
+    if k.new then
+        k.new = nil
+        line("camera of player 2, %s: %s, %.2f to the right, %.2f up, %.2f behind, %.1f degrees, from %.2f above the floor", k.name, tostring(k.p:call("get_JointName")), side, up, back, k.fov, a.y - p.y)
+    end
+    if not (back > 0.15 and back < 5 and abs(side) < 1.5 and abs(up) < 1.5 and t.y - p.y > 0.3 and t.y - p.y < 2.8 and k.fov > 12 and k.fov < 120) then
+        log.info("camera of player 2, " .. k.name .. ": those numbers make no sense, ours are used")
+        k.o = nil
+        return
+    end
+    framing.used[v.state] = (framing.used[v.state] or 0) + 1
+    local x, y, z = a.x - p.x, a.y - p.y, a.z - p.z
+    if not v.x then v.x, v.y, v.z, v.high, v.ds, v.du, v.db, v.df = x, y, z, high, 0, 0, 0, 0
+    elseif v.k ~= k then v.ds, v.du, v.db, v.df = v.side - side, v.up - up, v.back - back, v.fov - k.fov end     -- it leaves from where it is
+    v.k = k
+    v.ds, v.du, v.db, v.df = v.ds * 0.82, v.du * 0.82, v.db * 0.82, v.df * 0.82
+    v.x, v.y, v.z, v.high = v.x + (x - v.x) * 0.2, v.y + (y - v.y) * 0.12, v.z + (z - v.z) * 0.2, v.high + (high - v.high) * 0.18      -- the steps of the character are felt less
+    v.side, v.up, v.back, v.fov = side + v.ds, up + v.du, back + v.db, k.fov + v.df
+    if k.low and (v.state == HOLD or v.state == VARIED) then C.reach.down, C.reach.up, C.reach.n = -k.low, k.high, 1000 end
+    local rx, ry, rz, ux, uy, uz, bx, by, bz = axes(q.x, q.y, q.z, q.w)
+    local w = framing.way or {}
+    framing.way = w
+    w.y = p.y + v.y + v.high
+    w.ox, w.oy, w.oz = v.x + rx * v.side + ux * v.up + bx * v.back, ry * v.side + uy * v.up + by * v.back - v.high, v.z + rz * v.side + uz * v.up + bz * v.back
+    w.fov, w.back = v.fov, v.back
+    return w
+end
+
+---- for the report
+-- What says if the animations match the crosshair: the angle between where the gun points and what is under the crosshair,
+-- for both players, after holding it still for a moment.
+local function pointing(who, state)
+    local u, shot = framing.units[who], who == 1 and C.fired1 or who == 2 and C.fired2
+    if not u or C.n - u.n > 1 or (framing.told[who] or 0) >= 12 then return end
+    local o, m = sdk.to_managed_object(sdk.to_ptr(u.a)), framing.steady[who]
+    local id = o and o:read_dword(WEAPON)
+    if not m or not id or m.id ~= id or state ~= HOLD and state ~= VARIED or shot and C.n - shot < 50 then framing.steady[who] = { id = id, n = C.n } return end
+    if m.done or C.n - m.n < 60 then return end
+    m.done = true
+    local g = node(o, EQUIPMENT)
+    local w = g and g:call("getWeapon(chainsaw.WeaponID)", id)
+    if not w or not w:get_type_definition():is_a("chainsaw.Gun") or w:call("get_Valid") ~= true then return end
+    local a, r = w:call("getMuzzleJointPosition"), w:call("getMuzzleJointRotation")
+    local x, y, z = o:read_float(TARGET) - a.x, o:read_float(TARGET + 4) - a.y, o:read_float(TARGET + 8) - a.z
+    local far = sqrt(x * x + y * y + z * z)
+    if far < 0.05 then return end
+    local _, _, _, _, _, _, zx, zy, zz = axes(r.x, r.y, r.z, r.w)
+    local yaw, pitch = C.kick.angles(zx, zy, zz)
+    local yaw2, pitch2 = C.kick.angles(x / far, y / far, z / far)
+    local side, up = math.deg((yaw2 - yaw + pi) % (2 * pi) - pi), math.deg(pitch - pitch2)
+    framing.told[who] = (framing.told[who] or 0) + 1
+    log.info(string.format("aim of player %d, weapon %d: the gun points %.1f degrees to the %s and %.1f %s from what is under the crosshair, %.1f m away; its arms are set for %.1f m", who, id,
+        abs(side), side < 0 and "left" or "right", abs(up), up < 0 and "down" or "up", far, o:read_float(THINKS)))
+end
+function framing.measure(mt, lens)              -- camera 1 and its transform
+    if framing.off then return end
+    if framing.began and C.n - framing.began > 600 then
+        framing.began = nil
+        json.dump_file(framing.FILE, { version = framing.VERSION })
+        log.info("camera 2 like the one of the game: ten seconds without trouble")
+    end
+    if C.p2 and framing.v then pointing(2, framing.v.state) end
+    if C.n % 6 ~= 0 or not mt or framing.lines >= 60 and (framing.told[1] or 0) >= 12 then return end
+    local _, f = main()
+    local s, i = f and node(f, STATE), f and node(f, PARAM)
+    local o = i and node(i, NEXT_INFO)
+    if not s or not o then return end
+    local state, weapon = s:read_dword(0x10), s:read_dword(0x14)
+    pointing(1, state)
+    local key, one = state << 32 | weapon, framing.one or { said = {} }
+    framing.one = one
+    if one.key ~= key then one.key, one.n = key, C.n return end
+    if one.said[key] or C.n - one.n < 60 then return end
+    one.said[key] = true
+    local j, q, e, p = o:call("get_Joint"), mt:call("get_Rotation"), mt:call("get_Position"), o:call("get_Param")
+    local a = j and j:call("get_Position")
+    if not a or not p then return end
+    local side, up, back = seen(a, q, o:call("getCameraPosition(via.Quaternion)", q))
+    local side2, up2, back2 = seen(a, q, e)
+    line("camera of player 1, %s: %s, %.2f to the right, %.2f up, %.2f behind, %.1f degrees, %.1f in its half; really at %.2f, %.2f and %.2f, %.1f degrees", text(state, weapon >= 0x80000000 and -1 or weapon),
+        tostring(p:call("get_JointName")), side, up, back, p:read_float(FOV), half(p:read_float(FOV)), side2, up2, back2, lens and lens:call("get_FOV") or 0)
+end
+function framing.report()
+    if framing.off then return "left out this time" end
+    local out = {}
+    for k, n in pairs(framing.used) do out[#out + 1] = k .. " x" .. n end
+    table.sort(out)
+    return string.format("lent %d times, left there %d; situations %s; without numbers %d; range %.0f down and %.0f up", framing.lent, framing.left or 0, table.concat(out, ", "), framing.missing or 0, math.deg(C.reach.down), math.deg(C.reach.up))
+end
+end)()
+
 local function aim_camera()
     if not cam.on then return end
     local who = C.p2 or C.p1
     if not who then return end
-    local mgo = main_camera()
+    local mgo, mcam = main_camera()
     local mt = mgo and mgo:call("get_Transform")
     if not C.yaw then                           -- start looking where player 1 looks; cameras look along their -Z axis
         if not mt then return end
@@ -2410,11 +2700,19 @@ local function aim_camera()
     C.kick.ready()
     local qx, qy, qz, qw = C.kick.view()        -- it turns before it finds its place, as the one of the game: a kick moves both
     local fx, fy, fz = C.kick.ahead(qx, qy, qz, qw)
-    local rx, ry, rz, side = 1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy + qw * qz), 2 * (qx * qz - qw * qy), 0.42
     -- from the head to where the camera would be; it stops short of walls and of player 1
-    local hy = p.y + 1.5 * cast.fit.tall
-    local ox, oy, oz = rx * side - fx * C.dist, ry * side - fy * C.dist, rz * side - fz * C.dist
-    local full = sqrt(ox * ox + oy * oy + oz * oz)
+    local hy, ox, oy, oz
+    local w = try("numbers of the camera", C.framing.place, p, Quaternion.new(qw, qx, qy, qz))
+    if w then
+        hy, ox, oy, oz, C.dist = w.y, w.ox, w.oy, w.oz, w.back
+        cam.fov = C.framing.half(w.fov)
+    else
+        local rx, ry, rz, side = 1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy + qw * qz), 2 * (qx * qz - qw * qy), 0.42
+        hy = p.y + 1.5 * cast.fit.tall
+        ox, oy, oz = rx * side - fx * C.dist, ry * side - fy * C.dist, rz * side - fz * C.dist
+        cam.fov = cam.usual or cam.fov
+    end
+    local full = max(0.1, sqrt(ox * ox + oy * oy + oz * oz))
     local free = 1
     if C.p2 then
         local d = try("camera 2 and walls", wall, p.x, hy, p.z, p.x + ox * 1.12, hy + oy * 1.12, p.z + oz * 1.12)
@@ -2425,7 +2723,7 @@ local function aim_camera()
     end
     local was = C.free or 1
     C.free = free < was and free or was + (free - was) * 0.12       -- closes in at once, moves back slowly
-    C.back = C.dist * C.free
+    C.back = C.dist * C.free                    -- to be beside player 2, along the line of sight
     local at, turn = Vector3f.new(p.x + ox * C.free, hy + oy * C.free, p.z + oz * C.free), Quaternion.new(qw, qx, qy, qz)
     if try("shake", C.kick.shake, at, turn, cam.c) == false then at, turn = Vector3f.new(p.x + ox * C.free, hy + oy * C.free, p.z + oz * C.free), Quaternion.new(qw, qx, qy, qz) end
     fx, fy, fz = C.kick.ahead(turn.x, turn.y, turn.z, turn.w)
@@ -2436,6 +2734,8 @@ local function aim_camera()
     local z = mt and mt:call("get_AxisZ")
     C.kick.measure(z and select(2, C.kick.angles(-z.x, -z.y, -z.z)), C.see_pitch)
     if cam.fov then cam.c:call("set_FOV", cam.fov) end
+    try("camera lent to player 2", C.framing.stand, turn, mcam)
+    try("aim of both", C.framing.measure, mt, mcam)
 end
 
 ---------------------------------------------------------------- doors for player 2
@@ -7687,7 +7987,7 @@ C.board = coop_menu({
             kept("friendly", { en = "Friendly fire", es = "Fuego amigo" }, { en = "The shots and blows of one player also hurt the other one.", es = "Los disparos y golpes de un jugador también lastiman al otro." }, { values = "switch" }) },
         { title = { en = "PLAYER 2", es = "JUGADOR 2" },
             { label = { en = "Look", es = "Aspecto" }, get = function() return cast.name or "" end, set = function(v) cast.pick(v ~= "" and v or nil) end, values = looks,
-                help = { en = "Experimental. Only characters that are loaded in this part of the game. It changes when this menu closes.", es = "Experimental. Solo los personajes cargados en esta parte del juego. Cambia al cerrar este menú." },
+                help = { en = "Only characters that are loaded in this part of the game. It changes when this menu closes.", es = "Solo los personajes cargados en esta parte del juego. Cambia al cerrar este menú." },
                 enabled = function() return #cast.list > 0 or cast.name ~= nil, { en = "No other character is loaded in this part of the game.", es = "En esta parte del juego no hay otro personaje cargado." } end },
             kept("endless", { en = "Infinite ammo", es = "Balas infinitas" }, { en = "Whose weapons are always loaded.", es = "De quién son las armas que están siempre cargadas." },
                 { values = { { 0, { en = "Off", es = "No" } }, { 1, { en = "Player 2", es = "Jugador 2" } }, { 2, { en = "Both", es = "Los dos" } } } }),
@@ -7768,6 +8068,7 @@ local function report()
     log.info(string.format("items: player 2 took %d, %d more for player 1, %d out of sight", loot.taken, loot.shared, use.behind or 0))
     log.info("controller of player 2: " .. C.feel.report())
     log.info("camera 2 and the weapons: " .. C.kick.report())
+    log.info("camera 2 like the one of the game: " .. C.framing.report())
     log.info(string.format("melee: offered to player 2 %d times, asked %d, behind a wall %d", melee.offers, melee.asks, melee.walls or 0))
     log.info(string.format("camera 2: %.2f of the way back, stopped %d times; interfaces followed %d, corrected %d times", C.free or 1, C.walls or 0, #hud.order, hud.fixed or 0))
     log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s; %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,

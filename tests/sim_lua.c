@@ -29,7 +29,7 @@ static uint64_t ctx[64], frame[16], mapped;
 static uint8_t *types_at;
 static void w64(uint64_t a, uint64_t v) { memcpy((void *)(uintptr_t)a, &v, 8); }
 static uint64_t A(const void *p) { return (uint64_t)(uintptr_t)p; }
-static uint64_t obj(uint32_t type, size_t n) { uint64_t *vt = calloc(4, 8), *o = calloc(1, n); vt[1] = A(types_at) + type * 0x48ull; o[0] = A(vt + 1); o[1] = 1; return A(o); }
+static uint64_t obj(uint32_t type, size_t n) { uint64_t *vt = (uint64_t *)calloc(6, 8) + 2, *o = calloc(1, n); vt[1] = A(types_at) + type * 0x48ull; o[0] = A(vt + 1); o[1] = 1; return A(o); }
 static uint32_t *hp;
 static int *cm_count;
 static uint64_t cond_slot, cond, hpc2, the_go, plist, cmgr;
@@ -557,6 +557,43 @@ static void f_shortcuts(void *c, uint64_t x, uint64_t p) {     /* the panel of t
     (void)c; (void)x; if (*(uint64_t *)(uintptr_t)(guim + 0x70) == first_table) { puts("WRONG TABLE FOR THE D-PAD"); bad++; }
     printf("the panel of the D-pad is asked for, case %s, direction %d, square %d, kind %d, to register %d\n", *(uint64_t *)(uintptr_t)(p + 0x10) ? "there" : "MISSING", *(int *)(uintptr_t)(p + 0x18), *(int *)(uintptr_t)(p + 0x1C), *(int *)(uintptr_t)(p + 0x20), *(int *)(uintptr_t)(p + 0x24));
 }
+/* the arms and the head of player 2 ask for a camera, which it does not have: the real code, with the one the script lends */
+static uint64_t mainc; static float ray[2][3], beside[3], along[3]; static int rays, tips, heads;
+static uint64_t f_aimray(void *c, uint64_t x, uint64_t i, const float *a, const float *b) { (void)c; (void)x; (void)i; memcpy(ray[0], a, 12); memcpy(ray[1], b, 12); rays++; return 0; }
+static uint64_t f_tip(void *c, uint64_t unit) {
+    uint64_t me = *(uint64_t *)(uintptr_t)(shared(T_P2) + 0x190);
+    if (me) {
+        float *q = (float *)(uintptr_t)(*(uint64_t *)(uintptr_t)(me + 0xD8) + 0x20); memcpy(beside, (void *)(uintptr_t)(me + 0xF0), 12);
+        along[0] = -2 * (q[0] * q[2] + q[3] * q[1]); along[1] = -2 * (q[1] * q[2] - q[3] * q[0]); along[2] = 2 * (q[0] * q[0] + q[1] * q[1]) - 1; tips++;
+    }
+    ((void (*)(void *, uint64_t))(void *)(g + 0x212e1e0))(c, unit); return 0;
+}
+static uint64_t f_lookat(void *c, uint64_t x, uint64_t q) { (void)c; (void)x; if (*(uint32_t *)(uintptr_t)(q + 0x30) == 4) heads++; return 0; }
+static uint64_t f_clone(void *c, uint64_t s) { (void)c; uint64_t o = obj(T_CSTAT, 0x190); memcpy((void *)(uintptr_t)(o + 0x10), (void *)(uintptr_t)(s + 0x10), 0x180); return o; }
+static uint64_t f_less(void) { return 0xFFFFFFFF; }
+static void aims(uint64_t head) {
+    static uint64_t unit, eyes; static int n; uint64_t one = 1ull << 32 | 1, p2 = shared(T_P2);
+    if (!unit) {
+        static uint64_t vt[0x100]; for (int i = 0; i < 0x100; i++) vt[i] = A(f_less);
+        w64(*(uint64_t *)(uintptr_t)head - 0x10, A(vt)); w64(head + 0x10, the_go); w64(head + 0xA4, one); w64(head + 0x50, p2);
+        w64(A(g) + 0x10f191f8, A(types_at) + T_P2 * 0x48ull); w64(A(g) + 0x10f19208, A(types_at) + T_HEAD * 0x48ull); w64(A(g) + 0x10f1a588, A(types_at) + T_PCAM * 0x48ull); w64(A(g) + 0x10f68da8, A(types_at));
+        uint64_t all = obj(T_ARR, 0x60), far = obj(T_ARG, 0x40), book = obj(T_ARG, 0x100);
+        w64(all + 0x18, 5ull << 32); w64(all + 0x20, obj(T_PCAM, 0x600)); w64(mainc + 0x10, the_go); w64(mainc + 0x98, all); w64(mainc + 0xD8, obj(T_CSTAT, 0x190)); w64(mainc + 0xE0, eye);
+        unit = obj(T_STANCE, 0x200); *(uint32_t *)(uintptr_t)(unit + 0x1C) = 1; w64(unit + 0x60, head); w64(unit + 0x90, obj(T_ARG, 0x80)); w64(unit + 0xB8, far);
+        ((float *)(uintptr_t)(far + 0x10))[0] = 4; ((float *)(uintptr_t)(far + 0x10))[1] = 26;
+        eyes = obj(T_LOOK, 0x200); w64(eyes + 0x88, head); w64(eyes + 0x90, obj(T_ARG, 0x80)); w64(eyes + 0x68, book); w64(book + 0x80, obj(T_TABLE, 0x80));
+    }
+    int was = rays, had = tips, saw = heads;
+    ((void (*)(void *, uint64_t, float))(void *)(g + 0x212aa20))(ctx, unit, 0.016f);
+    ((void (*)(void *, uint64_t))(void *)(g + 0x40a48c0))(ctx, eyes);
+    if (*(uint64_t *)(uintptr_t)(p2 + 0x190)) { puts("WRONG: A CAMERA WAS LEFT TO PLAYER 2"); bad++; }
+    if (rays != was + 2) { puts("WRONG: THE ARMS DID NOT LOOK"); bad++; }
+    if (tips == had) return;                    /* the first frame, before there is anything to lend */
+    for (int i = 0; i < 3; i++) if (__builtin_fabsf(ray[0][i] - beside[i]) > 1e-3f || __builtin_fabsf(ray[1][i] - ray[0][i] - 30 * along[i]) > 1e-2f) {
+        static int m; if (m++ < 3) printf("WRONG: THE ARMS LOOK ELSEWHERE: from %f, wanted %f, towards %f, wanted %f\n", ray[0][i], beside[i], (ray[1][i] - ray[0][i]) / 30, along[i]); bad++; }
+    if (heads != saw + 1) { puts("WRONG: THE HEAD DID NOT LOOK"); bad++; }
+    if (++n == 100) printf("the arms of player 2 measure from %.2f %.2f %.2f towards %.3f %.3f %.3f, as its camera; its head looks there too\n", ray[0][0], ray[0][1], ray[0][2], along[0], along[1], along[2]);
+}
 static void enemies(uint64_t head) {
     static uint64_t info, foe, dead; static int step, wait; if (!step && !strcmp(mode, "fatal")) step = 5; if (!step && !strcmp(mode, "mortal")) step = 8; if (!step && !strcmp(mode, "sawn")) step = 12; if (casting()) { static int n; if (n++ == 100) { ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x874910))(ctx, cmgr, obj(T_SAVED, 0x40)); ((void (*)(void *, uint64_t, uint64_t))(void *)(g + 0x2111ba0))(ctx, cmgr, obj(T_LOADED, 0x40)); } return; } if (!step && !strcmp(mode, "first")) step = 20;
     if (arming()) { arms(); return; }
@@ -572,6 +609,7 @@ static void enemies(uint64_t head) {
         return;
     }
     if (!strcmp(mode, "feel")) { feel(); return; }
+    if (!strcmp(mode, "aim")) { aims(head); return; }
     if (!strcmp(mode, "melee")) { kick(head); pick(); return; }
     if (!strcmp(mode, "grab")) { if (calls > 2420) grabbed(head); return; }
     int *h = (int *)(uintptr_t)(hpp2 + 0x10); uint8_t *flags = (uint8_t *)(uintptr_t)(hpp2 + 0x18);
@@ -643,6 +681,8 @@ static void redirect(uint8_t *mt) {
     int32_t zero = (int32_t)((int64_t)(stub - g) - (int64_t)ENC_BASE); stub += 16;
     for (char *r = getenv("REAL"); r && *r; r = strchr(r, ',') ? strchr(r, ',') + 1 : "") { uint64_t a = strtoull(r, NULL, 16); keep[a] = 1; spare(real, a, 5); }
     keep[UPDATE_AT] = 1;
+    static const uint32_t aim[] = {0x212aa20, 0x212e1e0, 0x27dea00, 0x6aea180};       /* the arms of a player, from the camera to the ray */
+    for (unsigned i = 0; i < sizeof aim / sizeof *aim; i++) keep[aim[i]] = 1;
     for (uint32_t i = 0; i < N_METH; i++) {
         int32_t e; memcpy(&e, mt + i * 12ull + 8, 4);
         if (!e) continue;
@@ -665,6 +705,7 @@ static void redirect(uint8_t *mt) {
         if (k == 'a') { x = obj(T_ARR, 0x40); w64(x + 0x10, A(types_at) + v * 0x48ull); w64(x + 0x18, 1ull << 32); w64(x + 0x20, obj(v, 0x1000)); }   /* one-element list */
         if (k == 'a' && v == T_FICON) panel_icon = *(uint64_t *)(uintptr_t)(x + 0x20);
         if (k == 'o' && v == T_CAMERA) eye = x;
+        if (k == 'o' && v == T_MAINC) mainc = x;
         if (k == 'o' && v == T_GUIM) { guim = x; if (!strcmp(mode, "twin")) w64(x + 0x70, first_table = obj(T_TABLE, 0x80)); }
         if (k == 'o' && v == T_RECOIL) { float *r = (float *)(uintptr_t)(x + 0x18); r[0] = -1; r[1] = 2; r[2] = 3; r[3] = 1; r[6] = 0.4f; r[7] = 0.1f; }
         if (k == 'o' && v == T_COLOR) w64(x + 0x18, obj(v, 0x100));
@@ -676,7 +717,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof, f_clone}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
@@ -689,7 +730,7 @@ static void redirect(uint8_t *mt) {
     }
     w64(A(g) + 0xc70f938, A(memcpy));                        /* the game's import, used by the wrappers that return a structure */
     if (the_go) {                                            /* the ones the script hooks and that need more of the game than there is here */
-        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x7e45680, f_output}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}, {0x3aa91b0, f_nothing}, {0x1e1a510, f_shortcuts}, {0x64f53d0, f_fired}, {0x4e9ebc0, f_shakeasked}, {0x3c1b490, f_nothing}, {0x2d19b50, f_nothing}};
+        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x7e45680, f_output}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}, {0x3aa91b0, f_nothing}, {0x1e1a510, f_shortcuts}, {0x64f53d0, f_fired}, {0x4e9ebc0, f_shakeasked}, {0x3c1b490, f_nothing}, {0x2d19b50, f_nothing}, {0x212b330, f_tip}, {0x27c1600, f_aimray}, {0x61745a0, f_lookat}};
         for (unsigned i = 0; i < sizeof own / sizeof *own; i++) {
             uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
             memcpy(code + 10, &own[i].to, 8); memcpy(g + own[i].at, code, sizeof code);
