@@ -46,7 +46,7 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 - **Join and leave at any moment** with the second controller
 - **A full second player:** walk, run, aim, shoot with recoil, reload, kick, finish enemies on the ground, open and burst doors, pick things up
 - **Their own attaché case**, with the models, plates and panels of the original, on their half of the screen and without stopping the game: move, turn, sort, equip, combine, craft, put parts on, set the D-pad. It stays as they left it after a scene and in each save
-- **Their own interface**, made of the game's own elements: health, ammunition, D-pad, icons of doors and items, reticle
+- **Their own interface**, made of the game's own elements: health, ammunition, D-pad, icons of doors and items, the preview of what is at hand, reticle
 - **DualSense of player 2:** adaptive triggers, vibration and speaker for what player 2 does, and only that, and the light with their health
 - **Down, not dead:** a player without health falls and the other one lifts them. The game ends when both are down
 - **Co-op menu** in the game: damage, infinite ammo, looks, camera speed and more. In English and Spanish, following the language of the game
@@ -88,6 +88,7 @@ The list behind this table, with the checks that watch over each thing before a 
 | Case of player 2: using herbs, parts of guns, laser sight, discarding | New in 0.1.0-alpha, not yet tested on console |
 | Weapons with the D-pad, each player their own | Works on console |
 | Health, ammunition, D-pad panel and icons of player 2, with its own numbers | Works on console |
+| Picture, name and amount of the item that player 2 has at hand | New in 0.1.0-alpha, not yet tested on console |
 | Shots of player 2 as loud as the ones of player 1 | Works on console |
 | Vibration for player 2, and none of it on controller 1 | Works on console |
 | Light of controller 2 with the health of player 2 | Works on console |

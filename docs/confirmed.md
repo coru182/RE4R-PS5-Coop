@@ -75,5 +75,6 @@ These have tests too, but nobody has told how they go in the real game.
 | Throwing things away | case: it asks before throwing something away |
 | Player 1 hurting player 2, if they choose to | leave: unless they choose to |
 | The right stick does not move the camera while the case is open | case: both sticks do nothing here |
-| The speaker of controller 2 | sound: then the shots of each one come out of its own controller; coop: the speaker of controller 2 is on: listener 3, device 1001, number 77 |
+| The picture and the name of what player 2 has at hand, on its half | preview: it is on the half of player 2; preview: over the item, as its camera sees it; preview: each player beside a different one: each half with its own; preview: a door has a button and no preview |
+| The speaker of controller 2 | sound: then the shots of each one come out of its own controller; sound: then it is, once: the listener that the game keeps for its user; coop: the speaker of controller 2 is on: listener 3, device 1001, number 77 |
 | What player 2 keeps between one time and the next | coop: case of player 2 as it was: 0 taken out, 30 put in, 0 without room; keep: all right |

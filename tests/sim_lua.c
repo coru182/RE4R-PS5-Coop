@@ -539,15 +539,16 @@ static int shaken;
 static uint64_t f_shake(void) { shaken++; return 0; }
 static uint64_t f_sound(void *c, uint64_t b, uint64_t i) { (void)b; (void)i; ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, float, float))(void *)(g + 0x60b8b80))(c, vibs, 5, 1, 0, -1, -1); return 0; }
 static uint64_t f_nothing(void) { return 0; }
-/* where the sounds of the eight listeners come out: the third one is the speaker of the first controller, the last five are free */
+/* where the sounds of the eight listeners come out, as on a console: the first one is the sound of the television, the third one the
+ * speaker of the first controller, and the others have no use; those are kept for users 1, 2 and 3 and for nobody */
 static uint32_t *outputs; static int spoke;
 static void f_output(uint32_t *r, uint32_t n) {
-    if (r != outputs + n * 12 || n != 3 || r[4] != 1 || r[5] != 5 || r[6] != 0xABC) { printf("WRONG SPEAKER %u: user %u, kind %u, settings %x\n", n, r[4], r[5], r[6]); bad++; }
+    if (r != outputs + n * 12 || n != 3 || r[4] != 1 || r[5] != 5 || r[6] != 0x4f89faa7) { printf("WRONG SPEAKER %u: user %u, kind %u, settings %x\n", n, r[4], r[5], r[6]); bad++; }
     r[7] = 0x1001; r[8] = 0x77; spoke++;
 }
 static void places(void) {
     uint64_t d = A(calloc(1, 0x4000)); outputs = (uint32_t *)(uintptr_t)(d + 0xDC0);
-    for (uint32_t n = 0; n < 8; n++) { uint32_t *r = outputs + n * 12; r[3] = 1u << n; r[4] = n == 2 ? 0 : 4; r[5] = n == 2 ? 5 : 1; r[6] = n == 2 ? 0xABC : n > 2 ? 0xFFFFFFFF : 0; r[7] = n < 3 ? 0x1000 : 0; r[8] = n < 3 ? 100 + n : 0; }
+    for (uint32_t n = 0; n < 8; n++) { uint32_t *r = outputs + n * 12; r[3] = 1u << n; r[4] = n == 2 ? 0 : n > 2 && n < 6 ? n - 2 : 4; r[5] = n == 2 ? 5 : !n; r[6] = r[8] = n == 2 ? 0x4f89faa7 : n ? 0 : 0xe611314a; r[7] = r[9] = n == 2 ? 0x15ca4c1b : 0; }
     w64(A(g) + 0x10f1e4d8, d);
 }
 static int waves; static uint64_t f_wave(void) { waves++; return 0; }

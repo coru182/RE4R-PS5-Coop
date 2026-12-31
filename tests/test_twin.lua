@@ -71,7 +71,7 @@ local function controller(k)
 end
 local table1 = obj("table") table1.of = {} manager.m[0x70] = table1.a
 for _, k in ipairs { 93, 77, 103, 98, 80, 44, 21, 87, 100, 101, 35, 36, 37 } do table1.of[k] = controller(k) end
-table1.does = { get_Count = 10, ContainsKey = function(t, k) return t.of[k] ~= nil end, get_Item = function(t, k) return t.of[k] end, set_Item = function(t, k, c) t.of[k] = c end,
+table1.does = { get_Count = 10, ContainsKey = function(t, k) return t.of[k] ~= nil end, get_Item = function(t, k) return t.of[k] end, set_Item = function(t, k, c) t.of[k] = c end, Remove = function(t, k) t.of[k] = nil return true end,
     [".ctor"] = function(t, from) t.of = {} for k, c in pairs(from.of) do t.of[k] = c end end }
 local function panel(k) return mem[manager.m[0x70]].of[k].b end          -- where the game opens a panel: in the table that is in place
 local function gun(case) return case == case2.a and "two" or "one" end

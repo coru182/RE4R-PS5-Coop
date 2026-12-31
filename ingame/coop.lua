@@ -9,7 +9,7 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 10     -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 11     -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other.
 C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, friendly = false, auto = false }, {}
@@ -1462,8 +1462,10 @@ local function ask(at)                          -- nothing: not yet. A text: it 
     if at(2, KIND) ~= PAD or at(2, SET) == NOBODY then return "the game does not use the one of controller 1" end
     if at(2, NUMBER) == 0 then return end
     local free
-    for n = 7, 3, -1 do
-        if at(n, SET) == NOBODY then free = n elseif at(n, KIND) == PAD and at(n, USER) == mine then mouth.n = n return end
+    for n = 7, 3, -1 do                         -- the ones without use have no kind and no settings; the game keeps one of them for each of its users
+        if at(n, KIND) == PAD and at(n, USER) == mine and at(n, SET) ~= NOBODY then mouth.n = n return end
+        local idle = at(n, SET) == NOBODY or at(n, KIND) == 0 and at(n, SET) == 0
+        if idle and at(n, NUMBER) == 0 and not (free and at(free, USER) == mine) then free = n end
     end
     if not free then return "all of them are in use" end
     json.dump_file(mouth.FILE, { version = mouth.VERSION, trying = true })
@@ -4507,14 +4509,15 @@ end
 local twin = { list = {}, bodies = {}, controllers = {}, seen = {}, depth = 0, logged = 0, state = "off" }
 C.twin = twin
 twin.TABLE = 0x70                               -- GuiManager._GuiControllerTableList
-twin.KINDS = { 93, 77, 103, 98, 44, 64, 20, 101, 102, 100, 87, 80, 21, 35, 36, 37 }
-twin.NAMES = { [93] = "health", [77] = "ammunition", [103] = "knife", [98] = "weapon shortcuts", [44] = "icon", [64] = "item preview", [20] = "action guide", [101] = "large warning", [102] = "grapple warning",
+twin.KINDS = { 93, 77, 103, 98, 44, 63, 64, 20, 101, 102, 100, 87, 80, 21, 35, 36, 37 }
+twin.NAMES = { [93] = "health", [77] = "ammunition", [103] = "knife", [98] = "weapon shortcuts", [44] = "icon", [63] = "item preview", [64] = "item notice", [20] = "action guide", [101] = "large warning", [102] = "grapple warning",
     [100] = "small warning", [87] = "melee", [80] = "reticle", [21] = "log", [35] = "blood, low health", [36] = "blood, held", [37] = "blood, hit" }
+twin.SELDOM = { [35] = true, [36] = true, [37] = true, [63] = true }                          -- they come and go all the time: only the first times for the report
 twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x50, 0x8C
 twin.OPEN, twin.PLACE = 0x1E8, 0x20             -- FloatIconGuiBehavior._OpenParam, its WorldPos
 twin.CAMERA_OBJECT = 0x208                      -- StealthKillIconGuiBehavior._CameraGameObject
 twin.NEAR, twin.FAR = 0x20C, 0x208              -- ItemNoticeGuiBehavior._MinDistance, _MaxDistance
-twin.FILE, twin.VERSION = "re4coop_interface.json", 34
+twin.FILE, twin.VERSION = "re4coop_interface.json", 35
 twin.DICT = "System.Collections.Generic.Dictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>"
 do                                              -- if the game closed by itself while this was being set up, leave it out the next time
     local k = json.load_file(twin.FILE)
@@ -4770,7 +4773,7 @@ local function attend(t)                        -- finds the new panels and keep
             b.phase = phase
             if t.k == 80 and phase == 5 then twin.gone = (twin.gone or 0) + 1 end
             t.said = (t.said or 0) + 1
-            if t.k ~= 64 and (not twin.BLOOD[t.k] or t.said <= 8) then say(string.format("%s: phase %d, drawn %s", twin.NAMES[t.k], phase, tostring(go:call("get_DrawSelf")))) end
+            if t.k ~= 64 and (not twin.SELDOM[t.k] or t.said <= 8) then say(string.format("%s: phase %d, drawn %s", twin.NAMES[t.k], phase, tostring(go:call("get_DrawSelf")))) end
         end
         if phase == 2 and b.g:call("get_Ready") == true and not twin.seen[t.k] then twin.seen[t.k] = true say(twin.NAMES[t.k] .. " of the game in use for player 2") end
     end)
@@ -4885,6 +4888,8 @@ function twin.step()                            -- every frame, before the camer
             say(string.format("%s: set up %s, panels %s", twin.NAMES[key], tostring(t.c:read_byte(twin.READY) ~= 0), l and tostring(l:read_dword(0x18)) or "none"))
             if t.ready then twin.dict:call("set_Item(chainsaw.GuiType, chainsaw.GuiControllerBehavior)", key, t.c) end
         end
+        -- Without a preview of its own there is none, instead of one on the half of player 1: those who open it do not look at what they get back.
+        if not (twin.list[63] and twin.list[63].ready) then twin.dict:call("Remove(chainsaw.GuiType)", 63) end
         twin.state = "on"
         try("log", keep_log)
         twin.with("watching", watch, "chainsaw.gui.HudGuiObserver")
@@ -4924,7 +4929,7 @@ sdk.hook(sdk.find_type_definition("chainsaw.WeaponShortcut2GuiBehavior"):get_met
 end, nil)
 -- The blood around the screen: when health changes the game tells those who watch that player, from whichever thread did the
 -- damage, and some of them open their panel right there. It has to be the one on the half of the player it belongs to.
-twin.BLOOD, twin.WATCHED = { [35] = true, [36] = true, [37] = true }, 0x18      -- the kinds; HudGuiObserver.WorkBase._PlayerBaseContext
+twin.WATCHED = 0x18                             -- HudGuiObserver.WorkBase._PlayerBaseContext
 for _, x in ipairs({ { "DangerGuiWork", 35, "onChangeHitPoint()" }, { "DangerGuiWork", 35, "onChangeHitPointVital(chainsaw.character.Vital)" }, { "DamageHudWork", 37, "onChangeHitPoint()" },
     { "VitalGuiWork", 93, "onChangeHitPointVital(chainsaw.character.Vital)" } }) do
     local vital = x[3]:find("Vital", 1, true) ~= nil
@@ -5183,6 +5188,17 @@ around("chainsaw.FloatIconGuiBehavior", function(b, st)
 end, function(b, st)
     if st.o then st.o:write_float(twin.PLACE, st.x) st.o:write_float(twin.PLACE + 4, st.y) st.o:write_float(twin.PLACE + 8, st.z) st.o = nil end
 end)
+-- The picture, the name and the number of an item, beside its button. This panel stands itself where the item is.
+around("chainsaw.ItemIconGuiBehavior", function(b, st)
+    local t = b.b:call("get_GameObject"):call("get_Transform")
+    local p = t:call("get_Position")
+    st.t, st.x, st.y, st.z = t, p.x, p.y, p.z
+    b.at = { x = p.x, y = p.y, z = p.z }
+    local x, y, z = seen_from_one(p.x, p.y, p.z)
+    if x then t:call("set_Position", Vector3f.new(x, y, z)) end
+end, function(b, st)
+    if st.t then st.t:call("set_Position", Vector3f.new(st.x, st.y, st.z)) st.t = nil end
+end)
 around("chainsaw.StealthKillIconGuiBehavior", function(b, st)
     st.was = b.b:read_qword(twin.CAMERA_OBJECT)
     if st.was ~= 0 then b.b:write_qword(twin.CAMERA_OBJECT, addr(cam.go)) end
@@ -5202,10 +5218,11 @@ end)
 sdk.hook(sdk.find_type_definition("chainsaw.GuiUtil"):get_method("GuiLookAt"), function(args)
     if twin.facing and sdk.to_int64(args[2]) == twin.facing and cam.go then args[3] = sdk.to_ptr(addr(cam.go)) end
 end, nil)
+twin.OVER = { ["chainsaw.FloatIconGuiBehavior"] = true, ["chainsaw.ItemIconGuiBehavior"] = true }
 function twin.settle()                          -- once camera 2 is in its place for this frame, the icons go exactly over their things
     if twin.state ~= "on" or not alive() then return end
     for _, b in pairs(twin.bodies) do
-        if b.name == "chainsaw.FloatIconGuiBehavior" and b.at and b.phase and b.phase < 5 then
+        if twin.OVER[b.name] and b.at and b.phase and b.phase < 5 then
             local x, y = project(b.at)
             local o = x and node(b.b, 0xB0)     -- GuiBehaviorBase._ControlPanel
             local v = o and b.g:call("get_View")
@@ -5213,7 +5230,7 @@ function twin.settle()                          -- once camera 2 is in its place
                 local w, h = v:read_float(VIEW_SIZE), v:read_float(VIEW_SIZE + 4)
                 local p, q = o:call("get_Position"), o:call("get_GlobalPosition")
                 local nx, ny = p.x + (x - 960) / 960 * w - q.x, p.y + y / 1080 * h - q.y
-                if not b.told then b.told = true say(string.format("icon at %.0f %.0f, moved to %.0f %.0f", p.x, p.y, nx, ny)) end
+                if not b.told then b.told = true say(string.format("%s at %.0f %.0f, moved to %.0f %.0f", b.k == 63 and "item preview" or "icon", p.x, p.y, nx, ny)) end
                 if abs(nx - p.x) < w * 0.3 and abs(ny - p.y) < h * 0.3 then o:call("set_Position", Vector3f.new(nx, ny, p.z)) end
             end
         end

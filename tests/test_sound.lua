@@ -39,14 +39,17 @@ local ears = obj("chainsaw.SoundListenerApp", { get_CurrentLisPos = function() r
 ---- where sounds come out
 local BASE, DRIVER = 0x40000000, 0x50000000
 wild[BASE + 0x10F1E4D8] = DRIVER
-for n = 0, 7 do
-    local r = DRIVER + 0xDC0 + n * 0x30
-    wild[r + 0xC], wild[r + 0x10], wild[r + 0x14], wild[r + 0x18], wild[r + 0x1C], wild[r + 0x20] = 1 << n, n == 2 and 0 or 4, n == 2 and 5 or 1, n % 2 == 0 and 0xABC or 0xFFFFFFFF, 7, n + 100
+local function outputs()                        -- the eight of them as a console has them: the television, nothing, the controller of player 1, and five without use
+    for n, t in pairs { [0] = { 4, 1, 0xE611314A, 0, 0xE611314A }, { 4, 0, 0, 0, 0 }, { 0, 5, 0x4F89FAA7, 0x15CA4C1B, 0x15CA4C1B4F89FAA7 }, { 1, 0, 0, 0, 0 }, { 2, 0, 0, 0, 0 }, { 3, 0, 0, 0, 0 }, { 4, 0, 0, 0, 0 }, { 4, 0, 0, 0, 0 } } do
+        local r = DRIVER + 0xDC0 + n * 0x30
+        wild[r + 0xC], wild[r + 0x10], wild[r + 0x14], wild[r + 0x18], wild[r + 0x1C], wild[r + 0x20] = 1 << n, t[1], t[2], t[3], t[4], t[5]
+    end
 end
+outputs()
 local spoke, heard, files = {}, {}, {}          -- what is asked of the engine about the speaker, where that listener stands, and what is kept
 local function speaker(n, user, set)
     local r = DRIVER + 0xDC0 + n * 0x30
-    assert(wild[r + 0x18] == 0xFFFFFFFF and files["re4coop_speaker.json"].trying)
+    assert((wild[r + 0x18] == 0xFFFFFFFF or wild[r + 0x18] == 0 and wild[r + 0x14] == 0) and wild[r + 0x20] == 0 and files["re4coop_speaker.json"].trying)
     spoke[#spoke + 1] = { n, user, set }
     wild[r + 0x10], wild[r + 0x14], wild[r + 0x18], wild[r + 0x1C], wild[r + 0x20] = user, 5, set, 1000 + user, 0
     return true
@@ -131,7 +134,7 @@ check(n1 == 6 and n2 == 6, "the report tells about the first six shots of each o
 feel.step() feel.step()
 local places = 0
 for _, s in ipairs(logs) do if s:find("sounds come out, listener", 1, true) then places = places + 1 end end
-check(places == 8 and table.concat(logs, "\n"):find("listener 2: mask 4, user 0, kind 5, set abc, device 7, number 66, active true", 1, true), "and once about where sounds come out")
+check(places == 8 and table.concat(logs, "\n"):find("listener 2: mask 4, user 0, kind 5, set 4f89faa7, device 15ca4c1b, number 15ca4c1b4f89faa7, active true", 1, true), "and once about where sounds come out")
 check(feel.report():find("as loud as player 1: %d+ scaled, up to 60.0"), "and how many were made as loud")
 ---- the speaker of controller 2
 local function frames(n) for _ = 1, n do C.n = C.n + 1 feel.step() end end
@@ -141,7 +144,7 @@ frames(60)
 check(#spoke == 0, "the speaker of controller 2 is not asked for before playing")
 C.play = true
 frames(60)
-check(#spoke == 1 and spoke[1][1] == 3 and spoke[1][2] == 1 and spoke[1][3] == 0xABC, "then it is, once: the first free listener, for its user and with the settings of the other one")
+check(#spoke == 1 and spoke[1][1] == 3 and spoke[1][2] == 1 and spoke[1][3] == 0x4F89FAA7, "then it is, once: the listener that the game keeps for its user, with the settings of the other one")
 check(sound(gun2, body2).m[0x8F] == 1 and #heard == 0, "until the engine has it, the sounds stay out of any controller")
 wild[PLACE + 0x20] = 0x77
 frames(30)
@@ -165,7 +168,8 @@ C.set.speaker = false
 check(sound(gun2, body2).m[0x8F] == 1, "it can be turned off in the menu")
 C.set.speaker = true
 local function again(change)                     -- the same from the start, with something different
-    wild[PLACE + 0x10], wild[PLACE + 0x14], wild[PLACE + 0x18], wild[PLACE + 0x20], spoke, files = 4, 1, 0xFFFFFFFF, 0, {}, {}
+    outputs()
+    spoke, files = {}, {}
     change()
     assert(load(block, "feel", "t", env))()
     feel = C.feel
@@ -174,9 +178,15 @@ local function again(change)                     -- the same from the start, wit
 end
 check(again(function() files["re4coop_speaker.json"] = { version = 33, trying = true } end) == 0 and files["re4coop_speaker.json"].trying == nil, "if the game closed because of it, it is left out")
 check(again(function() end) == 1, "but only once")
+check(again(function() C.pad.calls.get_UserIndex = 2 end) == 1 and spoke[1][1] == 4 and spoke[1][2] == 2, "the controller of the third user of the console: the listener of that one")
+check(again(function() C.pad.calls.get_UserIndex = 7 end) == 1 and spoke[1][1] == 3 and spoke[1][2] == 7, "the one of another user: the first without use")
+check(again(function() C.pad.calls.get_UserIndex = 1 for n = 3, 7 do local r = DRIVER + 0xDC0 + n * 0x30 wild[r + 0x14], wild[r + 0x18] = 1, 0xFFFFFFFF end end) == 1 and spoke[1][1] == 3, "without use said in the other way that the engine has")
+check(again(function() wild[PLACE + 0x18], wild[PLACE + 0x20] = 0x77, 0x77 end) == 1 and spoke[1][1] == 4 and spoke[1][2] == 1, "if the game has something there, another one")
+check(again(function() for n = 3, 7 do wild[DRIVER + 0xDC0 + n * 0x30 + 0x18] = 0x77 end end) == 0, "and if it has something in all of them, none")
+check(again(function() wild[PLACE + 0x14], wild[PLACE + 0x18], wild[PLACE + 0x20] = 5, 0x4F89FAA7, 0x77 end) == 0 and sound(gun2, body2).m[0x8F] == 9, "when the game itself has given that controller its speaker, it is the one")
 check(again(function() C.pad.calls.get_UserIndex = 0 end) == 0, "two controllers of the same user have one speaker")
 check(again(function() C.pad.calls.get_UserIndex = 1 wild[DRIVER + 0xDC0 + 2 * 0x30 + 0x20] = 0 end) == 0, "nothing is asked for until the one of controller 1 is there")
-check(again(function() wild[DRIVER + 0xDC0 + 2 * 0x30 + 0x20], wild[DRIVER + 0xDC0 + 5 * 0x30 + 0xC] = 102, 7 end) == 0, "nor if that memory is not what it should be")
+check(again(function() wild[DRIVER + 0xDC0 + 5 * 0x30 + 0xC] = 7 end) == 0, "nor if that memory is not what it should be")
 wild[DRIVER + 0xDC0 + 5 * 0x30 + 0xC] = 32
 C.p2 = nil
 two = sound(gun2, body2)

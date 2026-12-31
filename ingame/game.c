@@ -447,11 +447,13 @@ static uint64_t holder(void *c, uint64_t res, uint32_t ty) {
  * if the controller accepts it; from then on the engine takes care of it by itself when that user comes and goes. */
 enum { F_OUTPUT = 0x7e45680, G_SOUND = 0x10f1e4d8, OUT_AT = 0xdc0, OUT_SIZE = 0x30, OUT_PAD = 5 };
 bool game_sound_output(uint32_t n, uint32_t user, uint32_t set) {
-    uint64_t d, mask, given;
+    uint64_t d, mask, given, number;
     if (dry || n < 3 || n > 7 || user == 4 || user > 15 || !peek(A->base + G_SOUND, &d) || !sane(d)) return false;
     uint64_t r = d + OUT_AT + n * OUT_SIZE;
-    if (!peek(r + 8, &mask) || !peek(r + 0x18, &given)) return false;
-    if (mask >> 32 != 1u << n || (uint32_t)given != 0xffffffff) return false;       /* not what it should be, or taken */
+    if (!peek(r + 8, &mask) || !peek(r + 0x18, &given) || !peek(r + 0x20, &number)) return false;
+    uint32_t kind, is = (uint32_t)given;
+    memcpy(&kind, (const void *)(uintptr_t)(r + 0x14), 4);
+    if (mask >> 32 != 1u << n || number || (is != 0xffffffff && (is || kind))) return false;       /* not what it should be, or taken */
     uint32_t v[3] = {user, OUT_PAD, set};
     memcpy((void *)(uintptr_t)(r + 0x10), v, sizeof v);
     ((void (*)(uint64_t, uint32_t))at(F_OUTPUT))(r, n);
