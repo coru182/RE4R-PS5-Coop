@@ -50,7 +50,7 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 - **Their own interface**, made of the game's own elements: health, ammunition, D-pad, reticle, buttons over doors and items, the preview of what is at hand
 - **Their own DualSense:** adaptive triggers, vibration and speaker for what player 2 does, and only that, and the light bar with their health
 - **Down, not dead:** a player without health falls and the other one lifts them. The game ends when both are down
-- **Your rules:** items and new weapons for both or for each one, tougher enemies with two players, friendly fire, damage, infinite ammo
+- **Your rules:** items and new weapons for both or for each one, tougher enemies with two players, aim assist for player 2, friendly fire, damage, infinite ammo
 - **The boat, the mine cart and the water scooter** together: one screen, and both controllers count
 - **Full-screen menus:** the map, the pause and the case of player 1 use the whole screen, then it splits again. Either controller can stop the game
 - **Memory only:** no game file is modified; closing the game removes everything
@@ -93,7 +93,7 @@ Each thing that has been seen working on a console has checks that look after it
 | Scopes and iron sights | Player 2 looks along the gun, with its own picture in the glass |
 | Dark places | Each player with their own lamp and their own soft light |
 | Items | Preview of what player 2 has at hand, light over what enemies leave, button and mark over enemies to kick, original list of parts, question before throwing something away |
-| Options | Items and new weapons for both, tougher enemies, getting up alone, stopping the game with either controller |
+| Options | Items and new weapons for both, tougher enemies, aim assist for player 2, getting up alone, stopping the game with either controller |
 | Second controller | Its speaker |
 | Player 2 | Quick turn, changing who they are without leaving, coming back after falling off the map, keeping what they carry in each save slot |
 
@@ -102,7 +102,7 @@ Each thing that has been seen working on a console has checks that look after it
 - The prologue, everything from chapter 3 on, bosses, long sessions, Separate Ways and The Mercenaries have not been played with two
 - Ladders, chests, knife parries and breaking free of a grab with player 2 are not confirmed
 - The frame rate with two views has not been measured. The report does it now
-- Aim assist and motion aiming for player 2, and a screen split in top and bottom, are not there
+- Motion aiming for player 2, and a screen split in top and bottom, are not there
 
 ## Requirements
 
@@ -183,6 +183,7 @@ Hold **L3 + R3** for a second, on either controller. **L1 / R1** change the page
 | | **Supplies for both:** materials, ammunition, herbs and parts, as much as fits. What player 1 gets is saved with the game | |
 | | **Join automatically** when a save is loaded | Off |
 | **Controls** | Camera speed, aiming speed, invert vertical axis | 100 %, 100 %, off |
+| | **Aim assist:** takes player 2's crosshair to a nearby enemy when they start to aim, and can stay on it. The stick always comes first | Like player 1 |
 | | Vibration, trigger effect and speaker of the second controller | On |
 | | Restore defaults | |
 | **Help** | The buttons of player 2 | |

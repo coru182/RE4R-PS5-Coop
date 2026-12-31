@@ -48,7 +48,7 @@ Un programa que se carga dentro del juego abierto, trae Lua 5.4 y ofrece funcion
 - **Su propia interfaz**, hecha con los elementos del juego: vida, balas, cruceta, mira, botones sobre puertas y objetos, vista previa de lo que tiene cerca
 - **Su propio DualSense:** gatillos, vibración y parlante para lo que hace el jugador 2, y nada más que eso, y la luz con su vida
 - **Caído, no muerto:** el que se queda sin vida cae y el otro lo levanta. La partida termina si caen los dos
-- **Las reglas las ponés vos:** objetos y armas nuevas para los dos o cada uno lo suyo, enemigos más resistentes de a dos, fuego amigo, daño, balas infinitas
+- **Las reglas las ponés vos:** objetos y armas nuevas para los dos o cada uno lo suyo, enemigos más resistentes de a dos, ayuda para apuntar para el jugador 2, fuego amigo, daño, balas infinitas
 - **La lancha, el carrito de la mina y la moto de agua** juntos: una sola pantalla y sirven los dos controles
 - **Menús a pantalla completa:** el mapa, la pausa y el maletín del jugador 1 usan toda la pantalla, y después se vuelve a dividir. Cualquiera de los dos controles puede frenar el juego
 - **Solo en memoria:** no modifica ningún archivo del juego; al cerrarlo no queda nada
@@ -75,11 +75,11 @@ Un programa que se carga dentro del juego abierto, trae Lua 5.4 y ofrece funcion
 - Miras telescópicas y de hierro del jugador 2
 - La linterna y la luz suave de cada uno en lugares oscuros
 - Vista previa de lo que el jugador 2 tiene cerca, brillo sobre lo que dejan los enemigos, botón y marca de la patada, lista de piezas original, pregunta antes de tirar algo
-- Objetos y armas nuevas para los dos, enemigos más resistentes, levantarse solo, frenar el juego con cualquiera de los dos controles
+- Objetos y armas nuevas para los dos, enemigos más resistentes, ayuda para apuntar para el jugador 2, levantarse solo, frenar el juego con cualquiera de los dos controles
 - El parlante del segundo control
 - Media vuelta, cambiar de personaje sin salir, volver después de caerse del mapa, y que lo que lleva quede guardado en cada partida
 
-**Sin confirmar, sin medir o todavía no está:** el prólogo, del capítulo 3 en adelante, jefes, sesiones largas, Separate Ways y The Mercenaries; escaleras, cofres, parar golpes con el cuchillo y zafarse de un agarre con el jugador 2; los cuadros por segundo con dos cámaras; ayuda para apuntar y apuntar moviendo el control para el jugador 2; dividir la pantalla en arriba y abajo.
+**Sin confirmar, sin medir o todavía no está:** el prólogo, del capítulo 3 en adelante, jefes, sesiones largas, Separate Ways y The Mercenaries; escaleras, cofres, parar golpes con el cuchillo y zafarse de un agarre con el jugador 2; los cuadros por segundo con dos cámaras; apuntar moviendo el control para el jugador 2; dividir la pantalla en arriba y abajo.
 
 La lista completa, con las pruebas que cuidan cada cosa, está en [docs/confirmed.md](docs/confirmed.md) (en inglés).
 
@@ -156,6 +156,7 @@ Se abre manteniendo **L3 + R3** un segundo, en cualquiera de los dos controles. 
 | | **Provisiones para los dos:** materiales, balas, hierbas y piezas, lo que entre. Lo que recibe el jugador 1 queda guardado en la partida | |
 | | **Entrar automáticamente** al cargar una partida | No |
 | **Controles** | Velocidad de cámara, velocidad al apuntar, invertir eje vertical | 100 %, 100 %, no |
+| | **Ayuda para apuntar:** lleva la mira del jugador 2 a un enemigo cercano cuando empieza a apuntar, y puede seguirlo. El stick siempre manda | Igual al jugador 1 |
 | | Vibración, efecto de los gatillos y parlante del segundo control | Sí |
 | | Valores de fábrica | |
 | **Ayuda** | Los botones del jugador 2 | |

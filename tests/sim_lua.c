@@ -478,7 +478,7 @@ static uint64_t f_none(void) { return 0; }
 static void kick(uint64_t head) {
     uint64_t me = shared(T_P2), list = 0; static uint64_t stat[2], methods[0x100]; static int n;
     if (!chooser) {
-        for (int i = 0; i < 5; i++) { foes[i] = obj(T_FOE, 0x1000); for (int k = 0x60; k < 0x6c; k += 4) put(foes[i], k, at(me, k)); put(foes[i], i & 1 ? 0x60 : 0x68, at(me, i & 1 ? 0x60 : 0x68) + (i == 4 ? 20 : i & 2 ? 1.5f : -1.5f)); }
+        for (int i = 0; i < 5; i++) { foes[i] = obj(T_FOE, 0x1000); for (int k = 0x60; k < 0x6c; k += 4) put(foes[i], k, at(me, k)); put(foes[i], i & 1 ? 0x60 : 0x68, at(me, i & 1 ? 0x60 : 0x68) + (i == 4 ? 20 : i & 2 ? 1.5f : -1.5f)); uint64_t h = obj(T_HPC, 0x200); *(int *)(uintptr_t)(h + 0x10) = *(int *)(uintptr_t)(h + 0x14) = 100; w64(foes[i] + 0x148, h); }
         chooser = obj(T_CHOOSER, 0x200); w64(chooser + 0x50, head);
         for (int i = 0; i < 0x100; i++) methods[i] = A(f_none);
         uint64_t *vt = calloc(4, 8); vt[0] = A(methods); vt[2] = A(types_at) + T_HEAD * 0x48ull; w64(head, A(vt + 2));       /* its virtual methods */

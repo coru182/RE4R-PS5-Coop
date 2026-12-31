@@ -230,7 +230,7 @@ local env = { min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, 
     cam = { on = true, blur = { blur }, fov = FOV, go = eye2, tr = eye2.t, tone = { { call = function() return 3.5 end }, { call = function() return 4.5 end } } },
     node = function(o, i) return mem[o:read_qword(i)] end, comp = function(g, t) return g:call("getComponent", t) end, single = function() return manager end,
     log = { info = function(s) logs[#logs + 1] = s if os.getenv("SHOW") then print("     " .. s) end end },
-    json = { load_file = function(f) return files[f] end, dump_file = function(f, v) files[f] = v end },
+    json = { load_file = function(f) return files[f] end, dump_file = function(f, v) files[f] = v end, dump_string = function(v) return "{" .. ("0123456789"):rep(90) .. #v.case.pieces .. "}" end },
     ValueType = { new = function() return obj() end },
     sdk = { hook = function(m, pre) hooks[m.name:match("^%w+")] = pre end, to_int64 = function(v) return type(v) == "table" and v.a or v end, PreHookResult = { SKIP_ORIGINAL = 1 }, create_instance = function(t) return obj(t) end,
         typeof = function(n) return n end, get_primary_camera = function() return obj("camera", { get_GameObject = eye, get_FOV = 68.64, get_AspectRatio = 16 / 9 }) end,
@@ -518,4 +518,9 @@ model = start() local quick = wait_for_it() check(quick < 140 and quick < slow -
 env.C.menu = true frames(2) env.C.menu = nil
 env.C.twin = { risk = 1 } frames(200) check(model.settled(), "then it does not wait for the interface either")
 env.C.menu = true frames(2) env.C.menu = nil files["re4coop_models_try.json"] = nil model = start() frames(200) check(alive == 0, "the first time ever, one new thing after the other") env.C.twin.risk = nil frames(300) check(model.settled(), "(and now)")
+---- what is known goes in the report, once, in pieces that make it whole again
+local function told() local out, n = {}, 0 for _, l in ipairs(logs) do local i, of, s = l:match("^case as known (%d+)/(%d+): (.*)$") if i then n = n + 1 assert(tonumber(i) == n and #l < 480) out[n] = s end end return table.concat(out), n end
+logs = {} env.C.n = 0 model = start() frames(1000) check(told() == "", "nothing of it at first") frames(400) local all, n = told()
+check(all == env.json.dump_string(model.data) and n == 3, "then all of it, in " .. n .. " lines") frames(900) check(select(2, told()) == n, "once")
+logs = {} env.C.n = 0 model = start() env.json.dump_string = function() error("no") end frames(1500) check(select(2, told()) == 0 and log("telling: ") and model.settled(), "if that fails, the case goes on as always")
 print("RESULT: the models of the case work")

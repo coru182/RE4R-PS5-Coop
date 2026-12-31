@@ -27,7 +27,7 @@ CASES=(("ok",base,("player 2 is here: 1","first shot of player 2: kick true, sha
 def one(c):
     with tempfile.TemporaryDirectory() as d:
         shutil.copy(os.environ["WRAPPERS"],d+"/wrappers.bin")
-        if c[0]=="melee": os.mkdir(d+"/data"); open(d+"/data/coop_settings.json","w").write('{"share":true,"enemies":200}')
+        if c[0]=="melee": os.mkdir(d+"/data"); open(d+"/data/coop_settings.json","w").write('{"share":true,"enemies":200,"assist":2}')
         return subprocess.run([exe.replace("re4coop_pc","re4arms_pc") if c[0]=="arms" else exe],env={**os.environ,"MODE":c[0],"OUT":d,"FIXED":c[1]},capture_output=True,text=True)
 ok=True
 with ThreadPoolExecutor(5) as p:

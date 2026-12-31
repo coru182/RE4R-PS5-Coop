@@ -12,8 +12,8 @@ __coop = C
 C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 14     -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other; share: what one picks up is for both;
--- guns: the new weapons of player 1 too; enemies: how much they take to fall, in %; alone: seconds to get up without help, 0 never.
-C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, friendly = false, auto = false, share = false, guns = true, enemies = 100, alone = 30 }, {}
+-- assist: aim assist, -1 as player 1 has it, 0 none, 1 when it starts to aim, 2 and it follows. guns: the new weapons of player 1 too; enemies: how much they take to fall, in %; alone: seconds to get up without help, 0 never.
+C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, assist = -1, endless = 0, damage = 2, friendly = false, auto = false, share = false, guns = true, enemies = 100, alone = 30 }, {}
 do
     local k = json.load_file("coop_settings.json") or {}
     for n, v in pairs(C.USUAL) do if type(k[n]) == type(v) then C.set[n] = k[n] else C.set[n] = v end end
@@ -1724,6 +1724,7 @@ local function control()
         C.yaw = (C.yaw - dead(r.x) * k * dt) % (2 * pi)
         C.pitch = max(C.low, min(C.high, C.pitch + dead(r.y) * k * (C.set.invert and -0.7 or 0.7) * dt))
     end
+    if not own then try("aim assist", C.assist.step, dt, stick) end
     C.turning = stick
     if C.two.down or held then C.x, C.y, C.m, C.aim, C.using, C.press, C.pull, C.cure = 0, 0, 0, false, false, nil, nil, nil return end
     if C.bag.mute then                          -- its case is open: the buttons are for it
@@ -3654,6 +3655,103 @@ asked("ResetCamera", 0x30, 0x34, facing, "to be behind player 2")
 function spin.report() return string.format("camera 2 turned by itself %d times", spin.n) end
 end)()
 
+---------------------------------------------------------------- aim assist
+-- The game can take the camera to an enemy when the player starts to aim, and keep it there. It does that with the camera
+-- of player 1, and only in the easiest mode. This is the same for camera 2, with an option of its own, because the one who
+-- comes over to play is often the one who needs it. It goes to the chest of the enemy closest to the crosshair, if there
+-- is nothing in between, and the stick always comes first.
+;(function()
+local assist = { n = 0, lines = 0, game = 0 }
+C.assist = assist
+local LIKE, SNAP, FOLLOW = -1, 1, 2             -- the option: as player 1 has it, once, and from then on
+local OPTION, TIME, SETTLES = 68, 0.1, 0.4      -- OptionID.ControllerAimAssist; the seconds the game takes to get there, and what camera 2 takes to come close
+local FAR, WIDE, STAYS = 25, 0.35, 0.09         -- metres; how far from the crosshair, in radians: when it starts, and once it follows
+local BONE = "Spine_2"
+local function around(a) return (a + pi) % (2 * pi) - pi end
+local function mode()
+    if C.set.assist ~= LIKE then return C.set.assist end
+    if C.n >= (assist.look or 0) then
+        assist.look = C.n + 120
+        local all = single("chainsaw.OptionManager")
+        local may = all and sdk.find_type_definition("chainsaw.option.OptionDefinition"):get_method("isAimAssistSelectable"):call(nil)
+        assist.game = may == true and all:call("getCurrentOptionValue(chainsaw.option.OptionID)", OPTION) or 0
+    end
+    return assist.game
+end
+local function living(e)
+    if e:call("get_Valid") ~= true then return false end
+    local hp = e:call("get_HitPoint")
+    return hp ~= nil and hp:call("get_IsLive") == true
+end
+local function spot(k)                          -- its chest; without that bone, about there
+    local p = k.bone and k.bone:call("get_Position")
+    if p then return p.x, p.y, p.z end
+    p = k.e:call("get_Position")
+    return p.x, p.y + 1.1, p.z
+end
+local function clear(k)
+    local x, y, z = spot(k)
+    local o = C.eye
+    local d = wall(o.x, o.y, o.z, x, y, z)
+    return not d or d > sqrt((x - o.x) ^ 2 + (y - o.y) ^ 2 + (z - o.z) ^ 2) - 0.5
+end
+local function pick(wide)
+    local list, me, all = manager():call("get_EnemyContextList"), C.p2:call("get_Position"), {}
+    local o, f = C.eye, C.fwd
+    for i = 0, (list and list:call("get_Count") or 0) - 1 do
+        local e = list:call("get_Item", i)
+        local p = e and living(e) and e:call("get_Position")
+        local dx, dz = p and p.x - me.x or 99, p and p.z - me.z or 99
+        if dx * dx + dz * dz < FAR * FAR and dx * f.x + dz * f.z > 0.3 then      -- in front of player 2, not only of its camera
+            local b = e:call("get_BodyGameObject")
+            local t = b and b:call("get_Transform")
+            local k = { e = hold(e), bone = t and hold(t:call("getJointByName(System.String)", BONE)) }
+            local x, y, z = spot(k)
+            x, y, z = x - o.x, y - o.y, z - o.z
+            k.far = max(0.01, sqrt(x * x + y * y + z * z))
+            k.off = math.acos(max(-1, min(1, (x * f.x + y * f.y + z * f.z) / k.far)))
+            if k.off < min(wide, max(0.07, wide * 8 / k.far)) then all[#all + 1] = k end        -- from 8 metres on, as wide as it is there
+        end
+    end
+    table.sort(all, function(a, b) return a.off < b.off end)
+    for i = 1, min(3, #all) do if clear(all[i]) then return all[i] end end
+end
+function assist.step(dt, stick)                 -- every frame, once the stick has turned camera 2
+    local how = C.aim and C.p2 and C.yaw and C.eye and C.play and not C.close and not C.menu and not C.bag.on and not C.two.down and not C.two.held and not C.board.holds(2) and mode() or 0
+    if how ~= SNAP and how ~= FOLLOW then assist.on, assist.who = nil, nil return end
+    if not assist.on then
+        assist.on, assist.t, assist.quiet, assist.again = true, 0, 0, 0
+        assist.who = not stick and pick(WIDE) or nil
+        local k = assist.who
+        if k then
+            assist.n = assist.n + 1
+            if assist.n <= 12 then log.info(string.format("aim assist of player 2: an enemy %.1f m away, %.0f degrees from the crosshair%s", k.far, math.deg(k.off), k.bone and "" or ", without a chest")) end
+        end
+    end
+    if stick then assist.who, assist.quiet = nil, 0 return end
+    assist.t, assist.quiet = assist.t + dt, assist.quiet + dt
+    if not assist.who and how == FOLLOW and assist.quiet > 0.3 and C.n >= assist.again then
+        assist.who, assist.again = pick(STAYS), C.n + 8
+    end
+    local k = assist.who
+    if not k then return end
+    if not living(k.e) or C.n >= (k.look or 0) and not clear(k) then assist.who = nil return end
+    if C.n >= (k.look or 0) then k.look = C.n + 10 end
+    local x, y, z = spot(k)
+    x, y, z = x - C.eye.x, y - C.eye.y, z - C.eye.z
+    local flat = sqrt(x * x + z * z)
+    if flat < 0.3 then return end
+    local yaw, pitch = around(math.atan(x, z) - C.yaw), math.atan(y, flat) - C.pitch
+    local left = TIME - assist.t + dt           -- what is left of the way there: fast at first and then slower
+    local share, most = 1, 99
+    if left > 0 then share = min(1, 2 * dt / left) elseif assist.t > SETTLES then share, most = 1 - math.exp(-9 * dt), 1.5 * dt end
+    C.yaw = (C.yaw + max(-most, min(most, yaw * share))) % (2 * pi)
+    C.pitch = max(C.low, min(C.high, C.pitch + max(-most, min(most, pitch * share))))
+    if how == SNAP and assist.t >= SETTLES then assist.who = nil end
+end
+function assist.report() return string.format("aim assist of player 2: %d times, the one of player 1 is %s", assist.n, tostring(assist.game)) end
+end)()
+
 local function aim_camera()
     if not cam.on then return end
     local who = C.p2 or C.p1
@@ -3685,6 +3783,7 @@ local function aim_camera()
     end
     local full = max(0.1, sqrt(ox * ox + oy * oy + oz * oz))
     local free, close = 1, w and C.lens.close(w.state)
+    C.close = close
     if C.p2 and not close then                  -- behind its gun it is inside its own body, where nothing else is
         local d = try("camera 2 and walls", wall, p.x, hy, p.z, p.x + ox * 1.12, hy + oy * 1.12, p.z + oz * 1.12)
         if d then free = min(free, max(0.12, (d - 0.2) / full)) C.walls = (C.walls or 0) + 1 end
@@ -7954,7 +8053,26 @@ local function park(r)                          -- out of sight, as it is
     model.state, r.on, r.ready, r.done = "ready", nil, C.n, nil
 end
 function model.settled() return model.state == "ready" and model.rig.done == true end       -- nothing left to do for it
+local letter
+function model.tell()                           -- once in each session: what is known of the case goes in the report too, for a later version to have it from the start
+    if not letter then
+        if model.sent or not data.case or model.dirty or C.n < 1200 then return end
+        letter = { text = json.dump_string(data), at = 1, n = 0 }
+        letter.of = math.ceil(#letter.text / 380)
+        model.sent = true
+    end
+    for _ = 1, 2 do
+        letter.n = letter.n + 1
+        log.info(string.format("case as known %d/%d: %s", letter.n, letter.of, letter.text:sub(letter.at, letter.at + 379)))
+        letter.at = letter.at + 380
+        if letter.n >= letter.of then letter = nil return end
+    end
+end
 function model.step(bag)                        -- every frame, before the camera is placed
+    if letter or not model.sent then
+        local ok, e = pcall(model.tell)
+        if not ok then model.sent, letter = true, nil say("telling: " .. tostring(e)) end
+    end
     if model.off then return end
     if not cam.whole and model.rig and cam.go and model.rig.root.go:call("get_Valid") ~= true then model.rig, model.state = nil, "off" end
     if C.menu or cam.whole then
@@ -9662,6 +9780,8 @@ C.board = coop_menu({
             { head = { en = "PLAYER 2'S CAMERA", es = "CÁMARA DEL JUGADOR 2" } },
             kept("camera", { en = "Camera speed", es = "Velocidad de cámara" }, { en = "How fast player 2's camera turns.", es = "Qué tan rápido gira la cámara del jugador 2." }, PERCENT),
             kept("aim", { en = "Aiming speed", es = "Velocidad al apuntar" }, { en = "How fast it turns while player 2 aims.", es = "Qué tan rápido gira mientras el jugador 2 apunta." }, PERCENT),
+            kept("assist", { en = "Aim assist", es = "Ayuda para apuntar" }, { en = "Takes player 2's crosshair to a nearby enemy when they start to aim. The stick always comes first.", es = "Lleva la mira del jugador 2 a un enemigo cercano cuando empieza a apuntar. El stick siempre manda." },
+                { values = { { -1, { en = "Like player 1", es = "Igual al jugador 1" } }, { 0, { en = "Off", es = "No" } }, { 1, { en = "On", es = "Sí" } }, { 2, { en = "On, and it follows", es = "Sí, y lo sigue" } } } }),
             kept("invert", { en = "Invert vertical axis", es = "Invertir eje vertical" }, { en = "Pushing the right stick up looks down.", es = "Arriba en el stick derecho mira hacia abajo." }, { values = "switch" }),
             { head = { en = "SECOND CONTROLLER", es = "SEGUNDO CONTROL" } },
             kept("vibration", { en = "Vibration", es = "Vibración" }, { en = "When player 2 shoots or gets hurt.", es = "Con los disparos y las heridas del jugador 2." }, { values = "switch" }),

@@ -20,6 +20,7 @@ The first public version. What has been played on a console and what has only be
 - Items picked up, new weapons, upgrades and a bigger case: for both or for each one
 - Tougher enemies while there are two players, friendly fire, damage taken, infinite ammo, how long whoever is down takes to get up alone
 - Supplies for both, copying the case of player 1, joining automatically
+- Aim assist for player 2: like player 1, off, on, or on and following
 - Speed of the camera of player 2; vibration, triggers and speaker of the second controller
 
 **When something goes wrong**
@@ -35,7 +36,7 @@ The first public version. What has been played on a console and what has only be
 - Weapons, treasures, keys and money are picked up for player 1, who is the one with the save
 - Scenes, shops and the map are seen on the whole screen, by both
 - Ray tracing is off while there are two players
-- Player 2 has no aim assist and no motion aiming
+- Player 2 has no motion aiming
 - The characters for player 2 are the ones that the game has loaded in that place
 
 The versions before this one were only for testing. What each one changed is in the history of the repository.
