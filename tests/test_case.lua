@@ -221,6 +221,7 @@ local env = setmetatable({ json = { load_file = function(n) return file[n] end, 
     sdk = { create_instance = instance, find_type_definition = function(t) return { get_method = function(_, m) return { call = function(_, _, a, b)
         if m:find("getWeaponID") then return 4000 + a end
         if m:find("generateItem") then local o = obj() o.id = a return o end
+        if m:find("getMessage") then assert(t == "chainsaw.MessageManager" and b == false) return a.m[0] == 77 and a.m[8] == 78 and "Gone for good.\n\nSure?" or "" end
         if m:find("NameMsg") then return a elseif m:find("CaptionMsg") then return -a elseif m:find("getMsgId") then return 1000 + a end
         if t == "via.gui.message" then
             if a >= 1000 then return ({ [0] = "Use", "Equip", "Unequip", "Attach Parts", [6] = "Set <b>Shortcut</b>", [7] = "Craft", [8] = "Examine", [10] = "Discard" })[a - 1000] end
@@ -369,9 +370,11 @@ on(6, 4) pick "Attach Parts" check(#bag.parts == 1 and bag.parts[1].o.id == 1 an
 on(3, 5) pick "Examine" check(bag.look and bag.look.e.id == 1, "examined") show("11_look") check(written("Rotate"), "drawn")
 for _ = 1, 30 do clock = clock + 1 / 60 bag.input(0, 0, 0, 1, 1, 0.5) end check(bag.look.yaw > 1 and bag.look.pitch < -0.4 and bag.look.near > 1.3, "the sticks turn it and bring it closer") press(O_) check(not bag.look and bag.menu, "back to its options") press(O_)
 ---- throwing away
-on(6, 4) pick "Discard" check(bag.ask, "it asks before throwing something away") show("12_ask")
-local n = #slots press(O_) check(#slots == n and not bag.ask and bag.menu, "no is no") press(O_) pick "Discard" press(X) check(#slots == n - 1, "yes is yes")
-on(3, 5) pick "Equip" wait() bag.read() check(hand == 4001 and bag.at[305].held, "in hand") pick "Discard" press(X) check(hand == 4001 and bag.hand and bag.hand.bare, "also what is in hand") wait() check(hand == 5600 and env.C.bare and not bag.at[305], "and then the hands are empty")
+on(6, 4) pick "Discard" check(bag.ask, "it asks before throwing something away") show("12_ask") check(written("Yes") and written("No") and written("Discard item?") and bag.ask.i == 2, "with a yes and a no, and it starts from no")
+local n = #slots press(O_) check(#slots == n and not bag.ask and bag.menu, "back is no") press(O_) pick "Discard" press(X) check(#slots == n and not bag.ask and bag.menu, "and so is the one it starts from") press(O_)
+pick "Discard" local quiet = #heard press(DOWN) check(bag.ask.i == 2 and #heard == quiet, "down there is nothing more") press(UP) check(bag.ask.i == 1 and #heard == quiet + 1 and heard[#heard] == 0x60e8967b, "up is yes, and it sounds as in the original")
+press(DOWN, UP) check(bag.ask.i == 1 and #slots == n, "nothing happens until it is confirmed") press(X) check(#slots == n - 1 and not bag.ask and not bag.menu, "yes is yes")
+on(3, 5) pick "Equip" wait() bag.read() check(hand == 4001 and bag.at[305].held, "in hand") pick "Discard" press(UP, X) check(hand == 4001 and bag.hand and bag.hand.bare, "also what is in hand") wait() check(hand == 5600 and env.C.bare and not bag.at[305], "and then the hands are empty")
 press(L3) check(case.sorted, "sorted by the game")
 ---- with the models and the interfaces of the game in place, only what those do not have is drawn
 item(3, 9, 2, 1, 0, 3, { most = 50 }) bag.read()
@@ -449,6 +452,16 @@ local function lit()                            -- which ones are chosen there
     for _, o in ipairs(panel[22].f._ItemCommandMenuGui.f._CommandGuis.all) do if o.lit then s = s .. o.m[0x10] .. " " end end
     return s
 end
+local texts, silent = {}, nil                    -- the question before something is thrown away: it knows what it is told, and nothing else
+panel[48] = obj { recieveGuiParam = function(o, p)
+    local l = o.f._ScrollList
+    assert(p.t == "chainsaw.GeneralDialogGuiBehavior.OpenParam" and p.m[0x10] == 1 and #p.f.Messages.list == 1)
+    if silent then return end
+    o.m[0x1E8], l.m[0x1D8], l.m[0x1F8] = 2, 2, p.m[0x40] == 0 and 0 or 1
+    told[#told + 1] = "asks " .. p.f.Messages.list[1]:gsub("\n", "/") .. ", " .. (l.m[0x1F8] == 0 and "yes" or "no")
+end }
+panel[48].f._ScrollList = obj { get_Loop = function(l) return l.round == true end, setSelectedIndex = function(l, i, jump) assert(jump == false and l.m[0x1F8] ~= i) l.m[0x1F8] = i told[#told + 1] = i == 0 and "yes" or "no" end }
+env.C.fixed = function(o, at) assert(o == case) return texts[at] or 0 end
 local signs, marked = {}, 0
 local first, missed = {}, {}
 env.C.pane = { list = {}, curtain = function() end, can = function(k) return true end, first = function(k) if k > 1 then first[k] = (first[k] or 0) + 1 end end, seen = function(k) assert(k > 1) end, miss = function(k, e) missed[#missed + 1] = e end, up = function(k) return signs[k] ~= nil and signs[k].n >= env.C.n - 2 end, marks = function(t, l) t.marks = l marked = #l end, stand = { use = function(t, k, n, e) t.spot, t.lines, t.side = e, n, e.c > 6 and 1 or 0 return t.side end },
@@ -480,6 +493,18 @@ press(LEFT, O_) check(bag.wheel and bag.wheel.way == 1 and not bag.menu, "meanwh
 said() wait(1) check(said() == "" and signs[99].n < env.C.n, "back to the case")
 on(5, 0) press(X) for i, o in ipairs(bag.menu) do if o[1] == "Set Shortcut" then bag.menu.i = i end end press(X) said() press(SQ) check(infos[12].m[0x10] == 0 and said() == "places case, way 1 false, slot 1 1 false", "cleared, and it is seen") press(O_, O_)
 press(SQ) check(said():find("guide 24"), "moving has its own buttons") press(O_)
+---- before something is thrown away
+local function throw() press(X) for i, o in ipairs(bag.menu) do if o[1] == "Discard" then bag.menu.i = i end end said() press(X) end
+texts[0x10F51E28], texts[0x10F51E30] = 77, 78
+on(5, 0) throw() check(said() == "guide 3, mode 0, asks Gone for good.//Sure?, no", "the question of the game, with its own text, and no is lit")
+show("21_question") check(count("o") <= 2 and not written("Yes") and not written("Gone for good."), "which is not drawn")
+quiet = #heard press(UP) check(said() == "yes" and bag.ask.i == 1 and #heard == quiet, "up: yes, and it sounds by itself") press(UP) check(said() == "" and bag.ask.i == 1, "no further than that") press(DOWN) check(said() == "no" and bag.ask.i == 2, "down: no")
+panel[48].f._ScrollList.round = true press(O_) check(said():find("guide 20") and bag.menu and by(gun2.it.m[0x18], gun2.it.m[0x20]), "back is no") press(O_)
+throw() said() press(DOWN) check(said() == "yes" and bag.ask.i == 1, "if the one of the game goes round, this one does") press(DOWN) check(said() == "no", "both ways") press(X) check(by(gun2.it.m[0x18], gun2.it.m[0x20]) and bag.menu and not bag.ask, "no is no") press(O_)
+silent = true panel[48].m[0x1E8] = 0 env.C.pane.show = (function(show) return function(k, sign, before, after) local ok, e = pcall(show, k, sign, before, after) if not ok then assert(k == 48, e) signs[k], missed.ask = nil, e end return ok end end)(env.C.pane.show)
+throw() said() check(missed.ask and missed.ask:find("it does not ask"), "one that does not ask is known: " .. tostring(missed.ask)) show("21_question_drawn") check(written("Yes") and written("Gone for good.") and written("Sure?"), "and it is drawn, with the text of the game")
+silent = nil press(O_, O_) texts = {} throw() check(said():find("asks Discarded items cannot be recovered.//Discard item?, no", 1, true), "without its text there is one of our own")
+press(UP, X) check(not by(gun2.it.m[0x18], gun2.it.m[0x20]) and not bag.ask and not bag.menu, "yes is yes") missed.ask = nil wait(2) said()
 ---- the lists that some options open, on the same panel
 for i = #slots, 1, -1 do slots[i] = nil end item(5, 30, 1, 1, 4, 4, { most = 50 }) item(6, 2, 1, 1, 4, 5, { most = 10 }) local rifle = item(1, 1, 3, 2, 0, 0) local dot, stock = item(9, 1, 1, 1, 6, 4), item(9, 1, 1, 1, 6, 9) bag.read()
 broken.more = true on(4, 4) press(X) said() for i, o in ipairs(bag.menu) do if o[1] == "Craft" then bag.menu.i = i end end press(X) t = signs[22]

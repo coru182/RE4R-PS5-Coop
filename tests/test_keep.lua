@@ -208,7 +208,7 @@ event("onGameLoadCompleted", 3) arm() local read = bag.read bag.read = function(
 bag.read = read check(not arm() and two.sum(4) == 12 and two.sum(THROWN) == 2 and two.whole() and where(find(two, 1)) == "0 1", "it carries the same, arranged like player 1")
 event("onGameLoadCompleted", 3) arm()
 ---- thrown away
-bag.on = true bag.read() local r = find(two, 7) bag.ask = { e = nil } for _, e in ipairs(bag.list) do if e.id == 7 then bag.ask.e = e end end
+bag.on = true bag.read() local r = find(two, 7) bag.ask = { e = nil, i = 1 } for _, e in ipairs(bag.list) do if e.id == 7 then bag.ask.e = e end end
 bag.input(32, 32, 0, 0, 0, 0) bag.on = false
 check(not find(two, 7), "it throws a gun away") leave() check(#loot.now["100000"].layout.gone == 1, "that is noted")
 arm() check(not find(two, 7), "and it does not come back with the next copy") as_it_was "without it"

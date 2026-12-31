@@ -40,11 +40,13 @@ local function start(more)
     function W.count(k, by) local x = kind(k) x.m[0x18] = (x.m[0x18] or 0) + (by or 0) return x.m[0x18] end
     manager = obj("chainsaw.GuiManager", { isOpenGui = function(_, k, out) assert(out == 2) return W.count(k) > 0 end })
     manager.m[0x18], data.m[0x20] = data.a, table_of.a
+    W.feel, W.shakes, W.wrote, W.obeyed = {}, 0, 0, 0
     local function told(name, b) local h = hooks[name] return h and h({ 0x77, b.a }) == "skip" end
+    W.told = told
     local function opened(b) if not told("<onInstantiated>b__204_0", b) then W.count(b.k, 1) end end
     local function shut(b) if not told("<onInstantiated>b__204_1", b) then W.count(b.k, -1) end end
-    local function destroyed(go) for _, k in ipairs { 23, 51, 22, 99 } do local x = W[k] if x and x.t.go == go then told("onDestroy", x.b) if x.b.m[0x8C] ~= 6 then W.count(k, -1) end end end end
-    local KINDS = { [22] = "chainsaw.AcCommandMenuGuiBehavior", [23] = "chainsaw.AcHudGuiBehavior", [51] = "chainsaw.GeneralGuideGuiBehavior", [99] = "chainsaw.WeaponShortcutRegistGuiBehavior" }
+    local function destroyed(go) for _, k in ipairs { 23, 51, 22, 99, 48 } do local x = W[k] if x and x.t.go == go then told("onDestroy", x.b) if x.b.m[0x8C] ~= 6 then W.count(k, -1) end end end end
+    local KINDS = { [22] = "chainsaw.AcCommandMenuGuiBehavior", [23] = "chainsaw.AcHudGuiBehavior", [51] = "chainsaw.GeneralGuideGuiBehavior", [99] = "chainsaw.WeaponShortcutRegistGuiBehavior", [48] = "chainsaw.GeneralDialogGuiBehavior" }
     local function make(k)
         if W.crash == k then closed = closed or file error("CLOSED") end
         if k == W.none then return nil end
@@ -65,6 +67,15 @@ local function start(more)
             far.m[0x40], far.m[0x44], bg.m[0x14], switch.m[0x10] = 0.03, 0.02, 44, root.a
             all.m[0x10], all.m[0x18], b.m[0x200], b.m[0x210], b.m[0x208], b.m[0x218] = bg.a, far.a, all.a, switch.a, switch.a, not W.bare and switch.a or 0
         end
+        if k == 48 then                         -- the question: it shakes controller 1, writes the buttons of the half of player 1 and listens to it
+            local open, close = b.calls.open, b.calls.close
+            local function shake() if not W.feel.hush then W.shakes = W.shakes + 1 end end
+            local function buttons(name) if not told(name, b) then W.wrote = W.wrote + 1 end end
+            b.m[0x80] = 40
+            b.calls.open = function(o) shake() return open(o) end
+            b.calls.close = function(o, v) if o.m[0x8C] < 5 then buttons "onClosing" end return close(o, v) end
+            b.calls.recieveGuiParam = function(o) shake() buttons "initGuide" end
+        end
         b.ready = W.n + (W.slow or 6)
         W.made[#W.made + 1] = k
         W[k] = { t = t, b = b, g = g, body = body, view = view, root = root, place = place, go = obj("via.GameObject", { get_Components = { get_elements = function() return { g, b } end } }) }
@@ -79,7 +90,7 @@ local function start(more)
         twin = { state = "on", NAMES = {}, AWAKE = {}, STOPS = 0x68, PHASE = 0x8C, game = obj("table", { ContainsKey = function(_, k) return k ~= W.none end }), make = make, counted = function() return false end, leaving = function() return false end, with = function(_, f, ...) return f(...) end,
             panels = function(t, f) local x = W[t.k] if W.n >= x.b.ready then x.b.m[0x70] = 1 f(x.go) end end } }
     local ring = { middle = function(t) local p, s = t:call("get_GlobalPosition"), t:call("get_Size") local w, h = s:get_field("w"), s:get_field("h") return p.x + w / 2, p.y + h / 2, w, h end }
-    local env = setmetatable({ cam = { on = true }, single = function(n) assert(n == "chainsaw.GuiManager") return manager end, addr = function(o) return o and o.a or 0 end, vec = function(p) return p.x .. " " .. p.y .. " " .. p.z end, C = C, min = math.min, max = math.max, abs = math.abs, ring = ring, hud = { fit = function(g, k) W.k = k g.fits = (g.fits or 0) + 1 end },
+    local env = setmetatable({ cam = { on = true }, single = function(n) assert(n == "chainsaw.GuiManager") return manager end, addr = function(o) return o and o.a or 0 end, vec = function(p) return p.x .. " " .. p.y .. " " .. p.z end, C = C, min = math.min, max = math.max, abs = math.abs, ring = ring, hud = { fit = function(g, k) W.k, g.k = k, k g.fits = (g.fits or 0) + 1 end }, feel = W.feel,
         node = function(o, i) return mem[o:read_qword(i)] end, hold = function(o) return o end, comp = function(go, n) for _, x in ipairs(go:call("get_Components"):get_elements()) do if x.type == n then return x end end end,
         draw = { filled_rect = function(...) W.drawn[#W.drawn + 1] = { ... } end },
         ValueType = { new = function(t) assert(t.size) return obj("via.Size") end }, try = function(_, f, ...) return f(...) end, Vector3f = { new = function(x, y, z) return { x = x, y = y, z = z } end },
@@ -91,6 +102,7 @@ local function start(more)
         log = { info = function(s) logs[#logs + 1] = s end },
         sdk = { hook = function(m, pre) hooks[m.name] = pre end, to_int64 = function(v) return v end, to_managed_object = function(v) return mem[v] end, PreHookResult = { SKIP_ORIGINAL = "skip" },
             find_type_definition = function(t) return { size = t == "via.Size", get_method = function(_, n)
+                if t == "chainsaw.GeneralDialogGuiBehavior" then return { name = n } end
                 if t == "chainsaw.GuiBehaviorBase" then return not (W.counted and n:find("^<")) and { name = n } or nil end
                 return { call = function(_, _, go) go.dead = true W.gone = W.gone + 1 destroyed(go) end }
             end } end } }, { __index = _G })
@@ -103,12 +115,13 @@ local function start(more)
     function W.frame(n, f)                      -- some frames: the case asks for its panels, and then they are looked after
         for _ = 1, n or 1 do
             W.n, C.n = W.n + 1, C.n + 1
-            for _, k in ipairs { 23, 51, 22, 99 } do
+            for _, k in ipairs { 23, 51, 22, 99, 48 } do
                 local x = W[k]
                 local b = x and x.b
                 if not b then -- not made yet
                 elseif x.t.go.asleep or W.stuck == k and b.m[0x8C] == 0 then b.opened = b.opened + 1            -- what hangs from one that has stopped goes nowhere
                 elseif b.m[0x8C] == 0 and W.n - b.opened > 12 then b.m[0x8C] = 2 elseif b.m[0x8C] == 5 and W.n - b.closed > 12 then b.m[0x8C] = 6 shut(b) end
+                if b and k == 48 and b.m[0x8C] < 5 and b.opens and b.m[0x80] < 0x80000000 then W.obeyed = W.obeyed + 1 end
                 if b and b.m[0x8C] == 6 and x.t.c.m[0x68] ~= 0 and b.opens then x.t.go.asleep = true end        -- the game stops them once they are closed
             end
             if f then f() end
@@ -125,12 +138,12 @@ local said = {}
 local function ask(k, sign) return w.pane.show(k, sign or "a", function() said[#said + 1] = k .. " before" end, function(b, first) said[#said + 1] = k .. (first and " first" or " again") end) end
 w.frame(200) check(#w.made == 0 and writes == 0, "nothing is made until the case is opened")
 w.C.bag.on = true
-w.frame(40, function() ask(23) ask(51) end) check(trying() == "23 51 22 99" and #w.made == 0 and not w.pane.up(23), "a note is left before anything else")
-w.frame(30, function() ask(23) ask(51) end) check(table.concat(w.made, " ") == "23 51 22 99" and w[23].b.opens == 1 and w[51].b.opens == 1 and not w[99].b.opens, "they are made one after another, and opened when they are asked for")
+w.frame(40, function() ask(23) ask(51) end) check(trying() == "23 51 22 99 48" and #w.made == 0 and not w.pane.up(23), "a note is left before anything else")
+w.frame(30, function() ask(23) ask(51) end) check(table.concat(w.made, " ") == "23 51 22 99 48" and w[23].b.opens == 1 and w[51].b.opens == 1 and not w[99].b.opens, "they are made one after another, and opened when they are asked for")
 check(table.concat(said, ", ") == "23 before, 23 first, 51 before, 51 first", "told before and after: " .. table.concat(said, ", "))
 check(w.pane.up(23) and w.pane.up(51) and not w.pane.up(99) and w[23].g.out == 2 and w.k == 0.91 and w[23].g.fits > 5, "on the output of camera 2, with their size")
 said = {} w.frame(1, function() ask(23, "b") ask(51) end) w.frame(5, function() ask(23, "b") ask(51) end) check(table.concat(said, ", ") == "23 again", "told again only when it changes")
-w.frame(130, function() ask(23, "b") ask(51) end) check(w.pane.good[23] and w.pane.good[51] and not w.pane.good[99] and trying() == "23 51 22 99", "seen working; the note stays for the one that is missing")
+w.frame(130, function() ask(23, "b") ask(51) end) check(w.pane.good[23] and w.pane.good[51] and not w.pane.good[99] and trying() == "23 51 22 99 48", "seen working; the note stays for the one that is missing")
 ---- the D-pad, which is not in the middle
 local function places()
     return w.pane.show(99, "x", function() end, function(b, first, t)
@@ -161,11 +174,11 @@ with(at(1, 9, 2), 4) p = w[22].root.p or p check(w.pane.list[22].side == 1 and p
 p = with(at(8, 2), 4) check(math.abs(250 + 400 - 18 + p.y * 0.9 + (60 + 4 * 44) * 0.9 - 776) < 1 and p.x == 0, string.format("and never over what is written under the case: moved %.0f", p.y))
 w.pane.list[22].sizes[1][1] = 800 p = with(at(2, 8, 4), 4) check(w.pane.list[22].side == 0 and math.abs(1190 + 11 * 50 + 27 + (p.x + 800) * 0.9 - 1908) < 1, string.format("what fits on neither side is moved: %.0f", p.x)) w.pane.list[22].sizes[1][1] = 320
 with(m, 1) with(nil, 10) check(not w[22].body.dark, "it has time to go away") with(nil, 15) check(w[22].body.dark, "and then it is not there")
-check(not w.pane.good[22], "not proven yet") with(m, 120) check(w.pane.good[22] and trying() == "23 51 22 99", "seen working")
+check(not w.pane.good[22], "not proven yet") with(m, 120) check(w.pane.good[22] and trying() == "23 51 22 99 48", "seen working")
 ---- the lists that some of them open, on the same panel
 local function list(k, r, c, n) local l = at(r, c, 1, n) l.k, l.sign = k, k .. " " .. l.sign return l end
 check(w.pane.list[22].sizes[2][1] == 580 and w.pane.list[22].sizes[3][1] == 320, "as wide as each of them is; as the options if the game does not say")
-p = with(list(2, 1, 3, 5), 5) check(w.pane.list[22].wide == 580 and w.pane.list[22].high == 90 and w.pane.list[22].side == 0 and listing() == "2" and trying() == "23 51 22 99", "what can be made has a note of its own")
+p = with(list(2, 1, 3, 5), 5) check(w.pane.list[22].wide == 580 and w.pane.list[22].high == 90 and w.pane.list[22].side == 0 and listing() == "2" and trying() == "23 51 22 99 48", "what can be made has a note of its own")
 p = with(list(2, 7, 9, 6), 5) check(w.pane.list[22].side == 1 and math.abs(250 + 350 - 18 + p.y * 0.9 + (90 + 6 * 44) * 0.9 - 776) < 1, string.format("it is placed with its own size: moved %.0f", p.y))
 with(list(2, 7, 9, 6), 40) check(listing() == "2" and not w.pane.proven[2], "(not proven yet)") with(m, 100) check(not listing(), "the note goes away when it has been closed")
 with(list(2, 7, 9, 6), 50) check(w.pane.proven[2] and not listing(), "and when it has been seen for a while") before = writes with(list(2, 1, 3, 5), 20) check(writes == before, "it is not written again")
@@ -178,18 +191,26 @@ local t = w.pane.list[99]
 check(#t.marks == 5 and w[99].b.m[0x8C] == 2, "the places of the D-pad are found: " .. #t.marks)
 check(math.abs(960 + (1460 + w.shift - 960) * 2 * w.k - 960) < 25, string.format("and brought to the middle of the half: moved %.0f", w.shift))
 local closes = w[23].b.closes
-check(not w[99].body.dark, "and seen") w.frame(20, function() ask(23, "b") ask(51) end) check(w[99].b.closes == 1 and w[99].b.m[0x8C] == 6 and w.pane.good[99] and not trying() and w[23].b.closes == closes, "it closes when it is not asked for, and then the note goes away")
+check(not w[99].body.dark, "and seen") w.frame(20, function() ask(23, "b") ask(51) end) check(w[99].b.closes == 1 and w[99].b.m[0x8C] == 6 and w.pane.good[99] and trying() and w[23].b.closes == closes, "it closes when it is not asked for")
+---- the question before something is thrown away: the same one that player 1 has, but it does not know which player it is for
+local function throw(sign) return w.pane.show(48, sign or "2", function() end, function(b, first) if first then b:call("recieveGuiParam(x)") end end) end
+w.frame(20, function() ask(23, "b") ask(51) throw() end) check(w.pane.up(48) and w[48].b.m[0x8C] == 2 and not w[48].body.dark, "the question is on the screen")
+check(w[48].g.k == 1 and w[23].g.k == 0.91 and w[48].g.out == 2, "with its own size: what is behind it has to cover the half")
+check(w.obeyed == 0, "it never listens to controller 1") check(w.shakes == 0 and w.feel.hush == nil, "nor shakes it") check(w.wrote == 0, "and the buttons of player 1 stay as they are")
+w.feel.hush = true w.frame(1, function() ask(23, "b") ask(51) throw("1") end) check(w.feel.hush == true, "(somebody else had asked for silence)") w.feel.hush = nil
+w.frame(20, function() ask(23, "b") ask(51) end) check(w[48].b.closes == 1 and w[48].b.m[0x8C] == 6 and w.wrote == 0 and w.count(48) == 0 and w.pane.good[48] and not trying(), "it closes, still without touching them, and now the note goes away")
+check(not w.told("initGuide", w.obj("one of player 1")) and not w.told("onClosing", w.obj("one of player 1")), "the one of player 1 does as always")
 with(m, 20) check(not w[22].body.dark, "(open once more)")
 w.C.bag.on, w.C.bag.closed = false, w.n w.frame(2) check(w[22].body.dark, "they go at once with the case")
 w.frame(30) check(w[22].b.m[0x8C] == 6 and w[23].b.m[0x8C] == 6 and w[51].b.closes >= 1 and not w.pane.up(23), "all of them close with the case")
 local times before, times = writes, { w[23].b.opens, w[99].b.opens }
-w.C.bag.on = true w.frame(30, function() ask(23) ask(51) end) check(w[23].b.opens == times[1] + 1 and writes == before and #w.made == 4, "the second time they are there at once, without notes")
+w.C.bag.on = true w.frame(30, function() ask(23) ask(51) end) check(w[23].b.opens == times[1] + 1 and writes == before and #w.made == 5, "the second time they are there at once, without notes")
 w.frame(1, function() ask(23) ask(51) places() end) check(w[99].b.opens == times[2] + 1, "also the D-pad")
 w.pane.hidden = true w.frame(20, function() ask(23) end) check(w[23].b.m[0x8C] == 6 and not w.pane.up(23), "R3 puts them away") w.pane.hidden = nil
 local out = w.pane.kept_out
-w.C.twin.state = "off" w.frame(1) check(w.gone == 4 and next(w.pane.list) == nil and next(w.pane.own) == nil, "and they go away with player 2")
-for _, k in ipairs { 22, 23, 51, 99 } do check(w.count(k) == 0, "the count of the game is as it was: " .. k) end
-w.C.twin.state = "on" w.frame(40, function() ask(23) ask(51) end) check(#w.made == 8 and w.pane.up(23), "and come back")
+w.C.twin.state = "off" w.frame(1) check(w.gone == 5 and next(w.pane.list) == nil and next(w.pane.own) == nil, "and they go away with player 2")
+for _, k in ipairs { 22, 23, 51, 99, 48 } do check(w.count(k) == 0, "the count of the game is as it was: " .. k) end
+w.C.twin.state = "on" w.frame(40, function() ask(23) ask(51) end) check(#w.made == 10 and w.pane.up(23), "and come back")
 check(w.pane.report():find("name and description on, opened 1 times", 1, true) ~= nil, "report: " .. w.pane.report())
 ---- the game would count them all the same
 file = nil w = start { counted = true } w.C.bag.on = true
@@ -198,15 +219,15 @@ w.count(22, 1) check(not w.pane.alone(22) and w.menu_open(), "two of them are") 
 w.C.bag.on, w.C.bag.closed = false, w.n w.frame(40) check(w.count(22) == 0 and not w.pane.alone(22), "none") w.count(22, 1) check(w.menu_open(), "and the one of player 1 is seen right away")
 ---- made before the case is opened
 file = nil w = start() w.frame(200) check(#w.made == 0, "not until the case itself is ready")
-w.settled = true w.frame(10) check(trying() == "23 51 22 99" and #w.made == 0, "with the note first") w.frame(60) check(#w.made == 4 and not w[23].b.opens, "then all of them are made, and none is opened")
-w.frame(60) check(not trying(), "nothing happened: the note goes away") local ups = w.updates w.frame(100) check(w.updates - ups <= 40 and #w.made == 4, "while they wait there is little to do: " .. w.updates - ups)
+w.settled = true w.frame(10) check(trying() == "23 51 22 99 48" and #w.made == 0, "with the note first") w.frame(60) check(#w.made == 5 and not w[23].b.opens, "then all of them are made, and none is opened")
+w.frame(60) check(not trying(), "nothing happened: the note goes away") local ups = w.updates w.frame(100) check(w.updates - ups <= 50 and #w.made == 5, "while they wait there is little to do: " .. w.updates - ups)
 w.C.bag.on = true w.frame(1, function() ask(23) ask(51) menu(at(1, 2)) places() end)
-check(w[23].b.opens == 1 and w[51].b.opens == 1 and w[22].b.opens == 1 and w[99].b.opens == 1 and trying() == "23 51 22 99", "all of them open in the same frame as the case, with a note again")
+check(w[23].b.opens == 1 and w[51].b.opens == 1 and w[22].b.opens == 1 and w[99].b.opens == 1 and trying() == "23 51 22 99 48", "all of them open in the same frame as the case, with a note again")
 w.C.bag.on, w.C.bag.closed = false, w.n w.frame(100) check(not trying() and w[22].b.m[0x8C] == 6, "(closed)")
-w = start { settled = true } w.frame(40) check(#w.made == 4, "where it all worked the last time there is nothing to wait for")
-file = nil w = start { settled = true } w.frame(48) check(#w.made > 0 and trying(), "(half way)") w.C.menu = true w.frame(2) check(not trying(), "a menu in the middle: no note is left") w.C.menu = nil w.frame(120) check(#w.made == 4 and not trying(), "and then the rest")
-file = nil w = start { settled = true, crash = 22 } w.frame(90) file, closed = closed, nil check(trying() == "23 51 22 99", "(it closed while they were being made)")
-w = start { settled = true } w.frame(700) check(table.concat(w.made, " ") == "23 51 22 99" and not trying(), "the next time one by one, also before they are needed")
+w = start { settled = true } w.frame(40) check(#w.made == 5, "where it all worked the last time there is nothing to wait for")
+file = nil w = start { settled = true } w.frame(48) check(#w.made > 0 and trying(), "(half way)") w.C.menu = true w.frame(2) check(not trying(), "a menu in the middle: no note is left") w.C.menu = nil w.frame(120) check(#w.made == 5 and not trying(), "and then the rest")
+file = nil w = start { settled = true, crash = 22 } w.frame(90) file, closed = closed, nil check(trying() == "23 51 22 99 48", "(it closed while they were being made)")
+w = start { settled = true } w.frame(700) check(table.concat(w.made, " ") == "23 51 22 99 48" and not trying(), "the next time one by one, also before they are needed")
 ---- the D-pad of the game: where it is does not depend on what its places have
 file = nil
 local function dpad(w, far, cells)              -- its middle is at 1239 of the 1920 of the whole screen, and what is in its places reaches further to the right
@@ -386,7 +407,7 @@ w.frame(70, function() w.pane.show(99, "x", function() end, function(b, first, t
 check(w.k < 0.66 and w.k > 0.5, string.format("what is too wide is made smaller: %.2f", w.k))
 ---- the game closes while they are being set up
 file = nil
-w = start { crash = 51 } w.C.bag.on = true w.frame(60) file, closed = closed, nil check(trying() == "23 51 22 99", "(it closed)")
+w = start { crash = 51 } w.C.bag.on = true w.frame(60) file, closed = closed, nil check(trying() == "23 51 22 99 48", "(it closed)")
 w = start() check(not trying() and logs[#logs]:find("one by one") and not logs[#logs]:find("%d"), "the next time they are tried one by one: " .. logs[#logs])
 w.C.bag.on = true w.frame(100, function() ask(23) ask(51) end) check(table.concat(w.made, " ") == "23" and trying() == "23", "first one")
 w.crash = 51 w.frame(80, function() ask(23) ask(51) end) check(w.pane.good[23] and trying() == "51", "then the next")
@@ -401,9 +422,9 @@ check(not w[51] and w.pane.up(23) and w.pane.up(99) and w.pane.report():find("bu
 ---- it closes with one of the lists on the screen
 file = nil
 local function crash(k) w = start() w.C.bag.on = true w.frame(200, function() ask(23) ask(51) menu(m) end) w.frame(20, function() ask(23) ask(51) menu(at(1, 2)) end) check(w.pane.can(2) and w.pane.can(3), "(both lists can be used)") w.frame(10, function() ask(23) ask(51) menu(list(k, 1, 3, 5)) end) end
-crash(3) check(listing() == "3" and trying() == "23 51 22 99", "(it closed with the parts)")
+crash(3) check(listing() == "3" and trying() == "23 51 22 99 48", "(it closed with the parts)")
 w = start() check(not listing() and not trying() and logs[#logs]:find("original lists") and not w.pane.can(3) and w.pane.can(2) and w.pane.can(1), "that list is left out this time, and nothing else: " .. logs[#logs])
-w.C.bag.on = true w.frame(60, function() ask(23) ask(51) menu(m) end) check(table.concat(w.made, " ") == "23 51 22 99", "the panels are made as always")
+w.C.bag.on = true w.frame(60, function() ask(23) ask(51) menu(m) end) check(table.concat(w.made, " ") == "23 51 22 99 48", "the panels are made as always")
 w.C.bag.on, w.C.bag.closed = false, w.n w.frame(100)
 crash(3) w = start() check(not w.pane.can(3), "(and again)") w = start() check(not w.pane.can(3) and w.pane.can(2), "after two times, for good")
 w.pane.miss(2, "made up") w.pane.miss(2, "made up") check(w.pane.can(2), "an error in one of them: it is tried again") w.pane.miss(2, "made up") check(not w.pane.can(2) and w.pane.can(1), "three times, and it is drawn here; the options stay")

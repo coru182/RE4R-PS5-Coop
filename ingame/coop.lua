@@ -2327,9 +2327,12 @@ end)
 -- its place in memory is taken from that of a known function.
 local CLEAR_AT, CAMERA_FILTER = 0x580B50, 0x10F239D8       -- CastRayQuery.clearOptions, CollisionUtil.Filter.TerrainCheckCamera
 local ray = { at = CAMERA_FILTER, name = "camera 2" }
-local function filter_at(q, at)
+function C.fixed(o, at)                         -- what is in that place of the game's own data, reached from any object of it
     local base = sdk.to_int64(sdk.find_type_definition("via.physics.CastRayQuery"):get_method("clearOptions"):get_function()) - CLEAR_AT
-    local f = q:read_qword(base + at - q:get_address())
+    return o:read_qword(base + at - o:get_address())
+end
+local function filter_at(q, at)
+    local f = C.fixed(q, at)
     f = f ~= 0 and sdk.to_managed_object(sdk.to_ptr(f))
     return f and f:get_type_definition():get_full_name() == "via.physics.FilterInfo" and f or nil
 end
@@ -5550,12 +5553,13 @@ end)()
 -- the screen, and comes back if it fails.
 ;(function()
 local twin = C.twin
-local pane = { list = {}, fails = {}, good = {}, logged = 0, KINDS = { 23, 51, 22, 99 } }
+local pane = { list = {}, fails = {}, good = {}, logged = 0, KINDS = { 23, 51, 22, 99, 48 } }
 C.pane = pane
-pane.FILE, pane.VERSION = "re4coop_panels.json", 2
-local NAMES = { [22] = "options", [23] = "name and description", [51] = "buttons", [99] = "register shortcut" }      -- GuiType
+pane.FILE, pane.VERSION = "re4coop_panels.json", 3
+local NAMES = { [22] = "options", [23] = "name and description", [48] = "question", [51] = "buttons", [99] = "register shortcut" }         -- GuiType
 for k, n in pairs(NAMES) do twin.NAMES[k], twin.AWAKE[k] = n, true end
 local PHASE, SETUP, SEGMENT, CONTROL = twin.PHASE, 0x70, 0x7C, 0xB0         -- GuiBehaviorBase: Phase, IsSetupped, GuiSegmentOrder, _ControlPanel
+local LEVEL, DEAF = 0x80, 0x80000000            -- its GuiInputLevel: one that is below all the others never listens to controller 1
 local TALL = 0.91                               -- of its height on the whole screen: as much smaller as the case
 local SOON = 45                                 -- frames: the slowest of them needs less than 20 to be on the screen
 pane.lates = {}
@@ -5615,6 +5619,18 @@ local function count(k)                         -- how many of a kind are open f
     local l = d and node(d, 0x20)
     local x = l and node(l, 0x20 + k * 8)
     return x and x:read_dword(0x18) or 0
+end
+-- The question tells the game which buttons to write at the bottom, and to take them away when it closes: on the half of
+-- player 1, who may be in the middle of something. The ones of player 2 are told from here, on a panel of their own.
+for _, m in ipairs({ "initGuide", "onClosing" }) do
+    local d = sdk.find_type_definition("chainsaw.GeneralDialogGuiBehavior"):get_method(m)
+    if d then
+        sdk.hook(d, function(args)
+            if pane.own[sdk.to_int64(args[2])] ~= 48 then return end
+            pane.unsaid = (pane.unsaid or 0) + 1
+            return sdk.PreHookResult.SKIP_ORIGINAL
+        end, nil)
+    else say("the question tells its buttons in another way: no " .. m) end
 end
 function pane.alone(k)                          -- in case it is counted all the same: the only one that is open is the one of player 2
     local t = pane.list[k]
@@ -5770,6 +5786,7 @@ local function look(t)                          -- its panel, once the game has 
         t.b, t.g, t.woke, t.body = hold(b), hold(g), C.n, hold(g:call("get_GameObject"))
         pane.own[addr(b)] = t.k
         if t.k == 22 then stand.ready(t) end
+        if t.k == 48 then t.deaf, t.tall = true, 1 end          -- what darkens the screen behind it covers the whole half only with its own size
         say(string.format("%s: %s, ready %s, segment %d, phase %d, after %d frames", NAMES[t.k], b:get_type_definition():get_full_name(), tostring(g:call("get_Ready")), b:read_dword(SEGMENT), b:read_dword(PHASE), C.n - t.at))
     end)
 end
@@ -6033,6 +6050,7 @@ local function attend(k, t)
     if t.phase == 6 and not want and C.n % 10 ~= 0 and t.b:read_dword(PHASE) == 6 then return end      -- waiting for the case to be opened
     twin.with(NAMES[k], t.c.call, t.c, "updateProcess()")
     if t.g:call("get_RenderOutputID") ~= 2 then t.g:call("set_RenderOutputID", 2) end
+    if t.deaf then t.b:write_dword(LEVEL, DEAF) end
     local phase = t.b:read_dword(PHASE)
     if phase ~= t.phase then
         t.phase = phase
@@ -6084,6 +6102,8 @@ function pane.show(k, sign, before, after)
     local t = pane.list[k]
     if not t or not t.b or pane.hidden or not usable(k) or not C.model.ready() then return false end
     if not pane.good[k] and (not pane.note or pane.note.early) then noted() end       -- the note goes first
+    local was = feel and feel.hush
+    if feel then feel.hush = true end           -- what the game does with it must not shake controller 1
     local ok, e = pcall(function()
         t.asked = C.n
         if t.b:read_dword(PHASE) >= 5 then
@@ -6102,6 +6122,7 @@ function pane.show(k, sign, before, after)
             after(t.b, first, t)
         end
     end)
+    if feel then feel.hush = was end
     if not ok then fail(k, e) end
     return ok
 end
@@ -7459,7 +7480,7 @@ function bag.step()
 end
 ---- what can be done
 local function hint(s) bag.hint, bag.hint_t = s, os.clock() + 2 end
-local SOUNDS = { yes = 0x536a8a26, back = 0x68bc365, hold = 0x5185729b, slide = 0xb1642c09, equip = 0xa855669a, off = 0x1b6aa7b2, no = 0x46934523, bad = 0xd35bf328, put = 0x788e0080, join = 0xdfd5b77b,
+local SOUNDS = { ask_move = 0x60e8967b, yes = 0x536a8a26, back = 0x68bc365, hold = 0x5185729b, slide = 0xb1642c09, equip = 0xa855669a, off = 0x1b6aa7b2, no = 0x46934523, bad = 0xd35bf328, put = 0x788e0080, join = 0xdfd5b77b,
     making = 0x7f2dbc18, made = 0x2b60b77c, m_open = 0xef5d99d0, m_close = 0x5d95fcc3, m_move = 0x37fc9a21, m_page = 0x39d3f28b, m_ok = 0x54f4d19b, m_no = 0xe69c3db7 }       -- GuiSoundType: its case and, for our menu, its options
 local function sound(k)                         -- the ones the game has for its case
     if (bag.mutes or 0) >= 2 then return end
@@ -7943,7 +7964,7 @@ local ACTS = { [USE] = use, [EQUIP_IT] = equip, [UNEQUIP] = unequip,
     [WHEEL] = function(e) bag.wheel = wheel(e) end,
     [CRAFT] = function(e) local l = recipes(e) if #l > 0 then bag.recipes = l else hint(why(CRAFT)) end end,
     [LOOK] = function(e) bag.look = { e = e, key = e.key, yaw = 0, pitch = 0, near = 1, at = C.n } end,
-    [DISCARD] = function(e) bag.ask = { e = e } end }
+    [DISCARD] = function(e) bag.ask = { e = e, i = 2, at = C.n } end }          -- 1 is yes and 2 is no, which is the one it starts from
 local function options(e, at)                   -- at: the one to start from
     local ok, can = pcall(by_game, e)
     if not ok then
@@ -8144,7 +8165,12 @@ function bag.input(b, down, x, y, rx, ry)
     end
     if bag.ask then
         local s = bag.ask
-        if yes then
+        local to = dy == 0 and s.i or s.loop and 3 - s.i or dy < 0 and 1 or 2
+        if to ~= s.i then
+            s.i = to
+            if not C.pane.up(48) then sound("ask_move") end        -- the one of the game sounds by itself
+        end
+        if yes and s.i == 1 then
             bag.ask = nil
             quiet(function() bag.body:call("remove(System.Guid)", guid(s.e.q1, s.e.q2)) end)
             C.found = true
@@ -8153,7 +8179,7 @@ function bag.input(b, down, x, y, rx, ry)
             if (loot.name(s.e.id) or "Knife") == "Knife" then bag.gone[s.e.key] = true end      -- the next copy of the case of player 1 would bring it back
             if s.e.slot then let_go(s.e) end
             bag.read()
-        elseif no then bag.ask = nil back_to(s, DISCARD) end
+        elseif yes or no then bag.ask = nil back_to(s, DISCARD) end
         return
     end
     if bag.look then
@@ -8402,6 +8428,38 @@ local function choices(m, k)                    -- the options of a thing, or th
         line_of(b, m)
     end
 end
+-- Before something is thrown away the game asks. Its question is told as the game tells it, and which of the two answers
+-- is lit is told from here: by itself it would listen to controller 1.
+local ASKED, WORDS, TEXTS = "chainsaw.GeneralDialogGuiBehavior.OpenParam", 0x10F51E28, "System.Collections.Generic.List`1<System.String>"      -- and where the game keeps which text it is
+local Q_STEP, Q_LINES, Q_LINE = 0x1E8, 0x1D8, 0x1F8         -- its CurrStep, 2 when it is waiting for an answer; of via.gui.ScrollList: how many lines, the one that is lit
+local function wording()
+    local ok, s = pcall(function()
+        local a, b = C.fixed(bag.case, WORDS), C.fixed(bag.case, WORDS + 8)
+        if a == 0 and b == 0 then error("the game has no text for it", 0) end
+        return sdk.find_type_definition("chainsaw.MessageManager"):get_method("getMessage(System.Guid, System.Boolean)"):call(nil, guid(a, b), false)
+    end)
+    if ok and type(s) == "string" and #s > 3 then return s end
+    if not bag.unworded then bag.unworded = true say("the text of the question: " .. tostring(s)) end
+    return C.tr("Discarded items cannot be recovered.\n\nDiscard item?", "Los objetos descartados no se pueden recuperar.\n\n¿Descartar objeto?")
+end
+local function question(a)
+    return function(b, first, t)
+        local l = b:get_field("_ScrollList")
+        if first or t.of ~= a then
+            local p, s = sdk.create_instance(ASKED):add_ref(), sdk.create_instance(TEXTS):add_ref()
+            p:call(".ctor()") s:call(".ctor()")
+            s:call("Add(System.String)", wording())
+            p:write_dword(0x10, 1) p:write_dword(0x40, a.i - 1)         -- LayoutType: yes and no; DefaultCursor
+            p:set_field("Messages", s)
+            b:call("recieveGuiParam(" .. ASKED .. ")", p)
+            local step, n = b:read_dword(Q_STEP), l and l:read_dword(Q_LINES) or 0
+            if step ~= 2 or n ~= 2 then error(string.format("it does not ask: step %d, %d lines", step, n), 0) end
+            t.of, t.paper, a.loop = a, { p, s }, l:call("get_Loop") == true
+            if not t.told_of then t.told_of = true say(string.format("the question of the game: line %d lit, goes round %s", l:read_dword(Q_LINE), tostring(a.loop))) end
+        end
+        if l:read_dword(Q_LINE) ~= a.i - 1 then l:call("setSelectedIndex(System.Int32, System.Boolean)", a.i - 1, false) end
+    end
+end
 local function shown()                          -- what that panel has to show now, and in which of its ways
     local m, k = bag.menu or bag.recipes or bag.parts, bag.menu and 1 or bag.recipes and 2 or 3
     if not m or m.bad or not C.pane.can(k) or k == 2 and not m.info then return nil, 0 end
@@ -8443,6 +8501,7 @@ local function around()
     if m and k > 1 and p.up(22) then p.seen(k) end
     if l and not bag.menu then try("holding", gauge, l) end
     if bag.parts and bag.parts.done and C.n - bag.parts.done > 30 then bag.parts = nil end
+    if bag.ask then p.show(48, bag.ask.at .. " " .. bag.ask.i, function() end, question(bag.ask)) end
     if not w then return end
     local on = p.show(99, string.format("%d %d %d", w.way, w.k, w.v or 0), function(b) b:call("setup(chainsaw.WeaponShortcutRegistGuiBehavior.OpenParam)", nil) b:write_dword(R_STEP, 1) end, places(w))
     if w.done then
@@ -8624,9 +8683,17 @@ local function over(real, spot)                 -- the options of a thing and wh
             end
         end
     elseif bag.ask then
-        local e = bag.ask.e
-        box(1240, mid - 60, 400, 120)
-        imgui.push_font_size(22) centered(C.tr("Discard this item?", "¿Descartar este objeto?"), 1440, mid - 36) centered(name(e.id), 1440, mid + 6) imgui.pop_font_size()
+        if C.pane.up(48) then return end
+        local a = bag.ask
+        draw.filled_rect(960, 0, 960, 1080, 0xD0080808)
+        imgui.push_font_size(22)
+        a.text = a.text or wording():gsub("\r", "")
+        for i, s in ipairs(lines(a.text, 640)) do centered(s, 1440, mid - 120 + i * 34) end
+        for i, s in ipairs({ C.tr("Yes", "Sí"), "No" }) do
+            if i == a.i then draw.filled_rect(1290, mid + 6 + i * 44, 300, 40, 0xFF5A625E) end
+            centered(s, 1440, mid + 14 + i * 44, i == a.i and WHITE or GREY)
+        end
+        imgui.pop_font_size()
     end
 end
 local function guide()                          -- what the buttons do now
