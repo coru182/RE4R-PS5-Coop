@@ -5565,11 +5565,14 @@ local SOON = 45                                 -- frames: the slowest of them n
 pane.lates = {}
 local function say(s) pane.logged = pane.logged + 1 if pane.logged <= 150 then log.info("panels of the case: " .. s) end end
 -- If the game closes by itself while they are being set up, the note is still there the next time. Then they are tried one
--- by one, and the one that does it is left out.
+-- by one, and the one that does it is left out. One that has already been seen working on this console is not suspected of
+-- anything any more: whatever closed the game with it on the screen was something else.
 local note = json.load_file(pane.FILE)
 if type(note) ~= "table" or note.version ~= pane.VERSION or type(note.strikes) ~= "table" then note = { version = pane.VERSION, strikes = {} }
 else pane.fine = not note.trying and not note.list and not note.careful and next(note.strikes) == nil end          -- the last time all went well: no need to wait
+if type(note.fine) ~= "table" then note.fine = {} end
 local function save() json.dump_file(pane.FILE, note) end
+local function known(k) return pane.good[k] or note.fine[tostring(k)] == true end
 local LISTS = { [2] = "recipes", [3] = "parts" }         -- CommandMenuMode: what the panel of the options shows besides them
 pane.missed, pane.proven, pane.times = {}, {}, {}
 if type(note.list) == "string" then             -- it was showing one of its lists for the first time: that is the one to leave out
@@ -5649,16 +5652,18 @@ local function fail(k, e)
 end
 local function good(k)                          -- it has been on the screen and nothing happened
     if pane.good[k] then return end
-    pane.good[k] = true
-    note.strikes[tostring(k)] = nil
+    local s = tostring(k)
+    pane.good[k], note.strikes[s] = true, nil
+    if not note.fine[s] then note.fine[s] = true save() end
     say(NAMES[k] .. " of the game in use for player 2")
     if pane.note then pane.note.set[k] = nil end
 end
 -- They are made as soon as the case itself is ready, out of sight, so that they are there when its player opens it.
 local function calm() return C.armed and C.play and not C.menu and cam.on and not cam.whole end
 local function early() return calm() and C.model.settled() or false end
-local function noted()                          -- the note of those that have not been seen working since the game was started
+local function noted(one)                       -- the note of those that have never been seen working; one: that is about to be opened
     local bag, n = C.bag, pane.note
+    if n and one and not n.set[one] then n, pane.note = nil, nil end       -- it was about others
     if n and n.early then
         for k in pairs(n.set) do local t = pane.list[k] if not calm() or C.n - n.at > 400 or t and t.woke and C.n - t.woke > 30 then n.set[k] = nil end end
         if bag.on then n, pane.note = nil, nil end          -- now it is about opening them
@@ -5668,7 +5673,7 @@ local function noted()                          -- the note of those that have n
         if soon and not early() then return end
         local set, s = {}, nil
         for _, k in ipairs(pane.KINDS) do
-            if usable(k) and not pane.good[k] and not (soon and pane.list[k]) then
+            if usable(k) and not known(k) and not (soon and pane.list[k]) and (not note.careful or not one or k == one) then
                 set[k], s = true, s and s .. " " .. k or tostring(k)
                 if note.careful then break end
             end
@@ -5687,7 +5692,7 @@ function pane.can(m)                            -- 1: the options, 2: what can b
     return m == 1 or pane.skip ~= s and (note.strikes[s] or 0) < 2 and (pane.missed[m] or 0) < 3
 end
 function pane.first(m)                          -- one of its lists is about to be shown
-    if m < 2 or pane.proven[m] or note.list == tostring(m) then return end
+    if m < 2 or note.fine["list " .. m] or note.list == tostring(m) then return end
     note.list, pane.listed = tostring(m), C.n
     save()
 end
@@ -5696,9 +5701,12 @@ function pane.seen(m)                           -- in every frame in which it is
     if pane.proven[m] then return end
     pane.times[m] = (pane.times[m] or 0) + 1
     if pane.times[m] < 90 then return end
-    pane.proven[m], note.strikes["list " .. m], note.list = true, nil, nil
-    save()
+    pane.proven[m] = true
+    if not note.fine["list " .. m] then note.fine["list " .. m], note.strikes["list " .. m], note.list = true, nil, nil save() end
     say(LISTS[m] .. " of the game in use for player 2")
+end
+function pane.clear()                           -- what comes now has a note of its own: if the game closes, the list on the screen is not to blame
+    if note.list then note.list = nil save() end
 end
 function pane.miss(m, e)                        -- that list is drawn here this time, and always after three; the options are not to blame
     pane.missed[m] = (pane.missed[m] or 0) + 1
@@ -6089,7 +6097,7 @@ function pane.step()                            -- every frame
         if t then
             local ok, e = pcall(attend, k, t)
             if not ok then fail(k, e) end
-        elseif (C.bag.on or early()) and usable(k) and C.n - (pane.made or 0) >= 3 and (pane.good[k] or pane.note and pane.note.set[k] and C.n - pane.note.at >= (pane.fine and 0 or 45)) then
+        elseif (C.bag.on or early()) and usable(k) and C.n - (pane.made or 0) >= 3 and (known(k) or pane.note and pane.note.set[k] and C.n - pane.note.at >= (pane.fine and 0 or 45)) then
             pane.made = C.n
             local ok, e = pcall(function() return twin.game:call("ContainsKey(chainsaw.GuiType)", k) == true and twin.make(k) or nil end)
             if ok and e then pane.list[k] = e else pane.fails[k] = 2 fail(k, ok and "the game has none" or e) end
@@ -6101,7 +6109,7 @@ end
 function pane.show(k, sign, before, after)
     local t = pane.list[k]
     if not t or not t.b or pane.hidden or not usable(k) or not C.model.ready() then return false end
-    if not pane.good[k] and (not pane.note or pane.note.early) then noted() end       -- the note goes first
+    if not known(k) and (not pane.note or pane.note.early or not pane.note.set[k]) then noted(k) end         -- the note goes first
     local was = feel and feel.hush
     if feel then feel.hush = true end           -- what the game does with it must not shake controller 1
     local ok, e = pcall(function()
@@ -7703,6 +7711,7 @@ end
 local function fit(x)
     if parts.off then sound("no") return hint(C.tr("Not this time: the game closed when a part was changed", "Esta vez no: el juego se cerró al cambiar una pieza")) end
     local part, gun, on = guid(x.part.q1, x.part.q2), guid(x.gun.q1, x.gun.q2), on_gun(x.part)
+    C.pane.clear()
     parts.change()
     quiet(function()
         if on then bag.case:call("unequipParts(System.Guid)", part) end

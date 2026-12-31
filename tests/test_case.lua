@@ -205,7 +205,7 @@ local file = {}                                -- what is kept from one session 
 local env = setmetatable({ json = { load_file = function(n) return file[n] end, dump_file = function(n, v) file[n] = v end }, min = math.min, max = math.max, abs = math.abs, floor = math.floor, IN_HAND = "hand", NEXT_EQUIP = "next", APPLY = 0x28, EQUIP = 0, feel = {},
     C = { tr = function(en) return en end, slots = function() return { table.unpack(slots) } end, n = 0, armed = true, play = true, two = { hp = hp }, pad = obj { get_Button = 0 },
         twin = { got = function() return true end, with = function(what, f) watched = watched + 1 f() end },
-        pane = { list = {}, curtain = function() end, can = function() return true end, up = function() return false end, show = function() return false end },
+        pane = { list = {}, curtain = function() end, clear = function() end, can = function() return true end, up = function() return false end, show = function() return false end },
         model = { ready = function() return false end, soon = function() return false end, faces = { flip = function() end } },
         p1 = obj { get_HitPoint = function() return hp1 end, get_HeadUpdater = function() return obj { get_UniqueInventoryController = "keys", addMaxHitPoint = function(_, n) hp1.full = hp1.full + n end } end },
         p2 = obj { get_HeadUpdater = function() return obj { requestEquipInventory = function() asked = asked + 1 if quick then hand = slot_weapon() end end, requestWeaponEquip = function() guns, hand = guns + 1, slot_weapon() end,
@@ -464,7 +464,8 @@ panel[48].f._ScrollList = obj { get_Loop = function(l) return l.round == true en
 env.C.fixed = function(o, at) assert(o == case) return texts[at] or 0 end
 local signs, marked = {}, 0
 local first, missed = {}, {}
-env.C.pane = { list = {}, curtain = function() end, can = function(k) return true end, first = function(k) if k > 1 then first[k] = (first[k] or 0) + 1 end end, seen = function(k) assert(k > 1) end, miss = function(k, e) missed[#missed + 1] = e end, up = function(k) return signs[k] ~= nil and signs[k].n >= env.C.n - 2 end, marks = function(t, l) t.marks = l marked = #l end, stand = { use = function(t, k, n, e) t.spot, t.lines, t.side = e, n, e.c > 6 and 1 or 0 return t.side end },
+local cleared = 0
+env.C.pane = { list = {}, curtain = function() end, clear = function() cleared = cleared + 1 end, can = function(k) return true end, first = function(k) if k > 1 then first[k] = (first[k] or 0) + 1 end end, seen = function(k) assert(k > 1) end, miss = function(k, e) missed[#missed + 1] = e end, up = function(k) return signs[k] ~= nil and signs[k].n >= env.C.n - 2 end, marks = function(t, l) t.marks = l marked = #l end, stand = { use = function(t, k, n, e) t.spot, t.lines, t.side = e, n, e.c > 6 and 1 or 0 return t.side end },
     show = function(k, sign, before, after)
         local t = signs[k]
         if not t or t.n < env.C.n - 1 then t = { b = panel[k] } signs[k], env.C.pane.list[k] = t, t before(panel[k], t) end
@@ -519,7 +520,7 @@ check(said() == "caption 3, guide 22, 2 recipes, side 0, mode 2", "and to the li
 broken.rows = true press(X) for i, o in ipairs(bag.menu) do if o[1] == "Craft" then bag.menu.i = i end end press(X) said() check(#missed == 1 and t.idle and bag.recipes and bag.recipes.bad, "a list that is not as expected is left out: " .. tostring(missed[1])) wait(1) show("23_recipes_drawn") check(written("Handgun Ammo") and written("Hand Grenade"), "and drawn")
 press(O_) check(said():find("3 options of 5") and lit() == "7 ", "the options are still those of the game") press(O_) broken.rows, broken.more = nil, nil
 on(0, 0) press(X) for i, o in ipairs(bag.menu) do if o[1] == "Attach Parts" then bag.menu.i = i end end said() press(X) check(said() == "parts 9- 9-, side 0, mode 3" and t.lines == 2 and first[3] == 1, "the parts that go with a gun")
-show("24_parts") check(count("o") <= 2 and not written("Red Dot Sight"), "not drawn either") press(DOWN) check(said() == "line 1", "down") press(X) check(said() == "parts 9- 9+, line 1" and on_part[stock] == rifle, "put on, and it is seen there") wait(33) check(said() == "guide 18, mode 0" and not bag.parts, "before it closes")
+show("24_parts") check(count("o") <= 2 and not written("Red Dot Sight"), "not drawn either") press(DOWN) check(said() == "line 1", "down") local before = cleared press(X) check(said() == "parts 9- 9+, line 1" and on_part[stock] == rifle and cleared == before + 1, "put on, and it is seen there") wait(33) check(said() == "guide 18, mode 0" and not bag.parts, "before it closes")
 ---- the sticks: one of them when it is let go, and nothing with both, which is for the menu of the co-op
 local function stick(...) for _, k in ipairs { ... } do clock = clock + 1 bag.input(k[1], k[2], 0, 0, 0, 0) end bag.input(0, 0, 0, 0, 0, 0) end
 case.sorted, drawn = nil, false

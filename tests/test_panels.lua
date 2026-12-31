@@ -96,8 +96,8 @@ local function start(more)
         ValueType = { new = function(t) assert(t.size) return obj("via.Size") end }, try = function(_, f, ...) return f(...) end, Vector3f = { new = function(x, y, z) return { x = x, y = y, z = z } end },
         json = { load_file = function() return file and load("return " .. file)() end, dump_file = function(_, t)
             writes = writes + 1
-            local s = {} for k, v in pairs(t.strikes) do s[#s + 1] = string.format("[%q] = %d", k, v) end
-            file = string.format("{ version = %d, trying = %s, list = %s, careful = %s, strikes = { %s } }", t.version, t.trying and string.format("%q", t.trying) or "nil", t.list and string.format("%q", t.list) or "nil", tostring(t.careful), table.concat(s, ", "))
+            local s, q = {}, {} for k, v in pairs(t.strikes) do s[#s + 1] = string.format("[%q] = %d", k, v) end for k in pairs(t.fine or {}) do q[#q + 1] = string.format("[%q] = true", k) end
+            file = string.format("{ version = %d, trying = %s, list = %s, careful = %s, strikes = { %s }, fine = { %s } }", t.version, t.trying and string.format("%q", t.trying) or "nil", t.list and string.format("%q", t.list) or "nil", tostring(t.careful), table.concat(s, ", "), table.concat(q, ", "))
         end },
         log = { info = function(s) logs[#logs + 1] = s end },
         sdk = { hook = function(m, pre) hooks[m.name] = pre end, to_int64 = function(v) return v end, to_managed_object = function(v) return mem[v] end, PreHookResult = { SKIP_ORIGINAL = "skip" },
@@ -413,12 +413,25 @@ w.C.bag.on = true w.frame(100, function() ask(23) ask(51) end) check(table.conca
 w.crash = 51 w.frame(80, function() ask(23) ask(51) end) check(w.pane.good[23] and trying() == "51", "then the next")
 w.frame(60, function() ask(23) ask(51) end) file, closed = closed, nil check(trying() == "51", "(it closed again)")
 w = start() check(logs[#logs]:find("left out this time"), "and the one that did it is left out: " .. logs[#logs])
-w.C.bag.on = true w.frame(520, function() ask(23) ask(51) menu(m) places() end) check(table.concat(w.made, " ") == "23 22 99" and w.pane.up(23) and not w.pane.up(51) and w.pane.report():find("buttons left out this time"), "the others are used: " .. w.pane.report())
+w.C.bag.on = true w.frame(520, function() ask(23) ask(51) menu(m) places() end) check(table.concat(w.made, " ") == "23 22 99 48" and w.pane.up(23) and not w.pane.up(51) and w.pane.report():find("buttons left out this time"), "the others are used: " .. w.pane.report())
 w.C.bag.on, w.C.bag.closed = false, w.n w.frame(100) check(not trying(), "(closed by its player)")
 w = start { crash = 51 } w.C.bag.on = true w.frame(400, function() ask(23) ask(51) places() end) file, closed = closed, nil check(trying() == "51", "(and once more)")
 w = start() w.C.bag.on = true w.frame(520, function() ask(23) ask(51) menu(m) places() end) w.C.bag.on, w.C.bag.closed = false, w.n w.frame(100)
 w = start() w.C.bag.on = true w.frame(520, function() ask(23) ask(51) menu(m) places() end)
 check(not w[51] and w.pane.up(23) and w.pane.up(99) and w.pane.report():find("buttons left out,"), "after two times, for good: " .. w.pane.report())
+---- those that have already been seen working on this console are not suspected any more, whatever closes the game
+file = nil w = start() w.C.bag.on = true
+local function all() ask(23) ask(51) menu(m) end
+w.frame(200, all) check(trying() == "23 51 22 99 48", "(two of them have not been used yet)")
+w = start { settled = true } check(logs[#logs]:find("one by one"), "(it closed for another reason)")
+w.frame(200) check(#w.made == 5 and not trying(), "all of them are made before the case is opened, as always")
+w.C.bag.on = true w.frame(1, all) check(w[23].b.opens == 1 and w[51].b.opens == 1 and w[22].b.opens == 1 and w.pane.up(22) and trying() == "99", "and the ones that work are there at once")
+w.frame(30, all) w.frame(5, function() all() throw() end) check(w[48].b.opens == 1 and trying() == "48", "only one that has never been seen is suspected, and only while it is on the screen: " .. tostring(trying()))
+w.frame(130, function() all() throw() end) check(w.pane.good[48] and trying() ~= "48", "seen working")
+w.frame(200, function() all() places() end) check(w.pane.good[99] and not trying(), "the last one")
+w.C.bag.on, w.C.bag.closed = false, w.n w.frame(100) local count = writes
+w = start { settled = true } w.frame(200) w.C.bag.on = true w.frame(60, function() all() places() end) check(writes == count and #w.made == 5 and w.pane.up(99), "from then on there is nothing to note")
+w = start { settled = true } check(logs[#logs] and not trying(), "(it closed again with everything open)") w.frame(60) w.C.bag.on = true w.frame(20, all) check(w.pane.up(23) and w.pane.up(51) and w.pane.up(22), "and it costs nothing")
 ---- it closes with one of the lists on the screen
 file = nil
 local function crash(k) w = start() w.C.bag.on = true w.frame(200, function() ask(23) ask(51) menu(m) end) w.frame(20, function() ask(23) ask(51) menu(at(1, 2)) end) check(w.pane.can(2) and w.pane.can(3), "(both lists can be used)") w.frame(10, function() ask(23) ask(51) menu(list(k, 1, 3, 5)) end) end
@@ -426,6 +439,7 @@ crash(3) check(listing() == "3" and trying() == "23 51 22 99 48", "(it closed wi
 w = start() check(not listing() and not trying() and logs[#logs]:find("original lists") and not w.pane.can(3) and w.pane.can(2) and w.pane.can(1), "that list is left out this time, and nothing else: " .. logs[#logs])
 w.C.bag.on = true w.frame(60, function() ask(23) ask(51) menu(m) end) check(table.concat(w.made, " ") == "23 51 22 99 48", "the panels are made as always")
 w.C.bag.on, w.C.bag.closed = false, w.n w.frame(100)
+crash(3) w.pane.clear() check(not listing(), "what is changed from a list has a note of its own") w = start() check(w.pane.can(3), "and then the list is not to blame")
 crash(3) w = start() check(not w.pane.can(3), "(and again)") w = start() check(not w.pane.can(3) and w.pane.can(2), "after two times, for good")
 w.pane.miss(2, "made up") w.pane.miss(2, "made up") check(w.pane.can(2), "an error in one of them: it is tried again") w.pane.miss(2, "made up") check(not w.pane.can(2) and w.pane.can(1), "three times, and it is drawn here; the options stay")
 ---- errors of the game do not close anything
