@@ -11,8 +11,9 @@ C.one, C.two = {}, {}                           -- health of each player: hp, do
 __coop = C
 C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 14     -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
--- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other.
-C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, friendly = false, auto = false }, {}
+-- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other; share: what one picks up is for both;
+-- guns: the new weapons of player 1 too; enemies: how much they take to fall, in %; alone: seconds to get up without help, 0 never.
+C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, friendly = false, auto = false, share = false, guns = true, enemies = 100, alone = 30 }, {}
 do
     local k = json.load_file("coop_settings.json") or {}
     for n, v in pairs(C.USUAL) do if type(k[n]) == type(v) then C.set[n] = k[n] else C.set[n] = v end end
@@ -791,6 +792,15 @@ function C.rides_along()                        -- does what the second controll
     if not C.wanted or C.kind ~= C.RIDES or not C.riding or C.menu or not C.dev or not C.pad or C.board.holds(1) or C.board.holds(2) then return false end
     return (C.pad:call("get_Button") or 0) & (PAD.TOUCH | PAD.OPTIONS | PAD.TRIANGLE) == 0      -- the menus are for player 1
 end
+-- Either of them can stop the game. The button is added to what player 1 presses while it is the only one that is held, and in
+-- the menu that opens both controllers count until it is closed.
+function C.stops()
+    local h = C.halt
+    if not C.dev or not C.pad or not C.p2 or h.menu and not C.menu then C.halt = nil return false end
+    if C.menu then h.menu = true return true end
+    if C.n - h.n > 60 then C.halt = nil return false end
+    return (C.pad:call("get_Button") or 0) & 0x1FFFF == PAD.OPTIONS
+end
 local function spawn_step()
     if not C.wanted then return end
     if C.recast and S.stage == "ready" and not cast.since then      -- the last change first
@@ -887,9 +897,9 @@ sdk.hook(sdk.find_type_definition("share.hid.Command"):get_method("updateKeyAssi
         local pressed = (C.pad:call("get_Button") or 0) & (C.use_bit or CROSS) ~= 0
         if not pressed then C.let = true end                       -- not with the press that picked it up
         if pressed and C.let then st.keys, st.cmd = sdk.to_managed_object(args[3]), sdk.to_managed_object(args[2]) end
-    elseif user ~= SLOT and C.riding and C.rides_along() then
+    elseif user ~= SLOT and (C.halt and C.stops() or C.riding and C.rides_along()) then
         st.keys, st.cmd = sdk.to_managed_object(args[3]), sdk.to_managed_object(args[2])
-        if not C.shared then C.shared = true log.info("the controller of player 2 is added to the one of player 1 for the ride") end
+        if not C.shared and C.riding then C.shared = true log.info("the controller of player 2 is added to the one of player 1 for the ride") end
     elseif C.let and C.kind ~= 14 then C.let = nil end
     if user == 0 and (C.one.down and not C.one.held and C.n - C.one.down < 3 or C.board.holds(1)) then return sdk.PreHookResult.SKIP_ORIGINAL end
     if user ~= SLOT then return end
@@ -1691,6 +1701,7 @@ local function control()
     local down = b & ~prev
     prev = b
     if b & PAD.TOUCH ~= 0 and down & PAD.OPTIONS ~= 0 then try("join or leave", C.toggle) hands.used = C.n return end
+    if down & PAD.OPTIONS ~= 0 and C.p2 and C.play and not C.menu and not C.bag.on and not C.board.holds(1) and not C.board.holds(2) then C.halt = { n = C.n } log.info("player 2 asks for the pause") end
     if b & 0x1FFFF ~= 0 or dead(l.x) ~= 0 or dead(l.y) ~= 0 or dead(r.x) ~= 0 or dead(r.y) ~= 0 then hands.used = C.n end      -- somebody has it
     local use = C.use_bit or CROSS
     if not C.p2 and down & 0xFFFF ~= 0 and not C.wanted and C.play and not C.menu and os.clock() - (C.told or -99) > 45 then     -- somebody has picked it up
@@ -3923,6 +3934,7 @@ function loot.take(drop, id)                    -- true if it was settled here
         loot.taken = loot.taken + 1
         C.found = true
         if not C.twin.got(id, n) or not C.twin.on(21) then loot.note(name .. " +" .. n) end
+        if C.both and C.set.share then C.both.owe(1, id, n) end
     else loot.note("No room in the case") end
     if loot.taken <= 60 then log.info(string.format("player 2 picks up item %d (%s): %d of %d, carries %d", id, name, n, left, had + max(n, 0))) end
     return true
@@ -4174,6 +4186,153 @@ sdk.hook(sdk.find_type_definition("chainsaw.SaveLoadMenuGuiManager"):get_method(
     loot.now, loot.fresh = loot.copy(loot.kept.slots[tostring(slot)]), true
     log.info("the game loaded slot " .. slot .. (next(loot.now) and ": player 2 has a case of its own there" or ": nothing of player 2 there"))
 end, nil)
+-- What is found, for both: two options of the menu. With the first one, what a player picks up goes to the other one too,
+-- as much of it. With the second one, so do the weapons that player 1 finds, buys or improves: player 2 cannot go to the
+-- merchant, and without this has them the next time it joins, which is when its case is copied again.
+;(function()
+local both = { due = {}, gave = 0, guns = 0, better = 0, full = {}, done = {}, edge = {}, FILE = "re4coop_weapons.json", VERSION = 1 }
+C.both = both
+local GUN, BLADE, IDENT, LEVELS, PATTERN = 5, 6, 0x18, 0x58, 0x60       -- ItemType; Item.ID, WeaponItem.CustomLevelInWeapon and LimitBreakCustomPattern
+local LISTS = { [0x18] = 0x50, [0x20] = 0x40, [0x28] = 0x14 }           -- the lists of levels, and the last number of the ones each of them has
+local function player1s() local h = C.p1 and C.p1:call("get_HeadUpdater") return h and h:call("get_InventoryController") end
+function both.owe(who, id, n)
+    if #both.due < 40 then both.due[#both.due + 1] = { who = who, id = id, n = n } end
+end
+sdk.hook(sdk.find_type_definition("chainsaw.InventoryControllersInfo"):get_method("onPickupedItemBase"), function(args)        -- once it is in the case, and only for what was there to be picked up
+    if not C.set.share or not C.p1 or not C.p2 or not C.armed then return end
+    local id, what, n = sdk.to_managed_object(args[3]), sdk.to_int64(args[4]) & 0xFFFFFFFF, sdk.to_int64(args[5]) & 0xFFFFFFFF
+    if not id or addr(id) ~= addr(C.p1:call("get_ID")) and (id:call("get_Group") ~= GROUP or id:call("get_Index") ~= 0) then return end
+    if n > 0 and n < 10000 and loot.name(what) then both.owe(2, what, n) end
+end, nil)
+local function announce(who, id, n)             -- the line on the side of its half, which is the one of the game
+    if who == 2 then
+        if not C.twin.got(id, n) or not C.twin.on(21) then loot.note((loot.name(id) or "Weapon") .. " +" .. n) end
+        return
+    end
+    local m = single("chainsaw.ActivityLogManager")
+    local r = m and sdk.create_instance("chainsaw.gui.ItemGetLogRequest"):add_ref()
+    if not r then return end
+    r:call(".ctor(System.Int32, chainsaw.ItemID, chainsaw.gui.LogOwnerType, chainsaw.StatusEffectID)", n, id, 0, -1)
+    m:call("requestLog(chainsaw.gui.LogRequestBase, System.Boolean)", r, false)
+end
+local function pay(x)                           -- a made-up thing goes in the way the supplies do
+    local case = x.who == 1 and player1s() or x.who == 2 and loot.case()
+    if not case or not contents(case) then return end
+    local left = x.n
+    for _ = 1, 8 do
+        local item = left > 0 and loot.SHOP:call(nil, x.id, 1)
+        if not item then break end
+        item:call("setItemCount", min(left, max(1, item:call("get_StackMax") or 1)))
+        local n = loot.into(case, x.id, item)
+        if n <= 0 then break end
+        left = left - n
+    end
+    both.gave = both.gave + 1
+    if both.gave <= 60 then log.info(string.format("item %d for both: %d of %d for player %d", x.id, x.n - left, x.n, x.who)) end
+    if x.who == 2 and left < x.n then C.found = true end
+    if left < x.n then announce(x.who, x.id, x.n - left) elseif x.who == 2 then loot.note("No room in the case") end
+end
+---- weapons
+local function key(o) return o:read_qword(IDENT) .. " " .. o:read_qword(IDENT + 8) end
+local function weapons(case)                    -- by its identifier, which a copy keeps
+    local out = {}
+    for _, s in ipairs(C.slots(contents(case))) do
+        local o = node(s, 0x10)
+        local kind = o and loot.KIND:call(nil, o:read_dword(loot.ID))
+        if kind == GUN or kind == BLADE then out[key(o)] = o end
+    end
+    return out
+end
+function both.levels(o)                         -- everything that was improved in it, to compare
+    local l, out = node(o, LEVELS), { o:read_dword(PATTERN) }
+    for _, at in ipairs({ 0x18, 0x20, 0x28 }) do
+        local list = l and node(l, at)
+        local all = list and node(list, 0x10)
+        local n = all and min(list:read_dword(0x18), all:read_dword(0x1C), 32) or 0
+        out[#out + 1] = "/" .. n
+        for i = 0, n - 1 do
+            local x = node(all, 0x20 + i * 8)
+            for k = 0x10, x and LISTS[at] or 0, 4 do out[#out + 1] = x:read_dword(k) end
+        end
+    end
+    return table.concat(out, " ")
+end
+local function improve(from, to)                -- the levels of a copy are its own: they are changed for a copy of the ones there are now
+    local twin = from:call("getCopy")
+    local l = twin and node(twin, LEVELS)
+    if not l then return false end
+    l:add_ref()                                 -- its item keeps it from now on
+    to:write_qword(LEVELS, addr(l))
+    to:write_dword(PATTERN, twin:read_dword(PATTERN))
+    to:call("onCustomized()")
+    local g, eq = ValueType.new(sdk.find_type_definition("System.Guid")), C.p2:call("get_HeadUpdater"):call("get_Equipment")
+    g:write_qword(0, to:read_qword(IDENT)) g:write_qword(8, to:read_qword(IDENT + 8))
+    if eq then eq:call("onItemCustomized(System.Guid)", g) end      -- the one in hand is told
+    return true
+end
+local function allowed()                        -- asked right before its case is touched: if the game closed the first time that was done, it is not done again
+    if both.good then return true end
+    if not both.note then
+        both.note = json.load_file(both.FILE) or {}
+        if both.note.version ~= both.VERSION then both.note = {} end
+        if both.note.trying then both.off = true log.info("the game closed while a weapon was being copied: left out this time") end
+        both.good = both.note.good
+    end
+    if both.off or both.good then return not both.off end
+    if not both.since then both.since = C.n json.dump_file(both.FILE, { version = both.VERSION, trying = true }) end
+    return true
+end
+local function copy_guns(one, two)
+    local a, b, more = weapons(one), weapons(two), 0
+    for k, o in pairs(a) do
+        local mine, id = b[k], o:read_dword(loot.ID)
+        local edge = o:call("get_CurrentDurability") or 0
+        if not mine then
+            if not C.bag.gone[k] and not both.full[k] and not both.done[k] then
+                if not allowed() then return end
+                if o:call("isPartsEquipped()") == true then return true end       -- its parts are other items: the whole case is copied again
+                local had, twin = two:call("getItemCountSum(chainsaw.ItemID)", id) or 0, o:call("getCopy")
+                if twin then two:call("pickupItem(chainsaw.Item)", twin) end
+                if (two:call("getItemCountSum(chainsaw.ItemID)", id) or 0) > had then
+                    both.done[k], both.guns, C.found = true, both.guns + 1, true
+                    log.info("player 2 gets the weapon player 1 has now: item " .. id)
+                    announce(2, id, 1)
+                else
+                    both.full[k] = true
+                    log.info("no room in the case of player 2 for item " .. id)
+                    C.board.say({ en = "No room in player 2's case for the new weapon", es = "No hay lugar en el maletín del jugador 2 para el arma nueva" }, 5, 2)
+                end
+            end
+        elseif both.levels(o) ~= both.levels(mine) then
+            if not allowed() then return end
+            if improve(o, mine) then more, both.better = more + 1, both.better + 1 log.info("a weapon of player 2 is improved like the one of player 1: item " .. id) end
+        end
+        if mine and both.edge[k] and edge > both.edge[k] and edge > (mine:call("get_CurrentDurability") or 0) then       -- player 1 had it repaired
+            mine:call("setDurability(System.Int32)", edge)
+            log.info("a weapon of player 2 is repaired like the one of player 1: item " .. id)
+        end
+        both.edge[k] = edge
+    end
+    if more > 0 then C.board.say({ en = "Player 2's weapons have the same upgrades now", es = "Las armas del jugador 2 ya tienen las mismas mejoras" }, 5, 2) end
+end
+function both.step()                            -- every frame
+    if both.since and C.n - both.since > 300 then both.good, both.since = true, nil json.dump_file(both.FILE, { version = both.VERSION, good = true }) end
+    if not C.p2 or not C.armed or S.stage ~= "ready" then both.due, both.full, both.done, both.edge = {}, {}, {}, {} return end
+    if C.menu or C.bag.on then both.look, both.full = C.n + 30, {} end      -- the merchant is there, or somebody is making room
+    if not C.play or C.menu or C.armt then return end
+    if both.due[1] and (both.due[1].who == 1 or not C.bag.on) then pay(table.remove(both.due, 1)) end
+    if not C.set.guns or C.arsenal or both.off or C.bag.on or C.n < (both.look or 0) or C.two.down or C.two.held then return end
+    both.look = C.n + 120
+    local one, two = player1s(), loot.case()
+    if not one or not two or addr(one) == addr(two) or not contents(one) or not contents(two) then return end
+    if copy_guns(one, two) and (both.whole or 0) < 5 then
+        both.whole = (both.whole or 0) + 1
+        log.info("player 1 has a new weapon with parts on it: the case of player 2 is copied again")
+        C.remember()
+        C.arms, C.armt = 0, C.n + 5
+    end
+end
+end)()
 -- Healing: holding the button uses the item of its case that wastes the least. The ones that also raise the limit for good
 -- are the last ones to go.
 function loot.worth(item, full)                 -- the health an item gives, and how much it raises the limit for good, if it does
@@ -4642,7 +4801,7 @@ end
 -- Neither player reaches the game's own death while the other one stands: health stops at 1 and that player is out
 -- of action until the other one, next to it, holds the button for a moment, or until some time passes. With both down the game ends.
 local HP, NO_DAMAGE, NO_DEATH = 0x14, 0x19, 0x1A        -- fields of chainsaw.HitPoint
-local LIFT, REACH, ALONE = 2, 3, 30                     -- seconds holding the button, metres, seconds until it gets up by itself
+local LIFT, REACH = 2, 3                                -- seconds holding the button, metres
 local DEAD_HEAD = 0x20                                  -- PlayerBehaviorTreeAction_MFSM_Base.HeadUpdater
 local NORMAL = 1                                        -- PlayerDefine.DeadType.Normal
 local hurt = { hits = 0, falls = 0, blocked = 0, friendly = 0 }
@@ -4670,6 +4829,33 @@ end, function(ret)
     if thread.get_hook_storage().who then hurt.inside = nil end
     return ret
 end)
+-- Two players are twice the shots: an option of the menu makes enemies take more of them. Only the health they lose is less:
+-- how they react stays the same, and so does a hit that the game has already marked as the last one.
+do
+local DAMAGE, KILLS, ENEMY = 0x88, 0xCD, "chainsaw.EnemyHeadUpdater"         -- HitController.DamageInfo
+local kinds = {}
+sdk.hook(sdk.find_type_definition("chainsaw.CharacterHeadUpdater"):get_method("onHitDamage"), function(args)       -- this is the step that takes the health away
+    local st, k = thread.get_hook_storage(), C.set.enemies
+    st.info = nil
+    if k <= 100 or not C.head then return end
+    local o, i = sdk.to_managed_object(args[2]), sdk.to_managed_object(args[3])
+    local t = o and o:get_type_definition()
+    local name = t and t:get_full_name()
+    if not name or not i then return end
+    if kinds[name] == nil then kinds[name] = t:is_a(ENEMY) == true end
+    local d = i:read_dword(DAMAGE)
+    if d >= 0x80000000 then d = d - 0x100000000 end
+    if not kinds[name] or i:read_byte(KILLS) ~= 0 or abs(d) < 2 then return end
+    st.info, st.was = i, d
+    i:write_dword(DAMAGE, max(1, math.floor(abs(d) * 100 / k + 0.5)))
+    hurt.tough = (hurt.tough or 0) + 1
+    if hurt.tough <= 5 then log.info(string.format("enemies take more to fall: %d of %d for %s", i:read_dword(DAMAGE), d, name)) end
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if st.info then st.info:write_dword(DAMAGE, st.was & 0xFFFFFFFF) st.info = nil end
+    return ret
+end)
+end
 -- Deadly attacks ask for the death directly. For player 1 only those of a hit are held back: a fall or a trap
 -- leaves nobody to lift.
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("requestDead"), function(args)
@@ -4942,7 +5128,7 @@ local function wait_for_help(me, c, other, dt)
     if me.lifted then me.near = me.near + dt
     elseif not other.held then me.near = max(0, me.near - dt) end        -- held by an enemy: it waits
     if me.near >= LIFT then return get_up(me, c, 0.5, "lifted by " .. name(other)) end
-    if me.t < ALONE then return end
+    if C.set.alone <= 0 or me.t < C.set.alone then return end
     if me == C.two then try("bring", bring) end
     get_up(me, c, 0.25, "alone")
 end
@@ -5190,7 +5376,8 @@ local function health_bar()
     local mine, yours = fallen * 960 - 480, other * 960 - 480           -- the middle of each half
     imgui.push_font_size(28)
     centered(C.tr("You are down", "Caíste"), mine, 640)
-    centered(string.format(me.lifted and C.tr("Player %d is lifting you", "El jugador %d te está levantando") or C.tr("Player %d can lift you, or wait %d s", "El jugador %d te puede levantar, o esperá %d s"), other, math.ceil(ALONE - me.t)), mine, 680)
+    centered(string.format(me.lifted and C.tr("Player %d is lifting you", "El jugador %d te está levantando") or C.set.alone <= 0 and C.tr("Player %d can lift you", "El jugador %d te puede levantar")
+        or C.tr("Player %d can lift you, or wait %d s", "El jugador %d te puede levantar, o esperá %d s"), other, max(0, math.ceil(C.set.alone - me.t))), mine, 680)
     if me.close then
         local text = (me.lifted and C.tr("Lifting player ", "Levantando al jugador ") or C.tr("Hold to lift player ", "Mantené para levantar al jugador ")) .. fallen
         centered(text, yours + 16, 680)
@@ -9443,7 +9630,14 @@ C.board = coop_menu({
                 enabled = function() return C.wanted or C.pad ~= nil, { en = "There is no second controller.", es = "No hay un segundo control." } end, action = C.toggle, close = true },
             { label = { en = "Bring player 2 to player 1", es = "Traer al jugador 2 con el 1" }, help = { en = "The same as pressing L3 and R3 for a moment on the second controller.", es = "Lo mismo que apretar L3 y R3 un momento en el segundo control." },
                 enabled = function() return here(), ALONE end, action = fetch, close = true },
-            kept("friendly", { en = "Friendly fire", es = "Fuego amigo" }, { en = "The shots and blows of one player also hurt the other one.", es = "Los disparos y golpes de un jugador también lastiman al otro." }, { values = "switch" }) },
+            kept("friendly", { en = "Friendly fire", es = "Fuego amigo" }, { en = "The shots and blows of one player also hurt the other one.", es = "Los disparos y golpes de un jugador también lastiman al otro." }, { values = "switch" }),
+            kept("share", { en = "Items picked up", es = "Lo que se junta" }, { en = "Ammunition, herbs, materials and grenades. For both: what one player picks up, the other one gets too.", es = "Balas, hierbas, materiales y granadas. Para los dos: lo que junta uno también lo recibe el otro." },
+                { values = { { false, { en = "Each their own", es = "Cada uno lo suyo" } }, { true, { en = "For both", es = "Para los dos" } } } }),
+            kept("guns", { en = "New weapons for both", es = "Armas nuevas para los dos" }, { en = "What player 1 finds, buys or upgrades is for player 2 too, right away. Off: the next time they join.", es = "Lo que el jugador 1 encuentra, compra o mejora también es para el 2, en el momento. Si no, cuando vuelva a entrar." }, { values = "switch" }),
+            kept("enemies", { en = "Enemies with two players", es = "Enemigos con dos jugadores" }, { en = "How much it takes to bring them down while player 2 is playing.", es = "Cuánto aguantan mientras juega el jugador 2." },
+                { values = { { 100, { en = "Normal", es = "Normales" } }, { 150, { en = "Tougher", es = "Más resistentes" } }, { 200, { en = "Twice as tough", es = "El doble de resistentes" } } } }),
+            kept("alone", { en = "Getting up alone", es = "Levantarse solo" }, { en = "How long a player who is down waits to get up, with little health, if nobody lifts them.", es = "Cuánto espera el que cayó para levantarse, con poca vida, si nadie lo levanta." },
+                { values = { { 30, "30 s" }, { 60, "60 s" }, { 0, { en = "Never", es = "Nunca" } } } }) },
         { title = { en = "PLAYER 2", es = "JUGADOR 2" },
             { label = { en = "Look", es = "Aspecto" }, get = function() return cast.name or "" end, set = function(v) cast.pick(v ~= "" and v or nil) end, values = looks,
                 help = { en = "Only characters that are loaded in this part of the game.", es = "Solo los personajes cargados en esta parte del juego." },
@@ -9482,6 +9676,7 @@ C.board = coop_menu({
             row({ en = "Heal", es = "Curarse" }, { en = "Hold Triangle", es = "Mantener Triángulo" }, { en = "Uses the herb or food that is enough and wastes the least.", es = "Usa la hierba o comida que alcanza y desperdicia menos." }),
             row({ en = "Attaché case", es = "Maletín" }, { en = "Triangle", es = "Triángulo" }, { en = "It opens on their half, and player 1 keeps playing.", es = "Se abre en su mitad, y el jugador 1 sigue jugando." }),
             row({ en = "Change weapon", es = "Cambiar de arma" }, { en = "D-pad", es = "Cruceta" }, { en = "Each player has their own shortcuts, set in the case.", es = "Cada jugador tiene los suyos, y se eligen en el maletín." }),
+            row({ en = "Pause", es = "Pausa" }, "Options", { en = "Either controller stops the game, and both work in its menu.", es = "Cualquiera de los dos controles frena el juego, y en su menú sirven los dos." }),
             row({ en = "Quick turn", es = "Media vuelta" }, { en = "Stick back + Circle", es = "Stick atrás + Círculo" }, { en = "The same as player 1. Everything else is as in the game too.", es = "Igual que el jugador 1. Todo lo demás también es como en el juego." }) },
         { title = { en = "REPORT", es = "INFORME" },
             { label = { en = "Mark this moment", es = "Marcar este momento" }, action = function() C.mark() end, close = true,
@@ -9541,7 +9736,7 @@ function C.state()
     local axis = l and string.format("%.2f %.2f", l.x, l.y) or "none"
     log.info(string.format("health: hits %d, falls %d, between players %d left out and %d not, down %s", hurt.hits, hurt.falls, hurt.blocked, hurt.friendly, tostring(C.one.down and "player 1" or C.two.down and "player 2")))
     log.info(string.format("doors: player 2 reached %d areas, used %d", use.hits or 0, use.done))
-    log.info(string.format("items: player 2 took %d, %d more for player 1, %d out of sight", loot.taken, loot.shared, use.behind or 0))
+    log.info(string.format("items: player 2 took %d, %d more for player 1, %d out of sight; for both %d, weapons %d, improved %d", loot.taken, loot.shared, use.behind or 0, C.both.gave, C.both.guns, C.both.better))
     log.info("controller of player 2: " .. C.feel.report())
     log.info("camera 2 and the weapons: " .. C.kick.report())
     log.info("camera 2 like the one of the game: " .. C.framing.report())
@@ -9599,6 +9794,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     end
     if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on and C.n % 30 == 0 then try("stray", stray) if not C.two.down then try("rearm", rearm) end end
     if C.p1 and C.play and C.n % 30 == 0 then try("endless ammunition", C.endless_step) end
+    if C.p1 then try("what is for both", C.both.step) end
     if (C.n % 600 == 0 or C.noted ~= (C.bag.closed or 0) + loot.taken) and C.n % 30 == 0 and C.p2 and C.armed and S.stage == "ready" and C.play and not C.bag.on then
         C.noted = (C.bag.closed or 0) + loot.taken      -- now and then, and after something changed
         try("its case", C.remember)

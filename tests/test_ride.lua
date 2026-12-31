@@ -52,4 +52,15 @@ kind = 2 playing() check(ask(0) ~= "", "back in the boat both count again")
 kind = 0 check(playing() == true and C.riding == nil, "on foot again: the screen can be split")
 check(ask(0) == "", "and each controller is for its own player")
 kind = 14 playing() buttons = 0 ask(0) buttons = 32 check(ask(0) == "commands of 1 from device 2", "the window of a new item is closed by either of them, as before")
+---- either of them stops the game
+C.p2, kind = {}, 0 playing() buttons = OPTIONS C.halt = { n = C.n }
+check(ask(0) == "commands of 1 from device 2", "the button of the pause of the second controller is added to what player 1 presses")
+f, r = ask(1) check(f == "commands of 2 from device 2" and r == "skip", "and player 2 goes on as always")
+buttons = OPTIONS | L2 check(ask(0) == "" and C.halt, "not with something else pressed: player 1 would do it too")
+buttons = 0 check(ask(0) == "" and C.halt, "let go, nothing is added while the menu comes")
+C.n, C.menu = C.n + 20, true check(ask(0) ~= "" and C.halt.menu, "the menu is open: both controllers count in it") buttons = L2 check(ask(0) ~= "", "with any button") buttons = TOUCH check(ask(0) ~= "", "all of them")
+C.menu = nil check(ask(0) == "" and C.halt == nil, "closed: each one for its own player")
+C.menu = true check(ask(0) == "", "a menu that player 1 opens is for player 1") C.menu = nil
+buttons, C.halt = OPTIONS, { n = C.n } C.n = C.n + 61 check(ask(0) == "" and C.halt == nil, "if no menu comes in a second it is forgotten")
+C.halt = { n = C.n } C.p2 = nil check(ask(0) == "" and C.halt == nil, "nor if player 2 is not there any more")
 print("ride: all right")

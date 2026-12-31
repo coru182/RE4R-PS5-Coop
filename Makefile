@@ -59,6 +59,7 @@ test: re4host re4dump_pc re4hook_pc run_lua
 	./run_lua tests/test_sound.lua
 	./run_lua tests/test_menu.lua
 	./run_lua tests/test_pages.lua
+	./run_lua tests/test_both.lua
 	./run_lua tests/test_panels.lua
 	./run_lua tests/test_twin.lua
 	./run_lua tests/test_preview.lua

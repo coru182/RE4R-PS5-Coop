@@ -245,8 +245,10 @@ static bool coming(void) {
     unsigned long n = calls - in_since;
     return !strcmp(mode, "join") && ((n > 500 && n < 510) || (n > 900 && n < 910));       /* it leaves, and joins again */
 }
+static bool stopping(void) { return !strcmp(mode, "ride") && calls > 2190 && calls < 2404; }        /* the button of the pause, and then its menu: it is open until 2399, and the script looks every two frames */
 static uint64_t f_button(void *c, uint64_t p) {
     (void)c;
+    if (stopping() && calls < 2201) return p == pad[1] && calls < 2199 ? 32768 : 0;
     if (p == pad[2]) return 0;                                  /* nobody touches the one of the headset */
     if (p == pad[1] && coming()) return 65536 | 32768;
     if (menuing() && p != pad[1]) return 0;
@@ -255,7 +257,9 @@ static uint64_t f_button(void *c, uint64_t p) {
 static uint64_t cmd[2], keys;
 /* which camera is in use: in "ride" player 1 is in a boat for a while, with its case open in the middle */
 static uint64_t f_busy(void) { return strcmp(mode, "ride") || calls < 3000 || calls > 3900 ? 0 : calls > 3300 && calls < 3400 ? 8 : 2; }
-static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t last) { (void)c; if ((f_busy() == 2 || (f_busy() && calls < 3320)) && k == keys && d == devs[1] && to == cmd[0] && !(last & 1)) { static int n; if (!n++) puts("THE SECOND CONTROLLER COUNTS FOR PLAYER 1"); return 0; } if (k != keys || d != devs[1] || given_to[1] != pad[1] || to != cmd[1] || (last & 1)) { puts("WRONG CONTROLLER"); bad++; } return 0; }
+static uint64_t f_feed(void *c, uint64_t k, uint64_t d, uint64_t to, uint64_t last) { (void)c;
+    if (stopping() && k == keys && d == devs[1] && to == cmd[0] && !(last & 1)) { static int n, m; if (calls > 2201 ? !n++ : !m++) puts(calls > 2201 ? "BOTH CONTROLLERS COUNT IN THE PAUSE" : "THE SECOND CONTROLLER ASKS FOR THE PAUSE"); return 0; }
+    if ((f_busy() == 2 || (f_busy() && calls < 3320)) && k == keys && d == devs[1] && to == cmd[0] && !(last & 1)) { static int n; if (!n++) puts("THE SECOND CONTROLLER COUNTS FOR PLAYER 1"); return 0; } if (k != keys || d != devs[1] || given_to[1] != pad[1] || to != cmd[1] || (last & 1)) { puts("WRONG CONTROLLER"); bad++; } return 0; }
 /* menus: interface 9 is always open, 53 (pause) from time to time */
 static uint64_t f_open(void *c, uint64_t m, uint64_t k) { (void)c; (void)m; k = (uint32_t)k; return k == 9 || (k == 53 && calls % 1200 > 1000); }
 /* inventories: player 1 carries two items, player 2 must receive copies of them */
@@ -587,8 +591,9 @@ static void feel(void) {
     }
     if (n == 60) { printf("vibrations: of the game %d, recordings %d, triggers %d\n", shaken, waves, pulled); fflush(stdout); }
 }
-static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (arming()) { if (!nospace++) return 0; if (bagged < 4) bag[bagged++] = i; return 1; } if (casting() || !strcmp(mode, "join") || !strcmp(mode, "ride")) stored += 20; else if (i != bullet || !x) { puts("WRONG ITEM TAKEN"); bad++; } if (dropped_kind == 800) stored += 20; return 1; }
-static uint64_t f_sum(void) { return 21 + (uint64_t)stored; }
+static int for_one;                             /* what player 1 gets of what player 2 picks up */
+static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (!strcmp(mode, "melee") && *(uint32_t *)(uintptr_t)(i + 0x28) == 800) { *(x == cases[0] ? &for_one : &stored) += 20; return 1; } if (arming()) { if (!nospace++) return 0; if (bagged < 4) bag[bagged++] = i; return 1; } if (casting() || !strcmp(mode, "join") || !strcmp(mode, "ride")) stored += 20; else if (i != bullet || !x) { puts("WRONG ITEM TAKEN"); bad++; } if (dropped_kind == 800) stored += 20; return 1; }
+static uint64_t f_sum(void *c, uint64_t x) { (void)c; return 21 + (uint64_t)(x && x == cases[0] ? for_one : stored); }
 static void pick(void) {
     static int step; static uint64_t info, who; if (step == 2) { ((int *)(uintptr_t)hpp2)[5] = 500; step++; } if (step > 1) return;
     if (!info) { info = obj(T_INFO, 0x100); drop_ctx = obj(T_DROP, 0x200); bullet = obj(T_WEAPON, 0x80); who = f_idof(0, shared(T_P2)); }
@@ -596,6 +601,17 @@ static void pick(void) {
     ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))(void *)(g + 0x43cd400))(ctx, info, who, drop_ctx, (uint64_t)dropped_kind, 0, 0);
     if (left != 10 || stored != 20) { printf("WRONG COUNT AFTER THE PICKUP: %d left, %d taken\n", left, stored); bad++; }
     step++;
+}
+/* with the options for that: what player 1 picks up is for player 2 too, and an enemy loses half of the health */
+static int took;
+static uint64_t f_takes(void *c, uint64_t x, uint64_t info) { (void)c; (void)x; took = *(int *)(uintptr_t)(info + 0x88); return 0; }
+static void share(void) {
+    static int n; if (n++ != 60) return;
+    uint64_t enemy = obj(T_SAW, 0x1000), hit = obj(T_HIT, 0x200); int *d = (int *)(uintptr_t)(hit + 0x88);
+    ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t))(void *)(g + 0x43ccff0))(ctx, obj(T_INFO, 0x100), f_idof(0, cond), 800, 20);
+    void (*takes)(void *, uint64_t, uint64_t) = (void *)(g + 0x23369d0);
+    *d = 120; takes(ctx, enemy, hit); printf("an enemy is hit for 120 and loses %d; the hit still says %d\n", took, *d);
+    takes(ctx, head_one, hit); if (took != 120) { puts("WRONG: A PLAYER LOSES LESS TOO"); bad++; }
 }
 /* player 2 gets hurt: by its partner, by an enemy until it falls, by a deadly attack, and by the game's own death */
 static uint64_t striker;
@@ -771,7 +787,7 @@ static void enemies(uint64_t head) {
     }
     if (!strcmp(mode, "feel")) { feel(); return; }
     if (!strcmp(mode, "aim")) { aims(head); return; }
-    if (!strcmp(mode, "melee")) { kick(head); pick(); return; }
+    if (!strcmp(mode, "melee")) { kick(head); pick(); share(); return; }
     if (!strcmp(mode, "grab")) { if (calls > 2420) grabbed(head); return; }
     int *h = (int *)(uintptr_t)(hpp2 + 0x10); uint8_t *flags = (uint8_t *)(uintptr_t)(hpp2 + 0x18);
     if (!info) { info = obj(T_HIT, 0x200); foe = obj(T_GO, 0x100); w64(foe + 0x20, 1); w64(foe + 0x30, *(uint64_t *)(uintptr_t)(the_go + 0x30)); dead = obj(T_DEAD, 0x200); w64(dead + 0x20, head); }
@@ -893,8 +909,9 @@ static void redirect(uint8_t *mt) {
     if (the_go) {                                            /* the ones the script hooks and that need more of the game than there is here */
         static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x87d100, f_busy}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x7e45680, f_output}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}, {0x3aa91b0, f_nothing}, {0x1e1a510, f_shortcuts}, {0x64f53d0, f_fired}, {0x4e9ebc0, f_shakeasked}, {0x3c1b490, f_nothing}, {0x2d19b50, f_nothing}, {0x212b330, f_tip}, {0x27c1600, f_aimray}, {0x61745a0, f_lookat}, {0x29df150, f_stickof}, {0x4679a20, f_options}, {0x50c3620, f_common},
             {0x21b41c0, f_slotof}, {0x493e650, f_gunof}, {0x2afb490, f_weaponof}, {0x4609e40, f_nothing}, {0x4982f90, f_nothing}, {0x3c37250, f_holder},
-            {0x2d1b8c0, f_dark}, {0x2d1bc50, f_bright}, {0x4e7cea0, f_bykind}, {0x6a67ce0, f_putsoft}, {0x6a68db0, f_turnsoft}, {0x48f7f40, f_state}, {0x69b5360, f_zero}};
+            {0x2d1b8c0, f_dark}, {0x2d1bc50, f_bright}, {0x4e7cea0, f_bykind}, {0x6a67ce0, f_putsoft}, {0x6a68db0, f_turnsoft}, {0x48f7f40, f_state}, {0x69b5360, f_zero}, {0x43ccff0, f_nothing}, {0x23369d0, f_takes}};
         for (unsigned i = 0; i < sizeof own / sizeof *own; i++) {
+            if (own[i].at == 0x23369d0 && strcmp(mode, "melee")) continue;
             uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
             memcpy(code + 10, &own[i].to, 8); memcpy(g + own[i].at, code, sizeof code);
         }
@@ -934,7 +951,7 @@ static void *loop(void *x) {
         coop();
         if (update_at) camera();
         if (update_at && (headset() || !strcmp(mode, "aim")) && asked && calls % 400 == 200) parts();
-        if (keys && f_busy()) for (uint64_t u = 0; u < 2; u++) ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x29de830))(ctx, cmd[u], keys, u);      /* player 2 is not there, and the game goes on asking */
+        if (keys && (f_busy() || stopping())) for (uint64_t u = 0; u < 2; u++) ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x29de830))(ctx, cmd[u], keys, u);      /* player 2 is not there, and the game goes on asking */
         if (update_at && strcmp(mode, "swap") && strcmp(mode, "aim")) door();        /* the made-up door takes both players for the same body */
         for (int k = 0; entries && k < 6; k++) { if (k == 3 && !strcmp(mode, "aim")) lights(); uint8_t *e = entries + (40 + k * 7) * 0xD0; uint64_t f, o, adj; memcpy(&f, e + 8, 8); memcpy(&o, e, 8); memcpy(&adj, e + 0x10, 8); o += adj;
             if (f & 1) memcpy(&f, (void *)(uintptr_t)(*(uint64_t *)(uintptr_t)o + f - 1), 8);       /* the engine calls it this way */
