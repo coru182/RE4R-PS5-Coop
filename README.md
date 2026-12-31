@@ -70,11 +70,13 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 
 ## Status
 
+The list behind this table, with the checks that watch over each thing before a new version comes out, is in [docs/confirmed.md](docs/confirmed.md).
+
 | Area | State |
 |---|---|
 | Second character, split screen, cameras | Works on console |
 | Moving, aiming, shooting, recoil, reticle | Works on console |
-| Gun, arms, head and camera of player 2 following its crosshair, with the numbers the game has for each weapon | New in 0.1.0-alpha, not yet tested on console |
+| Gun, arms, head and camera of player 2 following its crosshair, with the numbers the game has for each weapon | Works on console |
 | Opening, pushing and bursting doors | Works on console |
 | Damage, falling and lifting each other | Works on console |
 | Kicks and finishing moves for player 2 | Works on console |
@@ -82,7 +84,7 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 | Case of player 2: opening at once, moving, turning, sorting, equipping, loading guns, setting the D-pad | Works on console |
 | Case of player 2: combining, stacking, crafting, parts, discarding | Not confirmed on console |
 | Weapons with the D-pad, each player their own | Works on console |
-| Health, ammunition, D-pad panel and icons of player 2 | On screen on console. They showed the numbers of player 1; each half with its own is not yet tested there |
+| Health, ammunition, D-pad panel and icons of player 2, with its own numbers | Works on console |
 | Shots of player 2 as loud as the ones of player 1 | Works on console |
 | Vibration for player 2, and none of it on controller 1 | Works on console |
 | Light of controller 2 with the health of player 2 | Works on console |

@@ -255,46 +255,129 @@ w.frame(60, ask99) check(w[99].b.opens == 3 and not w.pane.up(99) and w.pane.rep
 file = nil                                      -- one that was there and is put away by the game for a while is not late
 w = start() w.C.bag.on = true ask99 = dpad(w, 330, true) w.frame(65) w.frame(60, ask99) w[99].b.m[0x8C] = 4 w.frame(9, ask99) check(not w.pane.up(99) and not w[99].body.dark, "(suspended: drawn here meanwhile)")
 w[99].b.m[0x8C] = 2 w.frame(2, ask99) check(w.pane.up(99) and not w.pane.list[99].late, "and back")
----- the edges of the lists: in this made-up game a mask takes effect where the real one puts it, at half its distance from the left edge of the half
+---- the masks. The made-up game draws them as the real one does, read in its code and seen on a console: each one goes to the
+---- picture of its kind (2 inside 3 inside 4); what is not a mask looks at the innermost kind there is around it, where it is; a
+---- mask looks at the ones around it, but in a half of the screen at twice the distance from the left edge of the half
 file = nil
 w = start() w.C.bag.on = true w.frame(120, function() ask(23) ask(51) end)
+local touched = 0                               -- how many times something of the panel is changed from here
 local function under(o, x, scale, ...)          -- what hangs from something, and how much it makes it bigger
-    o.gx, o.m[0xD0] = x, scale
+    o.gx, o.m[0xD0], o.first = x, scale, nil
     local all = { ... }
     for i, c in ipairs(all) do c.up, c.next = o, all[i + 1] end
+    o.first = all[1]
     o.calls.get_Child, o.calls.get_Next, o.calls.get_Parent = all[1] or false, function(q) return q.next end, function(q) return q.up end
     return o
 end
-local function box(name, x, wide, scale, mode, ...) return under(w.obj("via.gui.Panel", { get_Name = name, get_MaskMode = mode }), x, scale, ...) end
-local function piece(name, x, wide, high, mask)
-    local o = w.obj("via.gui.Scale9Grid", { get_Name = name, get_MaskType = mask or 0, get_ControlPoint = 0, get_Next = function(o) return o.next end, get_Visible = function(o) return not o.off end, set_Visible = function(o, v) o.off = not v end,
-        get_Size = function(o) return { get_field = function(_, k) return o[k] end } end, set_Size = function(o, v) o.w, o.h, o.sizes = v.f.w, v.f.h, (o.sizes or 0) + 1 end,
-        get_Position = function(o) return { x = o.x, y = o.y, z = 0 } end, set_Position = function(o, v) o.x, o.y = v.x, v.y end, get_GlobalPosition = function(o) return { x = o.up.gx + o.x * o.up.m[0xD0], y = o.y, z = 0 } end })
-    o.x, o.y, o.w, o.h, o.x0, o.w0, o.h0 = x, 10, wide, high, x, wide, high
+local function box(name, x, scale, mode, ...) return under(w.obj("via.gui.Panel", { get_Name = name, get_MaskMode = mode }), x, scale, ...) end
+local function piece(name, x, y, wide, high, kind)
+    local o = w.obj("via.gui.Scale9Grid", { get_Name = name, get_MaskType = kind or 0, get_ControlPoint = 0, get_Next = function(o) return o.next end, get_Visible = function(o) return not o.off end, set_Visible = function(o, v) touched = touched + 1 o.off = not v end,
+        get_Size = function(o) return { get_field = function(_, k) return o[k] end } end, set_Size = function(o, v) touched = touched + 1 o.w, o.h, o.sizes = v.f.w, v.f.h, (o.sizes or 0) + 1 end,
+        get_Position = function(o) return { x = o.x, y = o.y, z = 0 } end, set_Position = function(o, v) touched = touched + 1 o.x, o.y = v.x, v.y end, get_GlobalPosition = function(o) return { x = o.up.gx + o.x * o.up.m[0xD0], y = o.y, z = 0 } end })
+    o.x, o.y, o.w, o.h, o.kind = x, y, wide, high, kind or 0
     return o
 end
-local t22 = w.pane.list[22]
-local function edge() local x, _, u = w.pane.stand.place(t22, nil, t22.spot, t22.side == 1) return x - 960, u end
-local function right(o)                         -- it takes effect where the game wanted it
-    local x, u = edge()
-    local at, s = x + (o.up.gx + o.x * o.up.m[0xD0]) * u, o.up.m[0xD0] * u
-    local want = x + (o.up.gx + o.x0 * o.up.m[0xD0]) * u
-    return math.abs(at / 2 - want) < 0.1 and math.abs(o.w * s / 2 - o.w0 * s) < 0.1 and o.h == o.h0
+local X, U = 0, 1                               -- where the panel starts in the half, and what one of its points measures
+local function rect(o) local s = o.up.m[0xD0] local a = X + (o.up.gx + o.x * s) * U return a, a + o.w * s * U, o.y * U, (o.y + o.h * s) * U end
+local function masks(c, kinds)                  -- one that comes before, in the same place
+    local a, b, c1, d = rect(c)
+    local around, was = {}, kinds[c.kind]
+    for k = c.kind + 1, 4 do around[#around + 1] = kinds[k] end
+    kinds[c.kind] = function(x, y)
+        if was and was(x, y) then return true end
+        if x < a or x > b or y < c1 or y > d then return false end
+        for _, f in ipairs(around) do if not f(2 * x, y) then return false end end
+        return true
+    end
 end
-local whole, bar, small, first, other = piece("whole", -10, 488, 320, 2), piece("bar", 0, 474, 48, 2), piece("small", 4, 474, 48, 3), piece("first", -10, 488, 48, 2), piece("other", 0, 312, 740, 2)
-local scroll = under(w.obj("via.gui.ScrollList", { get_Name = "scroll", get_MaskMode = 0 }), 20, 1, box("line", 20, 0, 1, 0, piece("text", 40, 200, 30), box("gauge", 20, 0, 1, 0, bar)), box("line", 30, 0, 0.5, 0, small))
-local after = piece("after", 0, 300, 90, 2)
-w[22].view.first = box("root", 0, 0, 1, 0, box("command", 0, 0, 1, 0, other), box("craft", 20, 0, 1, 0, whole, box("cut", 20, 0, 1, 4, first), scroll, after))
-w[22].view.first.next = nil
-local function lines(k, n) local l = list(k, 1, 3, 5) for i = 1, n do l[i] = {} end return function() ask(23) ask(51) menu(l) t22.list, t22.scroll = k, scroll end end
-w.frame(5, function() ask(23) ask(51) menu(at(1, 2)) end) check(right(bar) and right(small) and right(other) and right(whole) and not whole.off and not first.off, "with the options every mask takes effect where the game wanted it")
-w.frame(5, lines(2, 2)) check(whole.off and first.off and not bar.off and not other.off and not after.off and right(bar) and right(small), "a list that fits is not cut at all; its bars are where they were")
-bar.x0, bar.w0, bar.x, bar.w = 7, 100, 7, 100 w.frame(1, lines(2, 2)) check(right(bar), "one that the game moves is followed")
-bar.x0, bar.w0, bar.x, bar.w, whole.off = 7, 160, bar.x, 160, false w.frame(1, lines(2, 2)) check(right(bar) and whole.off, "also if it only changes in size; and the one that was put away does not come back")
-bar.x, bar.w, whole.off = 7, 160, false w.pane.mask.last() check(right(bar) and whole.off, "nor if the game moves it again before it is drawn")
-local sizes = bar.sizes w.frame(20, lines(2, 2)) w.pane.mask.last() check(bar.sizes == sizes and right(bar), "it is left alone while it is in its place")
-w.frame(50, lines(3, 9)) check(not whole.off and not first.off and right(whole) and right(first) and right(bar), "a list with more than what fits is cut where the game wanted it")
-local said = logs[#logs] check(said:find("list 3 with 9 of 5 lines") and said:find("whole in craft, 488 x 320 at", 1, true) and said:find("cuts the list") and not said:find("after in craft[^;]*cuts"), "and all of it is told: " .. said:sub(1, 150))
+local function seen(o, x, y)                    -- is that point of it seen? in pixels of the half
+    local path, q, kinds = {}, o.up, {}
+    while q do table.insert(path, 1, q) q = q.up end
+    for i, p in ipairs(path) do
+        local c = p.first
+        while c and c ~= (path[i + 1] or o) do
+            if c.kind and c.kind >= 2 and not c.off then masks(c, kinds)
+            elseif not c.kind and c.calls.get_MaskMode == 4 then local d = c.first while d do if d.kind and d.kind >= 2 and not d.off then masks(d, kinds) end d = d.next end end
+            c = c.next
+        end
+    end
+    local f = kinds[2] or kinds[3] or kinds[4]
+    return not f or f(x, y)
+end
+local function part(o)                          -- how much of it is seen, from left to right and from top to bottom
+    local a, b, c, d = rect(o)
+    local n, last = 0, nil
+    for i = 0, 40 do for _, k in ipairs { 0.05, 0.5, 0.95 } do local x = a + 1 + (b - a - 2) * i / 40 if seen(o, x, c + (d - c) * k) then n, last = n + 1, x end end end
+    return n / 123, last
+end
+local function whole(...) for _, o in ipairs { ... } do if part(o) ~= 1 then return false end end return true end
+local P = {}                                    -- the panel, with the sizes it has in the game
+local function rows(n, wide, gauge)             -- the lines of a list; the gauge of each one has its own mask
+    local all, l = {}, {}
+    for i = 1, n do
+        local y = 60 + (i - 1) * 44
+        l[i] = { bar = piece("bar", 0, y, wide, 40), text = piece("text", 40, y + 6, wide * 0.6, 28), fill = piece("fill", 0, y, wide, 40), mask = piece("s9g_mask", 0, y - 4, gauge, 48, 2) }
+        all[i] = box("line", 6, 1, 0, l[i].bar, l[i].text, box("mat_gauge", 6, 1, 0, l[i].mask, l[i].fill))
+    end
+    return l, all
+end
+local function build(n)
+    local options, o = rows(4, 260, 290) local craft, c = rows(n, 440, 474) local parts, q = rows(n, 260, 290)
+    P = { options = options, craft = craft, parts = parts, outer = piece("mask", -17.4, -40, 312, 740, 4), title = piece("title", 10, 10, 200, 30), cloth = piece("cloth", -8, 0, 290, 290) }
+    P.of_craft, P.of_parts = piece("mask", 2, 56, 488, 320, 3), piece("mask", -6, 56, 300, 320, 3)
+    local function sl(name, m, all) local s = w.obj("via.gui.ScrollList", { get_Name = name, get_MaskMode = 0 }) return under(s, 0, 1, m, table.unpack(all)) end
+    P.scroll = { [2] = sl("sl_craft_list", P.of_craft, c), [3] = sl("sl_parts_list", P.of_parts, q) }
+    P.root = box("root", 0, 1, 0, box("c_mode", 0, 1, 0, P.outer, P.cloth, P.title, box("items", 0, 1, 0, table.unpack(o)), P.scroll[2], P.scroll[3]))
+    w[22].view.first = P.root
+end
+local function side(by) local function go(o) if o.gx then o.gx = o.gx + by local c = o.first while c do go(c) c = c.next end end end go(P.root) end
+local function all_of(l, from, to) local t = {} for i = from or 1, to or #l do t[#t + 1], t[#t + 2], t[#t + 3] = l[i].bar, l[i].text, l[i].fill end return table.unpack(t) end
+-- what was seen on the console, before anything is corrected and with what one version did
+build(2) X, U = 365, 0.917
+check(whole(P.cloth, P.title, P.options[1].bar, P.options[4].text), "as it was seen: the options are whole as the game has them")
+P.outer.w, P.outer.x = 624, P.outer.x + 349 / U check(part(P.cloth) == 0 and part(P.options[1].text) == 0 and part(P.options[4].bar) == 0, "as it was seen: with the mask of the panel at twice its distance nothing of them is")
+build(2) side(-471) X, U = 537, 0.916 P.outer.w, P.cloth.w = 510, 440
+local share, last = part(P.craft[1].bar)
+check(whole(P.cloth, P.title) and share < 0.5 and math.abs(last - 278) < 6, string.format("as it was seen: the lines of the recipes are cut at %.0f of the half, where the pictures show 278, and nothing else is", last))
+-- and with what is done here
+local t22 = w.pane.list[22]
+local function menus(l, k, n, wide) l.count = n return function()
+    P.outer.w = P.outer.w < wide and math.min(wide, P.outer.w + 25) or math.max(wide, P.outer.w - 25)          -- the game opens it to what the list needs
+    ask(23) ask(51) menu(l)
+    if k then for i = #l + 1, n do l[i] = {} end t22.list, t22.scroll = k, P.scroll[k] else t22.list = nil end
+    local x, _, u = w.pane.stand.place(t22, nil, t22.spot, t22.side == 1) X, U = x - 960, u
+end end
+local function show(n, f) w.frame(n, f) w.pane.mask.last() end
+for _, place in ipairs { { 2, 0, "to the right of it" }, { 9, -471, "to its left" } } do
+    build(2) side(place[2])
+    local options = menus(at(1, place[1]), nil, 0, 312)
+    touched = 0 show(100, options)
+    check(touched == 0 and whole(P.cloth, P.title, all_of(P.options, 1, 0)) and whole(P.options[1].bar, P.options[2].text, P.options[4].bar), "the options " .. place[3] .. ": whole, and nothing of them is touched")
+    local short = menus(list(2, 1, place[1], 2), 2, 2, 510)
+    show(1, short) check(P.outer.off and P.of_craft.off and whole(all_of(P.craft)), "the recipes, from the first frame: every line whole, also what shows for how long the button is held")
+    show(60, short) check(whole(P.cloth, P.title, all_of(P.craft)) and not P.craft[1].mask.off and not P.craft[1].mask.sizes and P.outer.w == 510 and not P.outer.sizes, "and once they are open; the bars and the size of the panel are as the game has them")
+    P.outer.off = false w.pane.mask.last() check(P.outer.off, "also if the game brings the mask back just before it is drawn")
+    touched = 0 show(30, short) check(touched == 0, "nothing else is done while they are on the screen")
+    show(1, options) check(not P.outer.off and P.outer.x == -17.4 and P.outer.h == 740 and not P.outer.sizes, "back in the options, the mask of the panel is the one of the game")
+    show(60, options) check(P.outer.w == 312 and whole(P.cloth, P.title, P.options[1].bar, P.options[3].text, P.options[4].bar), "and they are whole again")
+    show(60, menus(list(3, 1, place[1], 2), 3, 2, 312)) check(whole(P.cloth, all_of(P.parts)) and P.of_parts.off, "the parts too") show(3, options) check(not P.outer.off and whole(P.options[1].bar), "(back)")
+    show(30, short) show(10, function() ask(23) ask(51) menu(nil) end) check(P.outer.off, "while they go away nothing changes") show(30, function() ask(23) ask(51) menu(nil) end) check(not P.outer.off, "then it is given back")
+    show(5, options) check(whole(P.options[1].bar, P.options[4].text), "and the options are whole the next time")
+    build(9) side(place[2]) w[22].b.m[0] = 0
+    local long = menus(list(2, 1, place[1], 7), 2, 9, 510)
+    show(60, options) show(60, long)
+    check(P.outer.off and not P.of_craft.off and whole(all_of(P.craft, 1, 7)) and part(P.craft[9].bar) == 0 and part(P.craft[8].bar) < 0.4, "with more recipes than what fits: the ones that fit are whole and the rest is cut above and below")
+    local a, b = rect(P.of_craft) check(math.abs(a + 16) < 1 and math.abs(b - 1936) < 1 and P.of_craft.h == 320 and P.of_craft.sizes == 1, string.format("its mask reaches twice the half: %.0f to %.0f", a, b))
+    P.of_craft.w, P.of_craft.x = 488, 2 show(1, long) a, b = rect(P.of_craft) check(P.of_craft.sizes == 2 and math.abs(a + 16) < 1 and math.abs(b - 1936) < 1, "again if the game puts it as it was")
+    show(5, options) check(not P.outer.off and whole(P.options[1].bar, P.options[4].text), "(back in the options)")
+end
+local function told(s) for _, l in ipairs(logs) do if l:find(s, 1, true) then return l end end end
+check(told("options: list 1 with 0 of 4 lines") and told("mask in c_mode, kind 4, 740 high, from "), "all of it is told: " .. tostring(told("mask in c_mode, kind 4")))
+check(told("options: list 2 with 2 of 2 lines") and told("around the list, put away 1 times") and told("mask in sl_craft_list, kind 3, 320 high") and told("of the list"), "also with a list: " .. tostring(told("mask in sl_craft_list")))
+-- one mask that cuts from a place of its own, and one that comes after the list
+build(2) local first, after = piece("first", -10, 60, 488, 48, 3), piece("after", 0, 60, 300, 90, 3)
+P.root = box("root", 0, 1, 0, box("c_mode", 0, 1, 0, P.outer, box("cut", 0, 1, 4, first), P.scroll[2], after)) w[22].view.first = P.root
+show(5, menus(list(2, 1, 2, 2), 2, 2, 510)) check(P.outer.off and P.of_craft.off and first.off and not after.off and whole(all_of(P.craft)), "whatever else cuts the list is put away, and what comes after it is not")
 w.pane.stand.step(t22, false) w.pane.mask.last() check(true, "(closed)")
 ---- too wide for the half
 file = nil

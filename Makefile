@@ -2,6 +2,7 @@
 #
 #   make test        PC build + test suite (no console, no game files)
 #   make test-core   in-game core inside the simulated game (needs the PS5 SDK)
+#   make regression  both, next to what has been seen working on a console (docs/confirmed.md)
 #   make payloads    PS5 payloads (needs the PS5 SDK)
 
 CC              ?= gcc
@@ -19,7 +20,7 @@ LUA     := $(filter-out $(addprefix $(LUA_DIR)/,lua.c luac.c onelua.c ltests.c),
 HEADERS := $(wildcard core/*.h host/*.h payload/*.h)
 OBJ     := $(patsubst %.c,build/%.o,core/tdb.c core/recore.c host/image.c host/main.c $(LUA)) build/prelude.o
 
-.PHONY: all test test-core payloads send clean
+.PHONY: all test test-core regression payloads send clean
 all: re4host
 
 # ---- PC -------------------------------------------------------------------
@@ -95,6 +96,8 @@ re4arms_pc: tests/sim_lua.c tests/sim_types.h host/image.c build/arsenal.lua $(L
 test-core: re4lua_pc re4coop_pc re4arms_pc
 	python3 tests/test_lua.py
 	python3 tests/test_coop.py
+regression: re4host re4dump_pc re4hook_pc run_lua re4lua_pc re4coop_pc re4arms_pc
+	python3 tests/regression.py
 
 # ---- PS5 payloads ---------------------------------------------------------
 PS5_FLAGS := -std=gnu11 -O2 -Wall -Wextra -Icore -Ipayload -Iingame

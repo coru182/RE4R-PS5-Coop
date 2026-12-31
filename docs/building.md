@@ -44,6 +44,16 @@ python3 tests/sim_setup.py listing.txt       # also writes tests/sim_types.h
 make test-core WAIT=20 PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
 ```
 
+## Before a new version
+
+`make regression`, with the same variables, runs both sets of tests and then looks for anything that has been lost:
+
+- [confirmed.md](confirmed.md) lists what has been seen working on a console, and the checks that look after each thing. A line whose check is missing or fails is reported as lost.
+- What the script does in each test is compared, step by step, with the last version that was played on a console. A change that was meant for one thing and also touches another shows up here, even if no check fails.
+- What it says in the simulated sessions is compared with what that version said (`tests/last_played.txt`).
+
+After playing a version on a console, update the table and the line with that version in `confirmed.md`, and run `python3 tests/regression.py --keep`. `python3 tests/regression.py --quick` takes two seconds and needs neither the SDK nor the game.
+
 ## Supporting another build
 
 The fixed addresses are in `payload/game_version.h`, `ingame/game.h`, `ingame/game.c` (`F_*`, `G_*`) and `ingame/hook.c` (`G_APP`, `TABLE`). Never bypass the build check: a wrong address will crash the game.

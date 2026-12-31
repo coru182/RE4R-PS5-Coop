@@ -1,0 +1,67 @@
+# What has been seen working on a console
+
+This is the list a new version is held against. Everything in the first table has been played on a PS5, and each line names
+the checks that watch over it. `make regression` runs all the tests, goes through this list line by line, and then compares
+what the script does in every test with what the last version played on a console did, call by call. A new version is not
+published if a line is lost, or if something is done differently that was not meant to be.
+
+Last version played on a console: build 7, commit 35c8d4a
+
+What was found broken in it, so what is done differently there is meant to be: the options of a thing in the case of player 2
+could not be seen; one of the lists of the same panel had been corrected, and the correction reached the options too.
+
+| What | Seen in | Checked by |
+|---|---|---|
+| Two characters at once, each with its own controller | before 0.1.0 | coop: player 2 is here: 1; coop: user 1 has 28 (1 devices), user 2 has 29 (1 devices) |
+| The screen is split, and whole again when it ends | before 0.1.0 | coop: screen split; coop: full screen; coop: interface given back |
+| Player 2 joins and leaves with the touchpad and Options | build 1 | coop: player 2 joins: 2; coop: removing player 2: it left; coop: player 2 leaves |
+| The options menu, with L3 and R3, for either player | build 1 | menu: both sticks for a second: open for that player; menu: player 2 can open it too; menu: Circle closes it, and the press does not reach the game; coop: menu of the co-op opened by player 2 |
+| Pause, map and case of player 1 on the whole screen | before 0.1.0 | coop: inventory asked for: full screen before it appears; coop: menus closed; shape: after it, what was being seen is right in the first frame |
+| Each player has its own things | before 0.1.0 | coop: inventory of player 2 kept apart: chainsaw.CsInventoryController; coop: items copied: 2 |
+| Player 2 shoots, with the recoil and the shake of player 1 | before 0.1.0 | coop: first shot of player 2: kick true, shake true; kick: it goes up as many degrees as the weapon says; kick: one of player 2, the view of player 2 |
+| The gun, the arms and the head of player 2 follow its crosshair | build 7 | aim: so what is measured is what is under its crosshair; aim: the camera of player 1 is as it was; aim: situation 6: the same place and field of view as the camera of the game; coop: the arms of player 2 measure from |
+| The crosshair of player 2 is the one of the game and does not blink | before 0.1.0 | coop: reticle asked for on the main thread; leave: the one of player 2 is noted and shown by its own interface |
+| The camera of player 2 stops at the walls | before 0.1.0 | coop: camera 2: walls on layer; coop: camera 2: 1.00 of the way back |
+| Doors: opened, pushed and kicked by player 2 | before 0.1.0 | coop: player 2 opened a door; coop: player 2 pushed a door open; coop: door icon of player 2 at |
+| Damage, falling, and getting up with the help of the other one | before 0.1.0 | coop: player 2 is back on its feet (lifted by player 1); coop: player 1 is back on its feet (lifted by player 2); coop: both players are down: the game ends |
+| Grabs, deadly attacks and the chainsaw do not break the game | before 0.1.0 | coop: grab ended: the player is down; coop: deadly grapple of the chainsaw on player 2 left out; coop: player 2 is down: deadly attack, kind 45 |
+| Kicks and finishing moves of player 2 | before 0.1.0 | coop: melee: offered to player 2; coop: melee of player 2: |
+| Player 2 picks up ammunition, herbs and resources | before 0.1.0 | coop: player 2 picks up item 800 (Ammunition): 20 of 30, carries 41; coop: items: player 2 took 1, 0 more for player 1 |
+| Health, ammunition and knife of player 2 on its half, with its own numbers | build 7 | twin: player 1 aims: its own ammunition, and nothing for player 2; twin: player 2 aims: the other way around; twin: with its own ammunition; coop: second interface: health: set up true, panels 1 |
+| Texts and icons keep their shape on both halves | build 4 | shape: nothing is corrected twice; shape: and never twice; shape: one that is closed is given back what it had, too |
+| Weapons with the D-pad, and the panel of the game that shows them | build 1 | coop: the panel of the D-pad is asked for, case there, direction; coop: weapon shortcuts: opened for direction |
+| The case of player 2 is there at once and stays open | build 2 | models: it is there in the same frame in which it is opened; models: nothing else is done while it waits; models: when it closes it goes back to wait, and the focus is back |
+| The case is as big and in the same place whatever the camera does | build 7 | models: with a field of view of 22.6 the case is as big and in the same place; models: with a field of view of 49.0 the case is as big and in the same place; models: it is as wide as intended |
+| Its cursor, its plates and its numbers | build 2 | models: the cells of item 1 are where they are drawn; case: with the interfaces of the game there are no drawn plates, numbers or cursor |
+| Things are moved and put somewhere else | build 2 | case: and it goes where it fits; case: they change places: the other one is in the hand; case: it does not go over two |
+| Weapons are equipped and put away from the case | build 2 | case: back in the hand, asking again if it has to; case: and out of the hand; coop: weapon handed over: 1 |
+| Ammunition dropped on its gun loads it | build 3 | case: goes in, and nothing is left of the box; case: only what fits: the rest is left where it was; case: told to the game as when it is reloaded |
+| The options of each thing, whole and beside it | builds 1 to 5, lost in 6 and 7 | panels: the options to the right of it: whole, and nothing of them is touched; panels: the options to its left: whole, and nothing of them is touched; panels: back in the options, the mask of the panel is the one of the game; case: the options are the ones of the game |
+| Register Shortcut with the panel of the game | build 4 | panels: by its eight places; panels: what darkens the screen behind it is found among the rest, and reaches the edges; case: registered, and it is seen there before it closes |
+| Name, description and buttons under the case | build 3 | panels: seen working; panels: also if the game puts it as it was; case: what is under the cursor is what the panel of the game tells about |
+| A thing is examined, and nothing of the case is seen through it | build 7 | models: as big as there is room for; models: and it turns around itself; case: but not over what is examined |
+| Nothing in the case closes the game | build 1 | case: options of Gunpowder: Craft, Examine, Discard; case: a wound closes it; case: a list that is not as expected is left out |
+| The light of controller 2 tells the health of player 2 | build 4 | leave: unhurt: the end of the scale; leave: in danger: the low part of the scale; leave: when player 2 leaves, the console has it back |
+| What player 2 does is not felt in controller 1 | before 0.1.0 | coop: vibration given to player 2: a shot; sound: controller 1 still does not shake with it |
+| Shots of player 2 as loud as the ones of player 1 | before 0.1.0 | sound: it fades like the gun of player 1; sound: a shot of player 1 is left as it is |
+| Player 2 looks like Ada, Ashley or Luis, each with its own proportions | build 5 | bones: standing, each bone is where she was drawn with it; bones: before the next frame everything is as the game left it; coop: player 2 looks like Ada after |
+| Changing its look, or leaving, does not close the game | build 4 | leave: it leaves in order: case, things, interface, triggers, bones; leave: and player 1 is not bothered; coop: removing player 2: another character |
+| The camera of player 1 goes on following it when player 2 leaves | build 5 | leave: player 2 does not get it while it is being made; leave: nor when it leaves and its body goes away; leave: a camera that follows nobody goes back to player 1 |
+| The players do not hurt each other unless they choose to | build 5 | leave: the players do not hurt each other; leave: unless they choose to; coop: hit between players left out |
+| Fog and light on the half of player 2 | before 0.1.0 | coop: fog of player 2: ten seconds without trouble; coop: camera 2: color correction, |
+
+## Not seen on a console yet
+
+These have tests too, but nobody has told how they go in the real game.
+
+| What | Checked by |
+|---|---|
+| The list of recipes, whole | panels: the recipes, from the first frame: every line whole, also what shows for how long the button is held; panels: with more recipes than what fits |
+| The list of parts of a gun | panels: the parts too; case: put on, and it is seen there |
+| Making things with player 2 | case: held: takes the materials and gives the result; case: with what it takes |
+| Herbs of player 2 | case: a herb can be used; case: a herb over another |
+| Throwing things away | case: it asks before throwing something away |
+| Player 1 hurting player 2, if they choose to | leave: unless they choose to |
+| The right stick does not move the camera while the case is open | case: both sticks do nothing here |
+| The speaker of controller 2 | sound: then the shots of each one come out of its own controller; coop: the speaker of controller 2 is on: listener 3, device 1001, number 77 |
+| What player 2 keeps between one time and the next | coop: case of player 2 as it was: 0 taken out, 30 put in, 0 without room; keep: all right |

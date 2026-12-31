@@ -1,7 +1,7 @@
 # Runs the co-op script inside the simulated game. Same variables as test_lua.py, plus COOP.
 import subprocess, tempfile, os, shutil
 from concurrent.futures import ThreadPoolExecutor
-exe=os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","re4coop_pc")
+exe=os.path.join(os.environ.get("PROGRAMS") or os.path.join(os.path.dirname(os.path.abspath(__file__)),".."),"re4coop_pc")          # PROGRAMS, SAVE: see regression.py
 base=os.environ["COOP"]; assert base.endswith(":v0")
 CASES=(("ok",base,("player 2 is here: 1","first shot of player 2: kick true, shake true, its own numbers false, as the game says it","kick of player 2, weapon 4000: up 3.","kick of player 1, weapon","(0 of movements, 1 of the world), up to 5.0 cm","view of player 2 after a shot: up 3.","requesting player 2: kind","ray tracing option: 0","controller 29 given to user 2: true","user 1 has 28 (1 devices), user 2 has 29 (1 devices)","screen split","player 2 opened a door","hit between players left out","player 2 hit: 700 to 400 by ","player 2 is down: no health left","player 2 is back on its feet (lifted by player 1), health 500/1000","health bar of player 2 on screen","ammunition of player 2: 7 / 21","player 2 pushed a door open",": stick, running ","door icon of player 2 at","player 2 is next to","camera 2: LDRPostProcess, ","camera 2: color correction, ","interfaces on output","early looks","commands ","interface 9 was already open","menu open: 53","menus closed","items copied: 2","pending weapons cleared: 2","inventory of player 2 kept apart: chainsaw.CsInventoryController","trigger: weapon","weapon handed over: 0","weapon handed over: 1","interface fitted to half a screen","interface given back","camera 2: walls on layer","camera 2: 0.","player 2 carries","inventory asked for: full screen before it appears, fov 40","case measured with fov 72.80","vibration given to player 2: a wound","vibration given to player 2: a shot","pointer, 0 nearby), 0 skipped"),("camera 2: 1.00 of the way back","early looks 0","commands 0","shots 0, sight 0, skipped 0; ")),
  ("ok",base[:-1]+"3",("turning ray tracing off","ray tracing does not go off"),("screen split",)),
@@ -32,6 +32,7 @@ with ThreadPoolExecutor(5) as p:
     done=list(p.map(one,CASES))+[one(c) for c in late]
     for (m,_,yes,no),r in zip(CASES+late,done):
         miss=[t for t in yes if t not in r.stdout]+["not "+t for t in no if t in r.stdout]+[l for l in r.stdout.split("\n") if "ERROR" in l or "CRASH" in l or "TOO OFTEN" in l or "UNIT VECTOR" in l or "WRONG CONTROLLER" in l or "FIRST IN" in l or "WRONG" in l or "NOT COPIED" in l or "WITHOUT CAMERA" in l][:6]
+        if os.environ.get("SAVE"): open(os.path.join(os.environ["SAVE"],"%02d_%s.txt"%((CASES+late).index((m,_,yes,no)),m)),"w").write(r.stdout)
         g=r.returncode in (0,6) and not miss; ok&=g
         print("OK " if g else "FAIL","coop:",m,yes[0],*miss,sep=" ")
         if not g or os.environ.get("SHOW"): print(r.returncode,r.stdout[-14000:],r.stderr)

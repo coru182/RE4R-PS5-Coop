@@ -9,7 +9,7 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 7      -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 8      -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other.
 C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, friendly = false, auto = false }, {}
@@ -5005,7 +5005,7 @@ function stand.step(t, wanted)                  -- they are seen from the moment
     dx, dy = dx / u, dy / u
     local p = t.root:call("get_Position")
     if not (abs(p.x - dx) < 0.5 and abs(p.y - dy) < 0.5) then t.root:call("set_Position", Vector3f.new(dx, dy, 0)) end
-    if t.menu then pane.masks(t, x - 960, u) end
+    if t.menu then pane.masks(t, x - 960, u) elseif C.n - (t.left or -99) >= 20 then pane.mask.back(t) end
     t.steps = (t.steps or 0) + (t.menu and 1 or 0)
     if t.steps == 30 or t.steps == 600 then
         local q, s = t.t:call("get_Rotation"), t.t:call("get_LocalScale")
@@ -5114,14 +5114,18 @@ function pane.curtain()
         draw.filled_rect(960 + i * 52, 0, 52, 48, c) draw.filled_rect(960 + i * 52, 1032, 52, 48, c)
     end
 end
--- What cuts the lines of a list at its edges, and what shows for how long a button has been held, are masks. The game draws
--- them apart and looks them up as if this half were the whole screen: each one falls at half its distance from the left edge
--- of the half, over the lines. So they are put at twice that distance and twice as wide, in every frame, because the game
--- goes on moving some of them. The ones that cut a whole list are put away when there is nothing in it to scroll.
-local mask = { MOST = 48, UP = 0xD0, TO_PARENT = 4, told = {} }         -- via.gui.TransformObject: from what is in it to the whole interface; MaskMode.ApplyToParent
+-- What cuts the lines of a list at its edges, and what shows for how long a button has been held, are masks, one inside the
+-- other: that of the whole panel, that of the list, that of each bar. The game draws each one where it is, and what is only
+-- under one of them is right. But a mask that is inside another looks the outer one up as if this half were the whole
+-- screen, at twice its distance from the left edge of the half: past half of where the outer one ended, the lines were cut.
+-- So while a list is shown the outer ones are put away, and that of the list too if there is nothing in it to scroll; if
+-- there is, it is made to reach twice the half, for its bars. The options are only under that of the panel, which is where
+-- it has to be: nothing of theirs is ever touched, and what a list has put away is back before they are seen again.
+local mask = { MOST = 48, UP = 0xD0, TO_PARENT = 4, FROM = -16, TO = 1936, told = {} }          -- via.gui.TransformObject: from what is in it to the whole interface; MaskMode.ApplyToParent
 pane.mask = mask
 function mask.find(t)
     local path, left, was, o = {}, { 1500 }, t.masks or {}, t.list and t.scroll
+    local own = o and addr(o)
     for _ = 1, 16 do                            -- the list, and all that it hangs from
         if not o then break end
         path[addr(o)], o = true, o:call("get_Parent")
@@ -5138,7 +5142,7 @@ function mask.find(t)
             elseif (c:call("get_MaskType") or 0) >= 2 and #t.masks < mask.MOST then
                 local a = addr(c)
                 local m = was[a] or { o = hold(c), up = hold(o) }
-                m.cuts = cuts and true or false
+                m.cuts, m.own = cuts and true or false, addr(o) == own
                 t.masks[a], t.masks[#t.masks + 1] = m, m
             end
             c = c:call("get_Next")
@@ -5146,61 +5150,70 @@ function mask.find(t)
     end
     local v = t.g:call("get_View")
     under(v, 12, path[addr(v)])
+    for _, m in ipairs(was) do if not t.masks[addr(m.o)] then mask.show(m) end end
     t.looked = 1500 - left[1]
 end
-function mask.put(m, w, h, x, y, z)             -- to where it has to be; it says if it was not there
-    local far, moved = abs(w - m.w1) > 0.01, abs(x - m.x1) > 0.01
-    if far then
-        pane.size = pane.size or ValueType.new(sdk.find_type_definition("via.Size"))
-        pane.size:set_field("w", m.w1 + 0.0) pane.size:set_field("h", h + 0.0)
-        m.o:call("set_Size(via.Size)", pane.size)
-    end
-    if moved then m.o:call("set_Position", Vector3f.new(m.x1, y, z)) end
-    return far or moved
+function mask.show(m) if m.hidden then m.hidden = nil m.o:call("set_Visible(System.Boolean)", true) end end
+function mask.hide(m)                           -- it says if it was seen
+    m.hidden = m.hidden or 0
+    if not m.o:call("get_Visible") then return false end
+    m.hidden = m.hidden + 1
+    m.o:call("set_Visible(System.Boolean)", false)
+    return true
 end
-function pane.masks(t, x, u)                    -- x: how far from the edge of the half the panel starts; u: what one of its points measures
+function mask.back(t) for _, m in ipairs(t.masks or {}) do mask.show(m) end end
+function mask.ends(m, x, u)                     -- from where to where it goes in the half, and what one of its own points measures; nothing if it does not start at its place
+    local w, h = size_of(m.o)
+    if not w or (m.o:call("get_ControlPoint") or 0) & 3 ~= 0 then return end
+    local s = m.up:read_float(mask.UP)
+    if not (s > 0.01 and s < 100) then s = 1 end
+    local a = x + m.o:call("get_GlobalPosition").x * u
+    return a, a + w * s * u, s * u, h
+end
+function mask.widen(m, x, u)                    -- it says if it was not so already
+    local a, b, k, h = mask.ends(m, x, u)
+    if not a or abs(a - mask.FROM) < 0.5 and abs(b - mask.TO) < 0.5 then return false end
+    local p = m.o:call("get_Position")
+    pane.size = pane.size or ValueType.new(sdk.find_type_definition("via.Size"))
+    pane.size:set_field("w", (mask.TO - mask.FROM) / k + 0.0) pane.size:set_field("h", h + 0.0)
+    m.o:call("set_Size(via.Size)", pane.size)
+    m.o:call("set_Position", Vector3f.new(p.x + (mask.FROM - a) / k, p.y, p.z))
+    m.wide = (m.wide or 0) + 1
+    return true
+end
+function mask.tell(t, k, x, u)
+    mask.told[k] = (mask.told[k] or 0) + 1
+    say(string.format("%s: list %d with %d of %s lines, %d pieces looked at, %d masks; it starts at %.0f of the half", NAMES[t.k], k, #t.menu, tostring(t.lines), t.looked, #t.masks, x))
+    local n = 0
+    for _, m in ipairs(t.masks) do
+        local a, b, _, h = mask.ends(m, x, u)
+        if m.cuts or (h or 0) > 80 or n < 1 then
+            n = n + 1
+            say(string.format("%s: %s in %s, kind %s, %.0f high, from %.0f to %.0f%s%s%s%s", NAMES[t.k], tostring(m.o:call("get_Name")), tostring(m.up:call("get_Name")), tostring(m.o:call("get_MaskType")), h or 0, a or -1, b or -1,
+                m.cuts and (m.own and ", of the list" or ", around the list") or "", m.hidden and ", put away " .. m.hidden .. " times" or "", m.wide and ", made wider " .. m.wide .. " times" or "", m.late and ", late " .. m.late .. " times" or ""))
+        end
+    end
+end
+function pane.masks(t, x, u)                    -- x: how far from the left edge of the half the panel starts; u: what one of its points measures
     local age, k = C.n - t.came, t.list or 1
+    local tell = age == 45 and (mask.told[k] or 0) < 2
+    if not t.list then
+        mask.back(t)
+        if tell then mask.find(t) mask.tell(t, 1, x, u) end
+        return
+    end
     if t.masked ~= t.came or age == 12 then t.masked = t.came mask.find(t) end          -- the lines are made as they are needed
-    local fits = t.list ~= nil and #t.menu <= t.lines
+    local fits = #t.menu <= t.lines
     for _, m in ipairs(t.masks) do
-        local hide = fits and m.cuts
-        if hide then
-            if m.o:call("get_Visible") then m.hidden = (m.hidden or 0) + 1 m.o:call("set_Visible(System.Boolean)", false) end
-        elseif m.hidden then m.hidden = nil m.o:call("set_Visible(System.Boolean)", true) end
-        local w, h = size_of(m.o)
-        if w and not hide then
-            local p, g, s = m.o:call("get_Position"), m.o:call("get_GlobalPosition"), m.up:read_float(mask.UP)
-            if not (s > 0.01 and s < 100) then s = 1 end
-            if not m.w1 or abs(w - m.w1) > 0.01 then m.w = w end                -- as the game has just left it
-            if not m.x1 or abs(p.x - m.x1) > 0.01 then m.x = p.x end
-            m.far = x + (g.x - (p.x - m.x) * s) * u
-            m.w1, m.x1 = 2 * m.w, m.x + m.far / (u * s)
-            if mask.put(m, w, h, p.x, p.y, p.z) then m.times = (m.times or 0) + 1 end
-        end
-        m.h = h
+        if m.cuts and (fits or not m.own) then mask.hide(m) else mask.show(m) end
+        if m.cuts and m.own and not fits then mask.widen(m, x, u) end
     end
-    if age == 45 and (mask.told[k] or 0) < 2 then
-        mask.told[k] = (mask.told[k] or 0) + 1
-        local out = {}
-        for i, m in ipairs(t.masks) do
-            if i > 14 then break end
-            out[i] = string.format("%s in %s, %.0f x %.0f", tostring(m.o:call("get_Name")), tostring(m.up:call("get_Name")), m.w or size_of(m.o) or 0, m.h or 0) .. (m.hidden and string.format(" put away %d times", m.hidden)
-                or m.w1 and string.format(" at %.0f, set %d times and %d late", m.far, m.times or 0, m.late or 0) or "") .. (m.cuts and " (cuts the list)" or "")
-        end
-        say(string.format("%s: list %d with %d of %s lines, %d pieces looked at, %d masks: %s", NAMES[t.k], k, #t.menu, tostring(t.lines), t.looked, #t.masks, table.concat(out, "; ")))
-    end
+    if tell then mask.tell(t, k, x, u) end
 end
-function mask.last()                            -- just before it is drawn: whatever the game has moved again in between
+function mask.last()                            -- just before it is drawn: the game may have brought them back in between
     local t = pane.list[22]
-    if not t or not t.menu or not t.masks or t.masked ~= t.came or C.n - (t.asked or -10) > 1 then return end
-    for _, m in ipairs(t.masks) do
-        if m.hidden then if m.o:call("get_Visible") then m.late = (m.late or 0) + 1 m.o:call("set_Visible(System.Boolean)", false) end
-        elseif m.w1 then
-            local w, h = size_of(m.o)
-            local p = m.o:call("get_Position")
-            if mask.put(m, w, h, p.x, p.y, p.z) then m.late = (m.late or 0) + 1 end
-        end
-    end
+    if not t or not t.menu or not t.list or not t.masks or t.masked ~= t.came or C.n - (t.asked or -10) > 1 then return end
+    for _, m in ipairs(t.masks) do if m.hidden and mask.hide(m) then m.late = (m.late or 0) + 1 end end
 end
 -- What is not in the middle of the whole screen would be out of the half: the places are looked for and brought there.
 local SLIP = 146                                -- of 1920: the middle of its pictures is this far to the right of the middle of the D-pad, as seen on the screen
