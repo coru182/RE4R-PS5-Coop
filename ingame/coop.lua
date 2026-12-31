@@ -9361,6 +9361,47 @@ local function kept(name, label, help, more)    -- an option that is only a numb
     for k, v in pairs(more) do x[k] = v end
     return x
 end
+---- what helps to understand a report
+local rate = { {}, {} }                         -- frames per second, with one player and with two
+C.rate = rate
+function rate.step()
+    local now = os.clock()
+    local took, was = now - (rate.at or now), rate.n
+    rate.at, rate.n = now, C.n
+    if was ~= C.n - 1 or took <= 0 or took > 1 or not C.play or C.menu then rate.n = not C.play and -9 or C.n return end      -- only while it is played: a load is not slowness
+    local k = rate[cam.on and 2 or 1]
+    k.n, k.t, k.sn, k.st = (k.n or 0) + 1, (k.t or 0) + took, (k.sn or 0) + 1, (k.st or 0) + took
+    if k.st >= 1 then
+        k.worst = min(k.worst or 1e9, k.sn / k.st)
+        k.sn, k.st = 0, 0
+    end
+end
+function rate.report()
+    local out = {}
+    for i, k in ipairs({ rate[1], rate[2] }) do
+        if (k.t or 0) > 2 then out[#out + 1] = string.format("%s %.1f, in the worst second %.1f (%.0f s)", i == 2 and "with two players" or "with one player", k.n / k.t, k.worst or 0, k.t) end
+        rate[i] = {}
+    end
+    return #out > 0 and table.concat(out, "; ") or "not measured"
+end
+local ASKED = { { 78, "priority" }, { 46, "speed mode" }, { 141, "high frame rate" }, { RAYTRACE, "ray tracing" }, { 44, "HDR" }, { 41, "field of view" }, { 6, "buttons" }, { 5, "aiming" }, { 45, "running" }, { 60, "crouching" }, { 58, "quick turn" }, { 59, "parry" }, { 67, "mashing" }, { 68, "aim assist" } }       -- chainsaw.option.OptionID
+function C.setup()                              -- how the game and the co-op are set, in one line each
+    local om, out, mine = single("chainsaw.OptionManager"), {}, {}
+    for _, o in ipairs(om and ASKED or {}) do out[#out + 1] = o[2] .. " " .. tostring(om:call("getCurrentOptionValue(chainsaw.option.OptionID)", o[1])) end
+    for n in pairs(C.USUAL) do mine[#mine + 1] = n .. " " .. tostring(C.set[n]) end
+    table.sort(mine)
+    log.info("options of the game: " .. table.concat(out, ", "))
+    log.info("options of the co-op: " .. table.concat(mine, ", "))
+end
+function C.mark()                               -- somebody saw something wrong and wants the report to tell what was going on
+    C.marks = (C.marks or 0) + 1
+    log.info(string.format("MARK %d, at frame %d: somebody saw something wrong", C.marks, C.n))
+    try("options", C.setup)
+    if C.p1 then try("report", C.state) end
+    C.board.say({ en = "Moment " .. C.marks .. " marked in the report", es = "Momento " .. C.marks .. " marcado en el informe" }, 4)
+end
+local REPORT, HOME = "/data/re4core/re4coop.txt", "github.com/coru182/RE4R-PS5-Coop"
+
 local function here() return C.p2 ~= nil and S.stage == "ready" end
 local ALONE = { en = "Player 2 is not playing.", es = "El jugador 2 no está jugando." }
 local function fetch()                          -- player 2 next to player 1
@@ -9378,6 +9419,8 @@ local function looks()
     return out
 end
 local PERCENT = { min = 40, max = 250, step = 10, unit = " %" }
+local AGAIN = { en = "Press again", es = "Apretá otra vez" }
+local function row(name, what, help) return { label = name, value = what, help = help } end       -- only to be read
 C.board = coop_menu({
     game = "RESIDENT EVIL 4", version = C.VERSION:gsub("^%S+ ", ""), lang = lang,
     area = function(p)
@@ -9409,7 +9452,7 @@ C.board = coop_menu({
                 { values = { { 0, { en = "Off", es = "No" } }, { 1, { en = "Player 2", es = "Jugador 2" } }, { 2, { en = "Both", es = "Los dos" } } } }),
             kept("damage", { en = "Damage taken", es = "Daño que recibe" }, { en = "How much health player 2 loses with each hit.", es = "Cuánta vida le sacan los golpes al jugador 2." },
                 { values = { { 2, { en = "Normal", es = "Normal" } }, { 1, { en = "Half", es = "La mitad" } }, { 0, { en = "None", es = "Nada" } } } }),
-            { label = { en = "Copy player 1's case", es = "Copiar el maletín del jugador 1" }, enabled = function() return here() and C.armed ~= nil, ALONE end, close = true,
+            { label = { en = "Copy player 1's case", es = "Copiar el maletín del jugador 1" }, enabled = function() return here() and C.armed ~= nil, ALONE end, close = true, sure = AGAIN,
                 help = { en = "Player 2 gets a copy of everything player 1 is carrying, new weapons included, and loses what they had.", es = "El jugador 2 recibe una copia de todo lo que lleva ahora el jugador 1, también las armas nuevas, y pierde lo que tenía." },
                 action = function() C.refill() end },
             { label = { en = "Supplies for both", es = "Provisiones para los dos" }, enabled = function() return here() and C.armed ~= nil, ALONE end, close = true,
@@ -9425,12 +9468,27 @@ C.board = coop_menu({
             kept("vibration", { en = "Vibration", es = "Vibración" }, { en = "When player 2 shoots or gets hurt.", es = "Con los disparos y las heridas del jugador 2." }, { values = "switch" }),
             kept("triggers", { en = "Trigger effect", es = "Efecto de los gatillos" }, { en = "L2 and R2 push back according to player 2's weapon.", es = "L2 y R2 se endurecen según el arma del jugador 2." }, { values = "switch" }),
             kept("speaker", { en = "Speaker", es = "Parlante" }, { en = "Player 2's shots also come out of their controller.", es = "Los disparos del jugador 2 también salen por su control." }, { values = "switch" }),
-            { label = { en = "Restore defaults", es = "Valores de fábrica" }, help = { en = "Puts every option in this menu back to its original value.", es = "Todas las opciones de este menú como estaban al principio." },
+            { label = { en = "Restore defaults", es = "Valores de fábrica" }, help = { en = "Puts every option in this menu back to its original value.", es = "Todas las opciones de este menú como estaban al principio." }, sure = AGAIN,
                 action = function()
                     for n, v in pairs(C.USUAL) do C.set[n] = v end
                     C.save_set()
                     if cast.name then cast.pick(nil) end
                 end } },
+        { title = { en = "HELP", es = "AYUDA" },
+            { head = { en = "PLAYER 2'S BUTTONS", es = "BOTONES DEL JUGADOR 2" } },
+            row({ en = "Join or leave", es = "Entrar o salir" }, { en = "Touchpad + Options", es = "Panel táctil + Options" }, { en = "Hold the touchpad down and press Options. Everything player 2 carries is kept.", es = "Con el panel táctil apretado, Options. Lo que lleva el jugador 2 queda guardado." }),
+            row({ en = "Come back to player 1", es = "Volver con el jugador 1" }, "L3 + R3", { en = "Press both sticks for a moment. Held for a second, they open this menu.", es = "Apretá los dos sticks un momento. Un segundo apretados abren este menú." }),
+            row({ en = "Lift the other player", es = "Levantar al otro" }, { en = "Hold Cross", es = "Mantener X" }, { en = "Next to whoever is down. The game ends when both are.", es = "Al lado del que está caído. La partida termina si caen los dos." }),
+            row({ en = "Heal", es = "Curarse" }, { en = "Hold Triangle", es = "Mantener Triángulo" }, { en = "Uses the herb or food that is enough and wastes the least.", es = "Usa la hierba o comida que alcanza y desperdicia menos." }),
+            row({ en = "Attaché case", es = "Maletín" }, { en = "Triangle", es = "Triángulo" }, { en = "It opens on their half, and player 1 keeps playing.", es = "Se abre en su mitad, y el jugador 1 sigue jugando." }),
+            row({ en = "Change weapon", es = "Cambiar de arma" }, { en = "D-pad", es = "Cruceta" }, { en = "Each player has their own shortcuts, set in the case.", es = "Cada jugador tiene los suyos, y se eligen en el maletín." }),
+            row({ en = "Quick turn", es = "Media vuelta" }, { en = "Stick back + Circle", es = "Stick atrás + Círculo" }, { en = "The same as player 1. Everything else is as in the game too.", es = "Igual que el jugador 1. Todo lo demás también es como en el juego." }) },
+        { title = { en = "REPORT", es = "INFORME" },
+            { label = { en = "Mark this moment", es = "Marcar este momento" }, action = function() C.mark() end, close = true,
+                help = { en = "Something looks wrong? The report will say what was going on right now.", es = "¿Viste algo mal? El informe va a decir qué estaba pasando justo ahora." } },
+            row({ en = "Report file", es = "Archivo del informe" }, REPORT, { en = "Close the game first, then copy it by FTP.", es = "Primero cerrá el juego y después copialo por FTP." }),
+            row({ en = "Where to send it", es = "Dónde mandarlo" }, HOME, { en = "Open an issue there, with the report and what you saw.", es = "Abrí un issue ahí, con el informe y lo que viste." }),
+            row({ en = "Version", es = "Versión" }, C.VERSION:gsub("^%S+ ", "") .. ", build " .. C.BUILD, { en = "Say it in the report.", es = "Decila en el reporte." }) },
     },
 })
 function C.refill()                             -- the case of player 2, copied again from the one of player 1
@@ -9469,7 +9527,8 @@ function C.board_step()                         -- every frame, before the butto
 end
 end)()
 
-local function report()
+function C.state()
+    log.info("frames per second: " .. C.rate.report())
     try("second interface", C.twin.report)
     try("light", light)
     try("fog", C.fog.report)
@@ -9524,7 +9583,13 @@ re.on_pre_application_entry("UpdateBehavior", function()
     if C.n % 30 == 0 and ready > 0 then try("controllers", pads) end
     if ready >= 16 and C.p1 and (C.play or S.stage == "waiting") and C.n % 5 == 0 then try("spawn", spawn_step) end
     if ready >= 16 and C.p1 and C.play and C.n % 5 == 1 then try("place", C.spot.step) end
-    if C.n % ((C.reports or 0) < 12 and C.p2 and 60 or C.arsenal and 300 or 1800) == 0 and ready >= 16 and C.p1 and (C.reports or 0) < 60 then C.reports = (C.reports or 0) + 1 try("report", report) end
+    try("how fast it goes", C.rate.step)
+    local told = C.reports or 0                 -- often at first, which is when most things go wrong, and then now and then for as long as it lasts
+    if C.n % (told < 12 and C.p2 and 60 or C.arsenal and 300 or told < 40 and 1800 or 9000) == 0 and ready >= 16 and C.p1 then
+        C.reports = told + 1
+        if told == 0 then try("options", C.setup) end
+        try("report", C.state)
+    end
     -- one second after the split, so that a problem here is easy to tell apart in the report
     if C.p2 and S.stage == "ready" and not C.armed and not C.armt and (C.arms or 0) < 5 and cam.on and C.user2 == SLOT then C.armt = C.n + 60 end
     if C.armt and C.n >= C.armt then
@@ -9591,11 +9656,13 @@ local function half_two()                      -- what is drawn for player 2
 end
 re.on_frame(function()
     if C.n == 1 then log.info("build " .. C.BUILD) log.info("@" .. C.VERSION .. (__arsenal and " with test weapons" or "") .. " is ready. Load your game. Player 2 joins with its touchpad held and Options.") end
-    if C.n % 1800 == 0 and C.n > 0 then
+    if C.n % ((C.reports or 0) < 40 and 1800 or 9000) == 0 and C.n > 0 then
+        local frames = C.n - (C.pulsed or 0)
+        C.pulsed = C.n
         local h, m, k, a, x, all, most = __stats()
         log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
         local l, out = {}, { {}, {} }
-        for name, t in pairs(C.time) do l[#l + 1] = { t[1] * 1000 / 1800, t[2] * 1000, name } end      -- some steps are part of others
+        for name, t in pairs(C.time) do l[#l + 1] = { t[1] * 1000 / frames, t[2] * 1000, name } end      -- some steps are part of others
         for by = 1, 2 do
             table.sort(l, function(p, q) if p[by] ~= q[by] then return p[by] > q[by] end return p[3] < q[3] end)
             for i = 1, math.min(by == 1 and 7 or 5, #l) do out[by][i] = string.format("%s %.2f", l[i][3], l[i][by]) end

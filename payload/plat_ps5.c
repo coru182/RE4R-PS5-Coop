@@ -191,6 +191,19 @@ bool plat_peek(int pid, uint64_t addr, void *buf, size_t n) { return by_kernel(p
 const char *plat_reader(void) { return way == 1 ? "mdbg" : way == 2 ? "kernel" : "none"; }
 int plat_protection(int pid, uint64_t addr) { return kernel_get_vmem_protection(pid, (intptr_t)addr, 1); }
 uint32_t plat_firmware(void) { return kernel_get_fw_version(); }
+bool plat_version(const char *title, char *out, size_t n) {
+    static const char *const at[] = {"/system_data/priv/appmeta/%s/param.json", "/user/appmeta/%s/param.json", "/mnt/sandbox/%s_000/app0/sce_sys/param.json"};
+    static char b[65536]; char p[160];
+    for (size_t i = 0; i < sizeof at / sizeof *at; i++) {
+        snprintf(p, sizeof p, at[i], title);
+        FILE *f = fopen(p, "rb"); if (!f) continue;
+        size_t k = fread(b, 1, sizeof b - 1, f); fclose(f); b[k] = 0;
+        const char *v = strstr(b, "\"contentVersion\""); v = v ? strchr(v + 16, '"') : NULL;
+        size_t l = v ? strspn(v + 1, "0123456789.") : 0;
+        if (l && l < n && v[1 + l] == '"') { memcpy(out, v + 1, l); out[l] = 0; return true; }
+    }
+    return false;
+}
 void plat_notify(const char *m) {
     static Note n;
     memset(&n, 0, sizeof n);

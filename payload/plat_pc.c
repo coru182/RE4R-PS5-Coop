@@ -43,5 +43,6 @@ bool plat_read(int pid, uint64_t a, void *b, size_t n) {
 }
 int plat_protection(int pid, uint64_t a) { (void)pid; (void)a; return 4; }
 uint32_t plat_firmware(void) { return 0x14230000; }
+bool plat_version(const char *t, char *o, size_t n) { (void)t; (void)o; (void)n; return false; }
 void plat_notify(const char *m) { printf("[notify] %s\n", m); }
 const char *plat_dir(void) { const char *d = getenv("OUT"); return d ? d : "."; }

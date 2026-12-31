@@ -957,6 +957,7 @@ static void init(void) {
     uint8_t *t = g + TDB_AT;
     uint32_t h[5] = {0x424454, 71, 0, N_TYPES, N_METH};
     if (!strcmp(mode, "other")) h[3]++;
+    if (!strcmp(mode, "another") || !strcmp(mode, "moved")) memset(h, 0, sizeof h);
     if (!strcmp(mode, "original")) memset(g + MARK_AT, 0, 16);
     memcpy(t, h, sizeof h);
     uint64_t tab; memcpy(&tab, t + 0x70, 8);
@@ -969,9 +970,14 @@ static void init(void) {
     pthread_t p; pthread_create(&p, NULL, loop, NULL);
     if (hpc2 && strcmp(mode, "exception")) pthread_create(&p, NULL, fight, NULL);
 }
-int plat_games(Proc *o, int max) { (void)max; init(); o->pid = 5; strcpy(o->title, "PPSA04288"); return 1; }
+int plat_games(Proc *o, int max) { (void)max; init(); if (!strcmp(mode, "closed")) return 0; o->pid = 5; strcpy(o->title, !strcmp(mode, "another") ? "PPSA01234" : !strcmp(mode, "other") ? "PPSA07412" : "PPSA07411"); return 1; }
 uint64_t plat_mapbase(int pid) { (void)pid; return (uint64_t)(uintptr_t)g; }
-int plat_regions(int p, Region *o, int m) { (void)p; (void)o; (void)m; return -1; }
+int plat_regions(int p, Region *o, int m) {                  /* "moved": another version has its types somewhere else, across two of the pieces that are read at a time */
+    (void)p; (void)m; if (strcmp(mode, "moved")) return -1;
+    uint32_t h[5] = {0x424454, 71, 0, 170000, 1150000}; memset(g + TDB_AT, 0, 20); memcpy(g + 0xc100000 + (1 << 20) - 8, h, sizeof h);
+    o[0] = (Region){A(g), A(g) + TEXT_END, 4}; o[1] = (Region){A(g) + 0xc100000, A(g) + 0xc400000, 3}; return 2;
+}
+bool plat_version(const char *t, char *o, size_t n) { (void)n; if (strcmp(t, "PPSA07411")) return false; strcpy(o, "01.009.000"); return true; }
 bool plat_read(int pid, uint64_t a, void *b, size_t n) { (void)pid; memcpy(b, (void *)(uintptr_t)a, n); return true; }
 bool plat_peek(int pid, uint64_t a, void *b, size_t n) { return plat_read(pid, a, b, n); }
 int plat_write(int how, int pid, uint64_t a, const void *b, size_t n) {

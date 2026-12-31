@@ -1,6 +1,7 @@
 /* The build of RE4 this runtime was written for (PPSA07411, 176506 types). */
 #ifndef GAME_VERSION_H
 #define GAME_VERSION_H
+#include <stdlib.h>
 #include <string.h>
 #include "platform.h"
 #define TDB_AT   0xd52d500ull
@@ -23,6 +24,7 @@ static const char MARK[] = "RE4RDLC000000001";
 static const struct { const char *name; uint32_t method; uint64_t at; } target[] = {
     {"GuiManager:onUpdate", 361473, 0x249a4f0}, {"MessageManagerBehavior:update", 772538, 0x88cfe0},
     {"KeyAssignManagerBehavior:update", 764453, 0x82c580}, {"CharacterManager:onFrameHeadUpdate", 368346, 0x19d0320}};
+static const char *const RE4[] = {"PPSA07411", "PPSA07412"};      /* the Americas and Europe */
 static inline bool rd64(int pid, uint64_t a, uint64_t *v) { return plat_read(pid, a, v, 8); }
 /* It must be exactly this executable. This is decided by reading data only: reading code pages of a
  * different build through physical memory can hang the whole console. */
@@ -37,5 +39,24 @@ static inline bool same_game(int pid, uint64_t base) {
         if (!plat_read(pid, tab + target[i].method * 12ull + 8, &e, 4) || base + ENC_BASE + (int64_t)e != base + target[i].at) { say("  %s is not where it was expected", target[i].name); return false; }
     }
     return true;
+}
+/* The type database of a game that is not the supported one: how many types and methods it has tells one version from
+ * another. Only what can be read and is not code is looked at. */
+static inline bool is_tdb(const uint32_t *h) { return !memcmp(h, "TDB", 4) && h[1] >= 60 && h[1] < 100 && h[3] > 10000 && h[3] < 1000000 && h[4] > h[3] && h[4] < 10000000; }
+static inline uint64_t find_tdb(int pid, uint64_t base, uint32_t h[5]) {
+    enum { STEP = 1 << 20, MOST = 4096 };
+    if (plat_read(pid, base + TDB_AT, h, 20) && is_tdb(h)) return base + TDB_AT;
+    Region *r = malloc(MOST * sizeof *r); uint8_t *b = malloc(STEP); uint64_t at = 0;
+    int n = r && b ? plat_regions(pid, r, MOST) : 0;
+    for (int i = 0; i < n && !at; i++) {
+        if (r[i].start < base || r[i].start >= base + 0x40000000ull || !(r[i].prot & 1) || (r[i].prot & 4)) continue;
+        for (uint64_t a = r[i].start; a < r[i].end && !at; a += STEP - 32) {
+            size_t k = r[i].end - a < STEP ? (size_t)(r[i].end - a) : STEP;
+            if (k < 32 || !plat_read(pid, a, b, k)) continue;
+            for (size_t o = 0; o + 20 <= k && !at; o += 8) if (b[o] == 'T' && is_tdb((const uint32_t *)(const void *)(b + o))) { memcpy(h, b + o, 20); at = a + o; }
+        }
+    }
+    free(r); free(b);
+    return at;
 }
 #endif

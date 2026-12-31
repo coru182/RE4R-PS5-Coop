@@ -23,6 +23,7 @@ int plat_exec(int pid, uint64_t addr, size_t n);          /* makes a region exec
 bool plat_peek(int pid, uint64_t addr, void *buf, size_t n);  /* reads through physical memory */
 int plat_protection(int pid, uint64_t addr);              /* protection of a page, -1 on failure */
 uint32_t plat_firmware(void);
+bool plat_version(const char *title, char *out, size_t n);  /* version of an installed game, as its own file says */
 void plat_notify(const char *msg);
 const char *plat_dir(void);
 void say(const char *f, ...);                             /* report */

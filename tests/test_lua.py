@@ -2,7 +2,7 @@
 import subprocess, tempfile, os, shutil
 from concurrent.futures import ThreadPoolExecutor
 exe=os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","re4lua_pc")
-CASES=(("ok",0,"OK. Lua, reads"),("blow",0,"350 damage, health 1200 -> 850"),("nomem",3,"has no free memory"),("lowmem",5,"too little memory"),("other",1,"Nothing was modified"),("original",1,"Nothing was modified"),("dirty",1,"already loaded"),("nofunc",1,"missing 'strtod'"),("exception",7,"raised an exception"),("noplayer",6,"no player appeared"))
+CASES=(("ok",0,"OK. Lua, reads"),("blow",0,"350 damage, health 1200 -> 850"),("nomem",3,"has no free memory"),("lowmem",5,"too little memory"),("other",1,"this version of RE4 is not supported yet (176507 types, and it needs the one with 176506)"),("moved",1,"this version of RE4 is not supported yet (170000 types"),("original",1,"this is the right version of RE4, but not the supported executable"),("closed",1,"RE4 is not open. Open it, wait for its main menu"),("another",1,"the game that is open (PPSA01234) is not Resident Evil 4"),("dirty",1,"already loaded"),("nofunc",1,"missing 'strtod'"),("exception",7,"raised an exception"),("noplayer",6,"no player appeared"))
 def one(c):
     with tempfile.TemporaryDirectory() as d:
         os.mkdir(d+"/mod"); open(d+"/mod/a.lua","w").write("__short = 5"); shutil.copy(os.environ["WRAPPERS"],d+"/wrappers.bin")
@@ -22,4 +22,10 @@ for mode,old,want in (("nofunc","x"*9000,(True,True)),("nofunc","x"*100,(False,T
         kept,now=rd("re4lua_prev.txt"),rd("re4lua.txt")
         g=(kept==old and old is not None)==want[0] and (kept is None)==(not want[0]) and (now is None if want[1] is None else (now!=old and "RESULT" in now)==want[1]) and not rd("re4lua_new.txt")
         ok&=g; print("OK " if g else "FAIL","report:",mode,"with one of",len(old or ""),"bytes before")
+# the one of a session that ended in a crash gets another name, once, and later ones leave it there
+with tempfile.TemporaryDirectory() as d:
+    os.mkdir(d+"/mod"); shutil.copy(os.environ["WRAPPERS"],d+"/wrappers.bin"); old="x"*9000+"\nCRASH: signal 11, address 0x0\n"; open(d+"/re4lua.txt","w").write(old)
+    out=[subprocess.run([exe],env={**os.environ,"MODE":m,"OUT":d},capture_output=True,text=True).stdout for m in ("dirty","nofunc","nofunc")]
+    told=["ended in a crash. Its report is re4lua_crash.txt" in o for o in out]
+    g=told==[False,True,False] and open(d+"/re4lua_crash.txt").read()==old; ok&=g; print("OK " if g else "FAIL","report: after a crash",told)
 raise SystemExit(not ok)

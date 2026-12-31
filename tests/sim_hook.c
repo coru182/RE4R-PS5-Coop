@@ -66,5 +66,6 @@ bool plat_peek(int pid, uint64_t a, void *b, size_t n) {
 int plat_protection(int p, uint64_t a) { (void)p; (void)a; return 4; }
 const char *plat_reader(void) { return "sim"; }
 uint32_t plat_firmware(void) { return 0x14230000; }
+bool plat_version(const char *t, char *o, size_t n) { (void)t; (void)o; (void)n; return false; }
 void plat_notify(const char *m) { printf("[notify] %s\n", m); if (g && bad) { printf("BAD RESULTS %lu\n", bad); _exit(99); } }
 const char *plat_dir(void) { return getenv("OUT"); }

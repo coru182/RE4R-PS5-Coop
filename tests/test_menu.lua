@@ -31,7 +31,10 @@ local menu = coop_menu({
             { label = { en = "Look", es = "Aspecto" }, help = "y", get = function() return v.who end, set = function(x) v.who = x end, values = function() return { { "leon", "Leon" }, { "ada", "Ada" }, { "luis", "Luis" } } end },
             { head = { en = "HELP", es = "AYUDA" } },
             { label = { en = "Endless ammunition", es = "Balas infinitas" }, help = "z", get = function() return v.ammo end, set = function(x) v.ammo = x end, values = "switch" } },
-        { title = { en = "CONTROLS", es = "CONTROLES" } },
+        { title = { en = "HELP", es = "AYUDA" },
+            { label = { en = "Dodge", es = "Esquivar" }, value = "R1", help = "the same as player 1" },
+            { label = { en = "Report", es = "Informe" }, value = function() return seen.long and ("/data/"):rep(10) or "a file" end, help = "w" },
+            { label = { en = "Start over", es = "Empezar de nuevo" }, help = "it erases things", sure = { en = "Press again", es = "Apretá otra vez" }, action = function() seen.erased = (seen.erased or 0) + 1 end } },
     },
 })
 local now, pad = 0, { { buttons = 0 }, { buttons = 0 } }
@@ -72,6 +75,22 @@ press(2, LEFT) press(2, LEFT) check(v.who == "luis", "left goes back, and round"
 press(2, DOWN) press(2, CROSS) check(v.ammo == true and texts():find("|On"), "a switch goes on with Cross, over the heading")
 lang = "es" check(texts():find("Balas infinitas") and texts():find("|Sí") and texts():find("OPCIONES DEL CO%-OP"), "in Spanish")
 press(2, L1) check(texts():find("Traer al jugador 2 con el 1") and texts():find("|x|"), "L1 goes back a page, to the option it was on")
+lang = "en" press(2, R1) press(2, R1)
+check(texts():find("Dodge|R1|Report|a file|Start over|the same as player 1", 1, true), "a page of help: what is only read goes where the values go")
+local function arrows() local n = 0 for _, e in ipairs(shapes) do if e[1] == "quad" and e[10] == 0xFFFFFFFF then n = n + 1 end end return n end
+local before, saved, none = #seen.sounds, seen.saved, arrows()
+press(2, CROSS) press(2, RIGHT)
+check(#seen.sounds == before and seen.saved == saved and menu.open == 2, "pressing something there does nothing, without a sound")
+press(2, L1) texts() check(none == 0 and arrows() == 4, "and it has no arrows, unlike an option with values")
+press(2, R1)
+seen.long = true texts()
+for _, e in ipairs(shapes) do if e[1] == "text" and e[2]:find("^/data/") then size = e[6] check(size < 25 and e[3] > 960 + 20 + 38 + 60 and e[3] + wide(e[2]) <= 1900, "a long one goes smaller, and does not touch the label") end end
+size, seen.long = 16, nil
+press(2, DOWN) press(2, DOWN) press(2, CROSS) check(not seen.erased and texts():find("Start over|Press again", 1, true), "what cannot be undone asks again")
+press(2, DOWN) press(2, UP) check(texts():find("Start over|it erases things", 1, true), "going to another one forgets the first press")
+press(2, CROSS) press(2, CROSS) check(seen.erased == 1 and not texts():find("Press again", 1, true), "and the second press in a row does it, once")
+press(2, CROSS) check(seen.erased == 1, "the next one asks again")
+press(2, L1) press(2, L1) lang = "es"
 pad[2].buttons = CIRCLE frames(3)
 check(not menu.open and menu.holds(2), "Circle closes it, and the press does not reach the game")
 pad[2].buttons = 0 frames(2) check(not menu.holds(2), "until it is let go")

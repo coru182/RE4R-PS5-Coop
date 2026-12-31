@@ -26,13 +26,15 @@
 --   get, set, values = "switch"                    on or off
 --   get, set, values = { { value, text }, ... }    one of a list, or a function that gives the list
 --   get, set, min, max, step, unit                 a number
+--   value = text                                   nothing to choose, only something to read: the text goes where the values go
+--   sure = text                                    with an action: the first press shows this instead of a value, the second one does it
 --   enabled = function() return false, why end     cannot be used now; why goes in the line of help
 --   head = text                                    not an option: a heading for the ones that follow
 local max, min, floor = math.max, math.min, math.floor
 local UP, DOWN, LEFT, RIGHT, CROSS, CIRCLE, L1, R1, STICKS = 1, 2, 4, 8, 32, 128, 256, 1024, 4096 | 8192
 local WAYS = UP | DOWN | LEFT | RIGHT
 local HOLD, FIRST, NEXT = 1, 0.38, 0.09         -- seconds: both sticks to open it, before repeating, between repeats
-local WHITE, SOFT, GREY, DARK, LINE = 0xFFFFFFFF, 0xFFD4D4D4, 0xFFA0A0A0, 0xFF6A6A6A, 0x58FFFFFF
+local WHITE, SOFT, GREY, DARK, LINE, ASK = 0xFFFFFFFF, 0xFFD4D4D4, 0xFFA0A0A0, 0xFF6A6A6A, 0x58FFFFFF, 0xFF80B8F0
 local ROW, HEAD = 46, 42
 
 function coop_menu(o)
@@ -56,8 +58,10 @@ function coop_menu(o)
         return ok == true, why
     end
     local function choices(x) if type(x.values) == "function" then return safe(x.values) or {} end return x.values end
+    local asked                                 -- the option that has been pressed once and has to be pressed again
     local function value(x)                     -- as it is written
-        if not x.get then return "" end
+        if asked == x then return tr(x.sure) end
+        if not x.get then return tr(x.value) end
         local v = safe(x.get)
         if x.values == "switch" then return tr(v and { en = "On", es = "Sí" } or { en = "Off", es = "No" }) end
         if x.values then for _, c in ipairs(choices(x)) do if c[1] == v then return tr(c[2]) end end end
@@ -95,7 +99,7 @@ function coop_menu(o)
     end
     local function show(p)
         if o.ready and safe(o.ready, p) ~= true then return end
-        M.open, M.page, last, ways = p, 1, ~0, 0
+        M.open, M.page, last, ways, asked = p, 1, ~0, 0, nil
         settle(1, 1)
         safe(o.opened, p) safe(o.sound, "open")
     end
@@ -111,7 +115,8 @@ function coop_menu(o)
 
     local function press(down, fresh)
         local l = here()
-        local x = l[M.at[M.page]]
+        local x, was = l[M.at[M.page]], asked
+        asked = nil
         if down & (L1 | R1) ~= 0 and #pages() > 1 then
             M.page = (M.page - 1 + (down & R1 ~= 0 and 1 or -1)) % #pages() + 1
             if not M.at[M.page] then settle(1, 1) end
@@ -131,6 +136,7 @@ function coop_menu(o)
             if down & CROSS ~= 0 and not x.values or not fresh and x.values then return end
             if change(x, down & LEFT ~= 0 and -1 or 1) then safe(o.sound, "change") end
         elseif x.action and down & CROSS ~= 0 then
+            if x.sure and was ~= x then asked = x return safe(o.sound, "change") end
             safe(o.sound, "ok")
             if x.close then M.shut() end
             safe(x.action)
@@ -278,15 +284,16 @@ function coop_menu(o)
                     end
                     draw.filled_rect(x + 22, at + 1, 3, ROW - 4, WHITE)
                 end
-                write(tr(e.label), x + 38, at + 9, 25, ink)
-                local v = value(e)
+                local name, v, px = tr(e.label), value(e), 25
+                write(name, x + 38, at + 9, 25, ink)
                 if v ~= "" then
-                    local turns = on and ok
+                    local turns, room = on and ok and e.get ~= nil, w - 100 - wide(name, 25)
+                    while px > 16 and wide(v, px) > room do px = px - 1 end      -- a long one goes smaller
                     if turns then
                         arrow(right - 12, at + 22, 1, WHITE)
-                        arrow(right - 40 - wide(v, 25), at + 22, -1, WHITE)
+                        arrow(right - 40 - wide(v, px), at + 22, -1, WHITE)
                     end
-                    write(v, right - 26, at + 9, 25, ink, 1)
+                    write(v, e.get and right - 26 or right - 8, at + 9 + (25 - px) / 2, px, asked == e and ASK or ink, 1)
                 end
             end
             at = at + size
@@ -301,7 +308,7 @@ function coop_menu(o)
         local ok, why = usable(e)
         draw.filled_rect(x + 30, low - 128, w - 60, 1, LINE)
         local l = lines(not ok and why and tr(why) or tr(e.help), 21, w - 60)
-        for i = 1, min(2, #l) do write(l[i], x + 30, low - 118 + (i - 1) * 27, 21, ok and SOFT or 0xFF80B8F0) end
+        for i = 1, min(2, #l) do write(l[i], x + 30, low - 118 + (i - 1) * 27, 21, ok and SOFT or ASK) end
         -- the buttons
         draw.filled_rect(x, low - 54, w, 1, LINE)
         local keys = { { "O", tr({ en = "Close", es = "Cerrar" }) } }

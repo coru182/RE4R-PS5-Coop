@@ -26,11 +26,18 @@ extern const uint8_t bridge[], bridge_end[], bridge_size[], bridge_back[], core_
 #define DETACH 0
 #endif
 static FILE *flog;
+#ifndef REPORT_MAX
+#define REPORT_MAX (4u << 20)
+#endif
+static size_t written; static bool matters = true;       /* what the game says stops when the report is that long; how it ended is always there */
 void say(const char *f, ...) {
     va_list a; char s[600];
     va_start(a, f); vsnprintf(s, sizeof s, f, a); va_end(a);
     printf("%s\n", s); fflush(stdout);
-    if (flog) { fprintf(flog, "%s\n", s); fflush(flog); fsync(fileno(flog)); }
+    if (!flog || (!matters && written > REPORT_MAX)) return;
+    fprintf(flog, "%s\n", s); written += strlen(s) + 1;
+    if (!matters && written > REPORT_MAX) fprintf(flog, "  the report is full: from here on only the end is written\n");
+    fflush(flog); fsync(fileno(flog));
 }
 static int end(int r, const char *msg) {
     char s[400];
@@ -239,6 +246,14 @@ static uint64_t tsc_rate(void) {
     uint64_t u = __builtin_ia32_rdtsc(); clock_gettime(CLOCK_MONOTONIC, &b);
     return (uint64_t)((double)(u - t) / ((double)(b.tv_sec - a.tv_sec) + (double)(b.tv_nsec - a.tv_nsec) / 1e9));
 }
+/* How long it has been running, once a minute and only if there is something to write. */
+static void minutes(void) {
+    static long first, last; struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    if (!first) first = t.tv_sec;
+    long m = (t.tv_sec - first) / 60;
+    if (m == last) return;
+    last = m; say("  -- %ld:%02ld h", m / 60, m % 60);
+}
 static uint32_t drain(uint64_t mem, uint32_t from, uint32_t to) {
     static char b[A_LOG_SIZE + 1];
     if (to == from) return from;
@@ -246,8 +261,9 @@ static uint32_t drain(uint64_t mem, uint32_t from, uint32_t to) {
     uint32_t n = to - from, o = from % A_LOG_SIZE, k = n < A_LOG_SIZE - o ? n : A_LOG_SIZE - o;
     if (!plat_read(pid, mem + A_LOG + o, b, k) || (n > k && !plat_read(pid, mem + A_LOG, b + k, n - k))) return from;
     b[n] = 0;
+    minutes();
     for (char *l = strtok(b, "\n"); l; l = strtok(NULL, "\n")) {
-        say("  | %s", l);
+        matters = false; say("  | %s", l); matters = true;
         char *at = strstr(l, "] @");                     /* the script wants it shown on screen */
         if (!at) continue;
         char m[300];
@@ -262,6 +278,19 @@ static uint32_t drain(uint64_t mem, uint32_t from, uint32_t to) {
 /* The report starts with another name. If a session is open, its own goes on as it was; if not, the one of the last session
    is kept as NAME_prev.txt, unless that one did not get to start. */
 static char fresh[256];
+/* If the last session ended in a crash, its report gets another name, which later ones do not take. */
+static bool crashed(void) {
+    char path[256], copy[256]; bool yes = false;
+    snprintf(path, sizeof path, "%s/" NAME ".txt", plat_dir()); snprintf(copy, sizeof copy, "%s/" NAME "_crash.txt", plat_dir());
+    FILE *f = fopen(path, "rb"); if (!f) return false;
+    fseek(f, 0, SEEK_END); long z = ftell(f); rewind(f);
+    char *b = z > 0 ? malloc((size_t)z + 1) : NULL;
+    if (b && fread(b, 1, (size_t)z, f) == (size_t)z) { b[z] = 0; yes = strstr(b, "\nCRASH: ") != NULL; }
+    fclose(f);
+    if (yes && (f = fopen(copy, "wb"))) { fwrite(b, 1, (size_t)z, f); fclose(f); }
+    free(b);
+    return yes;
+}
 static void report_opens(void) {
     snprintf(fresh, sizeof fresh, "%s/" NAME "_new.txt", plat_dir());
     flog = fopen(fresh, "w");
@@ -272,6 +301,24 @@ static void report_stays(void) {
     snprintf(last, sizeof last, "%s/" NAME "_prev.txt", plat_dir());
     if (!stat(path, &st) && st.st_size > 8192) rename(path, last);
     if (rename(fresh, path)) { if (flog) fclose(flog); flog = fopen(path, "w"); }
+}
+/* Why what is open cannot be used, so that whoever sent this knows what to do. */
+static int not_this(const Proc *ps, int n) {
+    char msg[400]; const char *other = NULL;
+    for (int i = 0; i < n; i++) {
+        bool re4 = false; uint32_t h[5] = {0};
+        for (size_t k = 0; k < sizeof RE4 / sizeof *RE4; k++) re4 |= !strcmp(ps[i].title, RE4[k]);
+        if (!re4) { if (!strncmp(ps[i].title, "PPSA", 4) || !strncmp(ps[i].title, "CUSA", 4)) other = ps[i].title; continue; }
+        uint64_t b = plat_mapbase(ps[i].pid), at = b ? find_tdb(ps[i].pid, b, h) : 0;
+        if (!at) return end(1, "RE4 is open, but its memory could not be read. Nothing was modified.");
+        say("  type database %u at executable+0x%llx: %u types, %u methods", h[1], (unsigned long long)(at - b), h[3], h[4]);
+        if (h[3] == N_TYPES && h[4] == N_METH) return end(1, "this is the right version of RE4, but not the supported executable. Nothing was modified.");
+        snprintf(msg, sizeof msg, "this version of RE4 is not supported yet (%u types, and it needs the one with %u). Nothing was modified. Attach " NAME ".txt to a report, so that it can be added.", h[3], N_TYPES);
+        return end(1, msg);
+    }
+    if (!other) return end(1, "RE4 is not open. Open it, wait for its main menu and send this again.");
+    snprintf(msg, sizeof msg, "the game that is open (%s) is not Resident Evil 4. Nothing was modified.", other);
+    return end(1, msg);
 }
 int main(void) {
     char msg[400];
@@ -285,14 +332,16 @@ int main(void) {
     int n = plat_games(ps, 16);
     for (int i = 0; i < n && !pid; i++) {
         uint64_t b = plat_mapbase(ps[i].pid);
+        if (plat_version(ps[i].title, msg, 16)) say("  %s is version %s", ps[i].title, msg);
         if (b && same_game(ps[i].pid, b)) { pid = ps[i].pid; base = b; }
     }
     slot = base + SLOT_AT;
     uint64_t v = 0, fn = base + UPDATE_AT, cave = base + CAVE_AT;
     uint8_t head[8];
     if (pid && (!rd64(pid, slot, &v) || v)) { unlink(fresh); return end(1, "the core is already loaded. Close RE4, open it again and retry."); }
+    if (crashed()) { say("the last session ended in a crash"); plat_notify(NAME ": the last session ended in a crash. Its report is " NAME "_crash.txt."); }
     report_stays();
-    if (!pid) return end(1, "supported version of RE4 not found. Nothing was modified.");
+    if (!pid) return not_this(ps, n);
     say("RE4 pid %d, base 0x%llx", pid, (unsigned long long)base);
     if (!plat_peek(pid, fn, head, 8) || memcmp(head, UPDATE_HEAD, 8)) return end(1, "the function is not as expected. Restart the console before retrying.");
     int pc = plat_protection(pid, cave);
