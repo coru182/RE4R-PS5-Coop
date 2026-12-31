@@ -1,5 +1,7 @@
 # Runs the co-op script inside the simulated game. Same variables as test_lua.py, plus COOP.
-import subprocess, tempfile, os, shutil
+import json, subprocess, sys, tempfile, os, shutil
+sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
+import case_data
 from concurrent.futures import ThreadPoolExecutor
 exe=os.path.join(os.environ.get("PROGRAMS") or os.path.join(os.path.dirname(os.path.abspath(__file__)),".."),"re4coop_pc")          # PROGRAMS, SAVE: see regression.py
 base=os.environ["COOP"]; assert base.endswith(":v0")
@@ -23,11 +25,19 @@ CASES=(("ok",base,("player 2 is here: 1","first shot of player 2: kick true, sha
  ("join",base,("player 2 joins: 1","player 2 is here: 1","screen split","player 2 leaves","removing player 2: it left","full screen","player 2 joins: 2","player 2 is here: 2"),("removing player 2: player 1",)),
  ("ride",base,("player 2 is here: 1","camera type: 2","removing player 2: player 1 rides something","full screen","the controller of player 2 is added to the one of player 1 for the ride","THE SECOND CONTROLLER COUNTS FOR PLAYER 1","player 2 asks for the pause","THE SECOND CONTROLLER ASKS FOR THE PAUSE","BOTH CONTROLLERS COUNT IN THE PAUSE","camera type: 8","the ride is over and player 2 is back: 1"),("rides something: 2","back: 2")),
  ("headset",base,("connected 28, 29, 30; user 1 has 28 (1 devices), user 2 has 29 (1 devices)","28 is a DualSense of user 0, player 1; 29 is a PS VR2 Sense of user 0, not for playing; 30 is a DualSense of user 1, player 2","controller 30 given to user 2: true","player 2 is here: 1","screen split","a part was put on the gun of player 2"),("controller 29 given",)),
- ("noplayer",base,("RESULT: done listening",),("requesting player 2","screen split")))
+ ("noplayer",base,("RESULT: done listening","case as known: that is all, "),("requesting player 2","screen split")))
+# what a console knows of the case of player 2: many things that are almost the same, and numbers that are not
+part=lambda n: {"name":"piece %d"%n,"mesh":"item/sm70/sm70_%03d.mesh"%n,"set":{"Property%d"%k: k%3==0 if k%2 else k*1.5 for k in range(30)},"joints":[{"n":"joint ~%d"%k,"p":[((n*7919+k*104729+x*31)%9973)/9973-0.5 for x in range(3)]} for k in range(6)]}
+KNOWN={"version":3,"case":{"pieces":[part(n) for n in range(20)]},"items":{str(270000000+n*1600):[part(n),part(n+1)] for n in range(40)}}
+def alike(a,b):
+    if isinstance(a,dict): return isinstance(b,dict) and a.keys()==b.keys() and all(alike(a[k],b[k]) for k in a)
+    if isinstance(a,list): return isinstance(b,list) and len(a)==len(b) and all(map(alike,a,b))
+    return abs(a-b)<1e-5 if isinstance(a,float) and isinstance(b,float) else type(a)==type(b) and a==b
 def one(c):
     with tempfile.TemporaryDirectory() as d:
         shutil.copy(os.environ["WRAPPERS"],d+"/wrappers.bin")
         if c[0]=="melee": os.mkdir(d+"/data"); open(d+"/data/coop_settings.json","w").write('{"share":true,"enemies":200,"assist":2}')
+        if c[0]=="noplayer": os.mkdir(d+"/data"); json.dump(KNOWN,open(d+"/data/re4coop_models.json","w"))
         return subprocess.run([exe.replace("re4coop_pc","re4arms_pc") if c[0]=="arms" else exe],env={**os.environ,"MODE":c[0],"OUT":d,"FIXED":c[1]},capture_output=True,text=True)
 ok=True
 with ThreadPoolExecutor(5) as p:
@@ -36,6 +46,7 @@ with ThreadPoolExecutor(5) as p:
     done=list(p.map(one,CASES))+[one(c) for c in late]
     for (m,_,yes,no),r in zip(CASES+late,done):
         miss=[t for t in yes if t not in r.stdout]+["not "+t for t in no if t in r.stdout]+[l for l in r.stdout.split("\n") if "ERROR" in l or "CRASH" in l or "TOO OFTEN" in l or "UNIT VECTOR" in l or "WRONG CONTROLLER" in l or "FIRST IN" in l or "WRONG" in l or "NOT COPIED" in l or "WITHOUT CAMERA" in l][:6]
+        if m=="noplayer" and not alike(KNOWN,case_data.read(r.stdout)): miss.append("what the report says of the case is not what was known")
         if os.environ.get("SAVE"): open(os.path.join(os.environ["SAVE"],"%02d_%s.txt"%((CASES+late).index((m,_,yes,no)),m)),"w").write(r.stdout)
         g=r.returncode in (0,6) and not miss; ok&=g
         print("OK " if g else "FAIL","coop:",m,yes[0],*miss,sep=" ")

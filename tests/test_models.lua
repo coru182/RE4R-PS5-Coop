@@ -518,9 +518,70 @@ model = start() local quick = wait_for_it() check(quick < 140 and quick < slow -
 env.C.menu = true frames(2) env.C.menu = nil
 env.C.twin = { risk = 1 } frames(200) check(model.settled(), "then it does not wait for the interface either")
 env.C.menu = true frames(2) env.C.menu = nil files["re4coop_models_try.json"] = nil model = start() frames(200) check(alive == 0, "the first time ever, one new thing after the other") env.C.twin.risk = nil frames(300) check(model.settled(), "(and now)")
----- what is known goes in the report, once, in pieces that make it whole again
-local function told() local out, n = {}, 0 for _, l in ipairs(logs) do local i, of, s = l:match("^case as known (%d+)/(%d+): (.*)$") if i then n = n + 1 assert(tonumber(i) == n and #l < 480) out[n] = s end end return table.concat(out), n end
-logs = {} env.C.n = 0 model = start() frames(1000) check(told() == "", "nothing of it at first") frames(400) local all, n = told()
-check(all == env.json.dump_string(model.data) and n == 3, "then all of it, in " .. n .. " lines") frames(900) check(select(2, told()) == n, "once")
+---- what is known goes in the report, once, shorter than it is, and it can be read back
+local JSON
+do
+    local s = io.open("core/prelude.lua"):read("a")
+    s = s:sub(s:find("local esc = {", 1, true), s:find('strict("json", {', 1, true) - 1)
+    JSON = load(s .. " return { load_string = safe_parse, dump_string = function(v) return dump(v, nil, 0, {}) end }")()
+    env.json.dump_string, env.json.load_string = JSON.dump_string, JSON.load_string
+end
+local function told()
+    local out, n, last = {}, 0, nil
+    for _, l in ipairs(logs) do
+        local i, s = l:match("^case as known (%d+): (.*)$")
+        if i then n = n + 1 assert(tonumber(i) == n and #l < 480 and not s:find("[^\32-\126]")) out[n] = s end
+        last = last or l:match("^case as known: that is all, (%d+ lines for %d+ letters)$")
+    end
+    return table.concat(out), n, last
+end
+local function number(s) local n = 0 for i = 1, #s do n = n * 93 + s:byte(i) - 33 end return n end
+local function read_back(s)
+    local out, i = {}, 1
+    while i <= #s do
+        if s:sub(i, i) == "~" then
+            local far, n = number(s:sub(i + 1, i + 3)), number(s:sub(i + 4, i + 4)) + 8
+            for _ = 1, n do out[#out + 1] = assert(out[#out + 1 - far]) end
+            i = i + 5
+        else out[#out + 1] = s:sub(i, i) i = i + 1 end
+    end
+    return table.concat(out)
+end
+local function same(a, b)
+    if type(a) == "number" and type(b) == "number" then return math.abs(a - b) <= 1e-5 * math.max(1e-3, math.abs(a)) and math.type(a) == math.type(b) end
+    if type(a) ~= "table" or type(b) ~= "table" then return a == b end
+    for k, v in pairs(a) do if not same(v, b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+logs = {} env.C.n = 0 model = start() frames(1000) check(told() == "", "nothing of it at first") frames(900) local all, n, last = told()
+local text = read_back(all)
+check(same(env.json.load_string(env.json.dump_string(model.data)), env.json.load_string(text)), "then all of it, and it can be read back")
+check(last == n .. " lines for " .. #text .. " letters", "it says where it ends: " .. tostring(last))
+frames(900) check(select(2, told()) == n, "once")
+do                                              -- as much as there is on a console: many pieces that are almost the same, and numbers that are not
+    local real, seed = model.data.items, 7
+    local function some() seed = seed * 48271 % 2147483647 return seed / 2147483647 * 3 - 1.5 end
+    model.data.items = {}
+    for id = 1, 40 do
+        local list = {}
+        for k = 1, 3 do
+            local joints = {}
+            for j = 1, 6 do joints[j] = { i = j, n = "joint_~" .. j, p = { some(), some(), some() }, q = { some(), some(), some(), 1.0 } } end
+            list[k] = { name = "piece " .. k, mesh = string.format("_chainsaw/item/sm70/sm70_%03d_%02d.mesh", id, k), mat = string.format("_chainsaw/item/sm70/sm70_%03d_%02d.mdf2", id, k), joints = joints, set = {} }
+            for v = 1, 40 do list[k].set["Property" .. v] = v % 3 == 0 and v % 2 == 0 or v * 1.5 end
+        end
+        model.data.items[tostring(270000000 + id * 1600)] = list
+    end
+    local big = env.json.dump_string(model.data)
+    logs = {} env.C.n = 1300 model.sent = nil
+    local spent, most = 0, 0
+    for _ = 1, 2000 do local t = os.clock() env.C.n = env.C.n + 1 model.tell() t = os.clock() - t spent, most = spent + t, math.max(most, t) if select(3, told()) then break end end
+    all, n, last = told()
+    text = read_back(all)
+    check(same(env.json.load_string(big), env.json.load_string(text)), "as much as on a console, with a ~ in it")
+    check(last and #all < #big / 4, string.format("%d letters take %d, in %d lines; %.0f ms in all and %.1f ms at the most in a frame", #big, #all, n, spent * 1000, most * 1000))
+    model.data.items = real
+end
 logs = {} env.C.n = 0 model = start() env.json.dump_string = function() error("no") end frames(1500) check(select(2, told()) == 0 and log("telling: ") and model.settled(), "if that fails, the case goes on as always")
 print("RESULT: the models of the case work")

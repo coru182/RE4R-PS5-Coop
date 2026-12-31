@@ -44,6 +44,8 @@ python3 tests/sim_setup.py listing.txt       # also writes tests/sim_types.h
 make test-core WAIT=20 PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
 ```
 
+A report also tells what that console has learned of the attaché case, which is what player 2's own is built with. `python3 tests/case_data.py re4coop.txt re4coop_models.json` gives it back as the file it comes from.
+
 ## Before a new version
 
 `make regression`, with the same variables, runs both sets of tests and then looks for anything that has been lost:

@@ -21,7 +21,7 @@ local list, walls, asked, game, may = {}, {}, 0, 0, false
 local function enemy(x, y, z, k)                -- its feet; the chest is 1.3 m above
     k = k or {}
     local e
-    local bone = not k.boneless and obj({ get_Position = function() return { x = e.x, y = e.y + (k.tall or 1.3), z = e.z } end }) or nil
+    local bone = not k.boneless and obj({ get_Valid = function() return not e.bodiless end, get_Position = function() assert(not e.bodiless, "asked to a body that is gone") return { x = e.x, y = e.y + (k.tall or 1.3), z = e.z } end }) or nil
     local body = obj({ get_Transform = obj({ ["getJointByName(System.String)"] = function(_, n) assert(n == "Spine_2") return bone end }) })
     e = obj({ get_Valid = function() return not e.gone end, get_HitPoint = obj({ get_IsLive = function() return not e.dead end }), get_Position = function() return { x = e.x, y = e.y, z = e.z } end, get_BodyGameObject = body })
     e.x, e.y, e.z, e.tall = x, y, z, k.boneless and 1.1 or k.tall or 1.3
@@ -104,6 +104,7 @@ start(1) enemy(0.3, 0, 26) C.aim = true run(30) check(gap() < 1e-9, "nor one too
 start(1) a = enemy(3.4, 0, 20) C.aim = true run(30) check(gap() < 1e-9, "far away the crosshair has to be closer")
 start(1) a = enemy(1.2, 0, 20) C.aim = true run(30) check(off(a) < 0.1, "and then it works too")
 start(1) a = enemy(1, 0, 6, { boneless = true }) C.aim = true run(30) check(off(a) < 0.1 and logs[#logs]:find("without a chest", 1, true), "one without that bone: about there")
+start(2) a = enemy(1, 0, 6) C.aim = true run(30) a.bodiless = true n = #logs run(30) check(#logs == n and C.assist.who, "its body is gone and it is not: about there too")
 start(1) a = enemy(0.5, -7, 4) C.pitch = -0.95 run(1) C.aim = true run(30) check(C.pitch >= C.low, "not further down than the player can look")
 ---- and it follows
 start(2) a = enemy(1.2, 0, 6) C.aim = true run(30) turned = 0

@@ -3684,7 +3684,7 @@ local function living(e)
     return hp ~= nil and hp:call("get_IsLive") == true
 end
 local function spot(k)                          -- its chest; without that bone, about there
-    local p = k.bone and k.bone:call("get_Position")
+    local p = k.bone and k.bone:call("get_Valid") == true and k.bone:call("get_Position")
     if p then return p.x, p.y, p.z end
     p = k.e:call("get_Position")
     return p.x, p.y + 1.1, p.z
@@ -8053,19 +8053,61 @@ local function park(r)                          -- out of sight, as it is
     model.state, r.on, r.ready, r.done = "ready", nil, C.n, nil
 end
 function model.settled() return model.state == "ready" and model.rig.done == true end       -- nothing left to do for it
+-- What is known of the case goes in the report too, once in each session, for a later version to have it from the start. It is
+-- long and says the same things again and again: what is already there is told as a ~, how far back it is and how long it goes
+-- on, in digits of base 93, and numbers are as long as they have to be. tests/case_data.py reads it back.
 local letter
-function model.tell()                           -- once in each session: what is known of the case goes in the report too, for a later version to have it from the start
-    if not letter then
-        if model.sent or not data.case or model.dirty or C.n < 1200 then return end
-        letter = { text = json.dump_string(data), at = 1, n = 0 }
-        letter.of = math.ceil(#letter.text / 380)
-        model.sent = true
+local LEAST, MOST, REACH = 8, 100, 93 ^ 3 // 1 | 0           -- letters that are worth it, the most at once and the furthest
+local function digits(n, many) local s = "" for _ = 1, many do s, n = string.char(33 + n % 93) .. s, n // 93 end return s end
+local function short(s) s = string.format("%.6g", tonumber(s)) return s:find("[.e]") and s or s .. ".0" end
+local function written(k, v) return json.dump_string(tostring(k)) .. ":" .. json.dump_string(v):gsub("~", "\\u007e"):gsub("%-?%d+%.%d%d%d%d%d%d%d+", short) end
+local function squeeze(l, many)                 -- the next letters
+    local t = l.text
+    local stop = min(#t, l.at + many)
+    while l.at <= stop do
+        local i, n = l.at, 0
+        if i + LEAST <= #t then
+            local k = string.unpack("<i8", t, i) * 0x9E3779B97F4A7C15 >> 50
+            local was = l.last[k]
+            l.last[k] = i
+            if was and i - was < REACH then while n < MOST and t:byte(was + n) == t:byte(i + n) and i + n <= #t do n = n + 1 end end
+            if n >= LEAST then
+                l.out[#l.out + 1] = t:sub(l.from, i - 1) .. "~" .. digits(i - was, 3) .. digits(n - LEAST, 1)
+                l.from = i + n
+            end
+        end
+        l.at = i + (n >= LEAST and n or 1)
     end
+    if stop == #t then l.out[#l.out + 1], l.whole = t:sub(l.from), true end
+    l.out = { table.concat(l.out) }
+end
+function model.tell()
+    local l = letter
+    if not l then
+        if model.sent or not data.case or model.dirty or C.n < 1200 then return end
+        model.sent, letter = true, { parts = {}, names = {}, n = 0, at = 1, from = 1, last = {}, out = {} }
+        for id in pairs(data.items) do letter.names[#letter.names + 1] = id end
+        table.sort(letter.names)
+        return
+    end
+    if not l.text then                          -- one thing in each frame
+        local id = l.names[#l.parts]
+        l.parts[#l.parts + 1] = #l.parts == 0 and "{" .. written("version", data.version) .. "," .. written("case", data.case) .. "," .. json.dump_string("items") .. ":{" or id and (#l.parts > 1 and "," or "") .. written(id, data.items[id] or {}) or "}}"
+        if not id and #l.parts > 1 then l.text, l.parts = table.concat(l.parts), nil end
+        return
+    end
+    if not l.whole then squeeze(l, 800) end
     for _ = 1, 2 do
-        letter.n = letter.n + 1
-        log.info(string.format("case as known %d/%d: %s", letter.n, letter.of, letter.text:sub(letter.at, letter.at + 379)))
-        letter.at = letter.at + 380
-        if letter.n >= letter.of then letter = nil return end
+        local s = l.out[1]
+        if #s < 380 and not l.whole then return end
+        if s == "" then
+            letter = nil
+            log.info(string.format("case as known: that is all, %d lines for %d letters", l.n, #l.text))
+            return
+        end
+        l.n = l.n + 1
+        log.info(string.format("case as known %d: %s", l.n, s:sub(1, 380)))
+        l.out[1] = s:sub(381)
     end
 end
 function model.step(bag)                        -- every frame, before the camera is placed
@@ -9868,6 +9910,7 @@ function C.state()
     log.info("along the gun: " .. C.lens.report())
     log.info("lights of the players: " .. C.lamp.report())
     log.info(string.format("melee: offered to player 2 %d times, asked %d, behind a wall %d", melee.offers, melee.asks, melee.walls or 0))
+    log.info(C.assist.report())
     log.info(string.format("camera 2: %.2f of the way back, stopped %d times, turned by itself %d times; interfaces followed %d, corrected %d times", C.free or 1, C.walls or 0, C.spin.n, #hud.order, hud.fixed or 0))
     log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s; %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
         tostring(list and list:call("get_Count")), C.swaps, C.moves, C.looks, C.stolen, C.early or 0, C.fed, C.x, C.y, axis, C.p2 and try("gear", gear) or ""))
