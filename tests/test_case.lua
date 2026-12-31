@@ -202,11 +202,13 @@ end
 ---- what the block takes from the rest of the script
 local watched = 0
 local file = {}                                -- what is kept from one session to the next
+local boards = {}                              -- what is written on the half of a player
 local env = setmetatable({ json = { load_file = function(n) return file[n] end, dump_file = function(n, v) file[n] = v end }, min = math.min, max = math.max, abs = math.abs, floor = math.floor, IN_HAND = "hand", NEXT_EQUIP = "next", APPLY = 0x28, EQUIP = 0, feel = {},
     C = { tr = function(en) return en end, slots = function() return { table.unpack(slots) } end, n = 0, armed = true, play = true, two = { hp = hp }, pad = obj { get_Button = 0 },
         twin = { got = function() return true end, with = function(what, f) watched = watched + 1 f() end },
         pane = { list = {}, curtain = function() end, clear = function() end, can = function() return true end, up = function() return false end, show = function() return false end },
-        model = { ready = function() return false end, soon = function() return false end, faces = { flip = function() end } },
+        model = { data = {}, ready = function() return false end, soon = function() return false end, faces = { flip = function() end } },
+        board = { say = function(t, _, who) boards[#boards + 1] = t.en .. " " .. who end },
         p1 = obj { get_HitPoint = function() return hp1 end, get_HeadUpdater = function() return obj { get_UniqueInventoryController = "keys", addMaxHitPoint = function(_, n) hp1.full = hp1.full + n end } end },
         p2 = obj { get_HeadUpdater = function() return obj { requestEquipInventory = function() asked = asked + 1 if quick then hand = slot_weapon() end end, requestWeaponEquip = function() guns, hand = guns + 1, slot_weapon() end,
             get_Equipment = function() return obj { updateGunAmmo = function() woken = woken + 1 end, get_EquipWeaponID = function() return hand end, requestEquipBareHand = function(_, a, b) assert(a == false and b == false) bare, hand = bare + 1, 5600 end } end } end } },
@@ -269,6 +271,12 @@ local function show(name)
 end
 local function written(s) for _, l in ipairs(shapes) do if l:sub(1, 2) == "t\t" and l:find(s, 1, true) then return true end end return false end
 bag.open()
+check(#boards == 1 and boards[1]:find("^As soon as player 1 opens their case") and boards[1]:find(" 2$"), "with a case that has no models yet, it says once on its half how to get them")
+bag.close("again") bag.open()
+check(#boards == 1, "and not again")
+bag.close("again") bag.explained, env.C.model.data.case = nil, {} bag.open()
+check(#boards == 1, "with its models there is nothing to say")
+env.C.model.data.case = nil
 check(bag.on and bag.mute and #bag.list == 8, "opens with everything in it, and keeps the buttons from the game")
 check(show("01_open") > 40 and written("SG-09 R") and written("Auto-sort"), "something is drawn")
 ---- everything has its options, those of the game
@@ -380,7 +388,7 @@ press(L3) check(case.sorted, "sorted by the game")
 item(3, 9, 2, 1, 0, 3, { most = 50 }) bag.read()
 local drawn, none, away, soon = false, false, nil, false       -- none: no thing has its model; away: only that one has none; soon: they are on their way
 env.draw.line = function(...) shape("l", ...) end
-env.C.model = { soon = function() return false end, ready = function() return true end, spot = function(r, c) return 1130 + c * 62, 212 + r * 63 end, has = function(k) return not none and k ~= away end, coming = function(k) return not none and k ~= away or soon end,
+env.C.model = { data = { case = {} }, soon = function() return false end, ready = function() return true end, spot = function(r, c) return 1130 + c * 62, 212 + r * 63 end, has = function(k) return not none and k ~= away end, coming = function(k) return not none and k ~= away or soon end,
     faces = { shown = function() return not drawn end, flip = function() drawn = not drawn return drawn and "Drawn by the mod" or "Original interface" end } }
 local function count(...) local n = 0 for _, l in ipairs(shapes) do for _, k in ipairs { ... } do if l:sub(1, #k) == k then n = n + 1 end end end return n end
 local function numbers() local n = 0 for _, l in ipairs(shapes) do if l:match("^t\t.*\t%d+$") then n = n + 1 end end return n end

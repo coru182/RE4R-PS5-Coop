@@ -44,7 +44,7 @@ python3 tests/sim_setup.py listing.txt       # also writes tests/sim_types.h
 make test-core WAIT=20 PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
 ```
 
-A report also tells what that console has learned of the attaché case, which is what player 2's own is built with. `python3 tests/case_data.py re4coop.txt re4coop_models.json` gives it back as the file it comes from.
+What player 2's attaché case is built with comes in `ingame/case.json`: the case as it is when the game starts, and the things one has carried so far. A console learns the rest by itself, and its report tells what was not in that file. `python3 tests/case_data.py re4coop.txt ingame/case.json` adds it, so that the next version brings it.
 
 ## Before a new version
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""What a report says of the case of player 2, as the file it comes from.
-Use: python3 tests/case_data.py re4coop.txt [re4coop_models.json]"""
+"""What a report says of the case of player 2: what that console has learned and did not come with the mod.
+Use: python3 tests/case_data.py re4coop.txt [ingame/case.json]
+With a file, what is new is added to it; what it already has stays as it is."""
 import json
 import re
 import sys
@@ -42,10 +43,31 @@ def read(report):
                 return json.loads(text)
 
 
+def write(data, path):
+    """One thing in each line, so that a change can be read."""
+    line = lambda k, v: json.dumps(k) + ':' + json.dumps(v, separators=(',', ':'), sort_keys=True)
+    out = ['{' + line('version', data['version'])] + ([line('case', data['case'])] if 'case' in data else [])
+    items = [line(k, data['items'][k]) for k in sorted(data['items'])]
+    with open(path, 'w') as f:
+        f.write(',\n'.join(out) + ',\n"items":{\n' + ',\n'.join(items) + '\n}}\n')
+
+
 if __name__ == '__main__':
     data = read(open(sys.argv[1], encoding='utf-8', errors='replace').read())
     if not data:
-        sys.exit('this report does not have it, or not all of it')
-    print('version %s, %d pieces of the case, %d things' % (data['version'], len(data['case']['pieces']), len(data['items'])))
+        sys.exit('this report has nothing new, or not all of it')
+    case = data.get('case')
+    print('version %s, %s, %d things' % (data['version'], 'a case of %d x %d' % (case['cols'], case['rows']) if case else 'the case that is known', len(data['items'])))
     if len(sys.argv) > 2:
-        json.dump(data, open(sys.argv[2], 'w'))
+        try:
+            old = json.load(open(sys.argv[2]))
+        except FileNotFoundError:
+            old = {'version': data['version'], 'items': {}}
+        if old['version'] != data['version']:
+            sys.exit('that file is of another version')
+        new = [k for k in data['items'] if k not in old['items']]
+        old['items'].update({k: data['items'][k] for k in new})
+        if case:
+            old.setdefault('case', case)
+        write(old, sys.argv[2])
+        print('%d things are new: %s' % (len(new), ', '.join(sorted(new)) or 'none'))

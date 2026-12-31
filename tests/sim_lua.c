@@ -903,6 +903,10 @@ static void redirect(uint8_t *mt) {
             memcpy(code + 10, &at, 8); memcpy(g + 0x3fbd310, code, sizeof code); update_at = A(g) + 0x3fbd310;
             at = f_area; memcpy(code + 10, &at, 8); memcpy(g + 0x4ea58e0, code, sizeof code); continue;
         }
+        if (at == f_check) {                                 /* PlayerTargetSelector.checkTargetType: the same */
+            uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
+            memcpy(code + 10, &at, 8); memcpy(g + 0x5b13be0, code, sizeof code); continue;
+        }
         point(mt, m, at);
     }
     w64(A(g) + 0xc70f938, A(memcpy));                        /* the game's import, used by the wrappers that return a structure */

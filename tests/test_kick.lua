@@ -77,8 +77,9 @@ local env = setmetatable({ C = C, min = math.min, max = math.max, abs = math.abs
         create_instance = function(t) return obj(t) end } }, { __index = _G })
 load(block, "kick", "t", env)()
 local kick = C.kick
+local on = 1                                    -- the thread of the game it happens on
 local function hooked(name, inside, ...)         -- the game calls something: before, inside and after
-    local h, args = hooks[name], { 0, ... }
+    local h, args = hooks[name], { on, ... }
     stack[#stack + 1] = {}
     if h[1] then h[1](args) end
     if inside then inside() end
@@ -111,7 +112,7 @@ kick.ready() kick.ready()
 check(kick.now and kick.n == 1, "and if it says nothing, it is enough")
 kick.now, C.yaw, C.pitch, asked, C.fired2 = nil, 0.7, -0.1, {}, nil
 fire(gear1)
-check(not kick.now and kick.mine == 0 and #asked == 0, "a shot of player 1 does nothing to camera 2")
+check(not kick.now and next(kick.mine) == nil and #asked == 0, "a shot of player 1 does nothing to camera 2")
 fire(gear2)
 local k = kick.now
 check(k and math.deg(k.side) >= 1 and math.deg(k.side) <= 3 and math.deg(k.up) >= 3 and math.deg(k.up) <= 4, "a shot takes the numbers of that weapon")
@@ -200,7 +201,9 @@ request(other, world)
 check(#asked == n + 1 and asked[#asked].s == world and asked[#asked].p.x == 4 and asked[#asked].p.z == 6, "an explosion is felt by both")
 request(other, near_one) request(other, endless) request(kick.shaker, world)
 hooked("chainsaw.PlayerEquipment.execFire", function() request(other, world) end, gear1)
-check(#asked == n + 1 and kick.mine == 0, "what only concerns player 1 is not")
+check(#asked == n + 1 and next(kick.mine) == nil, "what only concerns player 1 is not")
+hooked("chainsaw.PlayerEquipment.execFire", function() on = 2 request(other, world) on = 1 request(other, world) end, gear1)
+check(#asked == n + 2 and next(kick.mine) == nil, "and an explosion on another thread in the middle of a shot of player 1 is felt all the same")
 local step = shaking()
 local data = obj("shakes", { ["getCameraShakeParam(System.UInt32)"] = function(_, h) return h == 0xABC and step or nil end })
 local mine, its = obj("chainsaw.PlayerBodyUpdater", { get_GameObject = where }, { [0x398] = obj("setting", nil, { [0x68] = data.a }).a }), obj("chainsaw.PlayerBodyUpdater", { get_GameObject = obj("via.GameObject") })
@@ -208,7 +211,7 @@ C.body = where.a
 local track = obj("chainsaw.CameraShakeTrack", { get_Enabled = true, get_KeyName = obj("chainsaw.NameHash", nil, { [0x10] = 0xABC }) })
 n = #asked
 hooked("chainsaw.PlayerBodyUpdater.callbackTracks(chainsaw.CameraShakeTrack)", function() request(other, world) end, its, track)
-check(#asked == n and kick.mine == 0, "a kick of player 1 only shakes its own view")
+check(#asked == n and next(kick.mine) == nil, "a kick of player 1 only shakes its own view")
 hooked("chainsaw.PlayerBodyUpdater.callbackTracks(chainsaw.CameraShakeTrack)", nil, mine, track)
 check(#asked == n + 1 and asked[#asked].s == step, "and one of player 2, the view of player 2")
 

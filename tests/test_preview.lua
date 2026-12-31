@@ -17,17 +17,32 @@ function O:add_ref() return self end
 function O:get_field(n) return self.f[n] end
 function O:set_field(n, v) self.f[n] = v end
 function O:get_type_definition() local t = self.type return { get_full_name = function() return t end, is_a = function(_, n) return n == "chainsaw.GuiBehaviorBase" and t:find("GuiBehavior$") ~= nil end } end
-local function run(m, args, original)           -- a function of the game that has a hook
-    local h, was = hooks[m], storage
-    storage = {}
-    local skip = h and h[1] and h[1](args) == "skip"
-    local mine = storage
-    storage = was
+local function pause() if coroutine.isyieldable() then coroutine.yield() end end
+local function run(m, args, original)           -- a function of the game that has a hook. Between one part and the next, others may be running
+    local h, mine = hooks[m], {}
+    local function part(f, x) local was = storage storage = mine local r = f(x) storage = was return r end
+    local skip = h and h[1] and part(h[1], args) == "skip"
+    pause()
     local r = not skip and original(args) or nil
-    storage = mine
-    if h and h[2] then r = h[2](r) end
-    storage = was
+    pause()
+    if h and h[2] then r = part(h[2], r) end
     return r
+end
+local threads, dice = nil, 7                    -- how many at a time, as the game does it with what can be moved in any order
+local function together(list)
+    if not threads then for _, f in ipairs(list) do f(1) end return end
+    local running = {}
+    while #list > 0 or next(running) do
+        for t = 1, threads do
+            if not running[t] and #list > 0 then running[t] = coroutine.create(table.remove(list, 1)) end
+        end
+        dice = (dice * 1103515245 + 12345) % 2147483648
+        local i = dice // 65536 % threads + 1
+        if running[i] then
+            assert(coroutine.resume(running[i], i))
+            if coroutine.status(running[i]) == "dead" then running[i] = nil end
+        end
+    end
 end
 function O:call(n, ...)
     local f = self.does[n:match("^%.?[%w_]+")]
@@ -158,16 +173,18 @@ local function placed(b)                        -- lateUpdate of both panels: wh
         return 1
     end)
 end
-local function lights_placed(c)                 -- lateUpdate of the ones of the lights: where the thing says, turned to the camera, stronger the nearer it is
-    for _, b in ipairs(c.all) do if b.m[0x8C] < 6 then run(b.type .. ".lateUpdate", { 1, b.a }, function()
+local turned_to = {}                            -- how many times each of the lights of player 2 was turned to each camera
+local function lights_placed(c, list)           -- lateUpdate of the ones of the lights: where the thing says, turned to the camera, stronger the nearer it is
+    for _, b in ipairs(c.all) do if b.m[0x8C] < 6 then list[#list + 1] = function(thread) run(b.type .. ".lateUpdate", { thread, b.a }, function()
         b.tr.p = b.key.at
-        local args = { 1, b.go.a, one.go.a }
+        local args = { thread, b.go.a, one.go.a }
         run("chainsaw.GuiUtil.GuiLookAt", args, function(a) b.faces = a[3] == two.go.a and 2 or a[3] == one.go.a and 1 return 1 end)
+        if b.gui.out == 2 then turned_to[b.faces] = (turned_to[b.faces] or 0) + 1 end
         local p, d = b.tr.p, one.p
         local far = math.sqrt((p.x - d.x) ^ 2 + (p.y - d.y) ^ 2 + (p.z - d.z) ^ 2)
         b.strength = 1 - math.min(1, math.max(0, (far - b.m[0x20C]) / (b.m[0x208] - b.m[0x20C])))
         return 1
-    end) end end
+    end) end end end
 end
 local function thing(name, x, z, kind)          -- something on the floor: what an enemy left, or something that was always there
     local o = obj("chainsaw.DropItem", { get_GameObject = obj("via.GameObject", { get_Name = name }) }) o.at, o.name, o.left, o.there = V.new(x, 0.2, z), name, kind ~= "placed", true
@@ -222,8 +239,10 @@ local function frame()
     C.n = C.n + 1
     for _, w in ipairs { w1, w2 } do run("WorkKey.requestDrawKeyIcon", { 1, w.a, 0 }, function() w.does.requestDrawKeyIcon(w) return 1 end) end    -- by the game, for each character
     for _, c in pairs(table1.of) do c:call("updateProcess") end
-    for k, c in pairs(table1.of) do if k == LIGHT then lights_placed(c) else placed(c.b) end end
-    for k, t in pairs(twin.list) do if t.c and k == LIGHT then lights_placed(t.c) elseif t.c then placed(t.c.b) end end
+    local lights = {}
+    for k, c in pairs(table1.of) do if k == LIGHT then lights_placed(c, lights) else placed(c.b) end end
+    for k, t in pairs(twin.list) do if t.c and k == LIGHT then lights_placed(t.c, lights) elseif t.c then placed(t.c.b) end end
+    together(lights)
     twin.step() see() twin.settle()
 end
 local function frames(n) for _ = 1, n do frame() end end
@@ -297,6 +316,12 @@ taken(shells) frames(12) check(lit(1) == "coins herbs" and lit(2) == "coins herb
 local opened = of(2, "coins").opens frames(300) check(of(2, "coins").opens == opened and lit(2) == "coins herbs", "they are asked for once")
 for _, b in ipairs(table1.of[LIGHT].all) do if b.m[0x8C] == 2 then b.m[0x8C] = 4 end end frames(12) check(lit(2) == "", "the game puts them away for a scene: the ones of player 2 too")
 for _, b in ipairs(table1.of[LIGHT].all) do if b.m[0x8C] == 4 then b.m[0x8C] = 2 end end frames(30) check(lit(2) == "coins herbs", "and back")
+turned_to, threads = {}, 4
+local others = {} for i = 1, 3 do others[i] = thing("money" .. i, i, 4) end frames(400)
+check(not turned_to[1] and turned_to[2] and turned_to[2] >= 1500 and near(1, "coins", one) and near(2, "coins", two) and near(1, "herbs", one) and #errors == 0,
+    string.format("several are moved at the same time, each in a thread: the ones of player 2 are turned to its camera in every frame, and never to the other: %d and %d times", turned_to[2] or 0, turned_to[1] or 0))
+check(of(2, "coins").m[0x208] == 20 and of(2, "coins").m[0x20C] == 2, "and nothing stays changed there either")
+for i = 1, 3 do taken(others[i]) end frames(30) threads = nil
 local more = {} for i = 1, 4 do more[i] = thing("bullets" .. i, i, 3) end frames(30) check(#errors == 0 and select(2, lit(2):gsub("%S+", "")) == MOST and lit(1) == lit(2), "more than panels: the game makes others, and they are found: " .. lit(2))
 for i = 5, 8 do more[i] = thing("bullets" .. i, i, 3) end frames(30) check(#errors == 0 and select(2, lit(2):gsub("%S+", "")) == MOST, "more than it can have: the ones there are")
 for i = 1, 8 do taken(more[i]) end frames(60) check(lit(1) == lit(2), "and they go away: " .. lit(2))

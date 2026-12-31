@@ -9,7 +9,7 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 14     -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 15     -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other; share: what one picks up is for both;
 -- assist: aim assist, -1 as player 1 has it, 0 none, 1 when it starts to aim, 2 and it follows. guns: the new weapons of player 1 too; enemies: how much they take to fall, in %; alone: seconds to get up without help, 0 never.
@@ -382,7 +382,7 @@ function cast.swap(p)                            -- true if it is on its way; wh
     if not go or go:call("get_Valid") ~= true then return false end
     json.dump_file(cast.FILE, { version = cast.VERSION, shut = cast.shut, trying = true })
     cast.choose()
-    cast.fit.off() cast.fit.stop()               -- its bones go back to where the game has them
+    cast.fit.off() cast.fit.stop() cast.hip.stop()               -- its bones go back to where the game has them
     C.body = addr(go)
     C.p2:write_dword(cast.PRESET, 0)             -- all of them have the same number, and the game does nothing if it is the one it has
     manager():call("requestCostumeChange(chainsaw.CharacterContext, System.UInt32, System.Action`1<chainsaw.CostumeManager.Results>)", C.p2, worn, nil)
@@ -416,7 +416,7 @@ cast.fit = { tall = 1, times = 0 }
 ;(function()
 local fit = cast.fit
 local JOINTS, COUNT, FIRST = 0xD0, 0x1C, 0x20   -- via.Transform: its joints; an array: how many, the first one
-local X, Y, Z, SAME = 0x20, 0x24, 0x28, 0x50    -- via.Joint: its place from the one above; its number in the object it hangs from
+local X, Y, Z, TURN, SAME = 0x20, 0x24, 0x28, 0x30, 0x50    -- via.Joint: its place from the one above and how it is turned; its number in the object it hangs from
 local LEAST = 0.0005                            -- metres that nobody would see
 local function turned(q, x, y, z)
     local a, b, c = 2 * (q[2] * z - q[3] * y), 2 * (q[3] * x - q[1] * z), 2 * (q[1] * y - q[2] * x)
@@ -453,6 +453,119 @@ local function followed(j, body)                -- the bone of the body that one
 end
 local function name(b) return tostring(b.j:call("get_Name")) end
 local function long(p) return 100 * sqrt(p[1] * p[1] + p[2] * p[2] + p[3] * p[3]) end
+-- With shorter shoulders and arms the hands go past each other. The left one goes back to where it is from the right one
+-- in the motion, which is where the weapon that both hold needs it: its elbow bends or opens for that, as it was turned.
+local arms = { NEAR = 0.55, FAR = 0.85 }        -- metres between the hands: up to the first one they hold the same thing
+function arms.find(f, all)
+    local by, got = {}, {}
+    for _, p in ipairs(all) do by[name(p.two)] = p.two end
+    for _, side in ipairs({ "L", "R" }) do      -- from the hand up to the chest
+        local b, c = by[side .. "_Hand"], {}
+        while b and b ~= by.Spine_2 do table.insert(c, 1, { j = hold(b.j) }) b = b.up end
+        if not b or #c < 3 or addr(c[#c - 1].j) ~= addr(by[side .. "_Forearm"] and by[side .. "_Forearm"].j) then return "" end
+        got[side] = c
+    end
+    for i = 1, #f do for _, c in pairs(got) do for _, x in ipairs(c) do if addr(x.j) == addr(f[i].j) then x.b = f[i] end end end end
+    f.arms, f.guns = got, { by.L_Wep and hold(by.L_Wep.j), by.R_Wep and hold(by.R_Wep.j) }
+    return ", and its left hand goes with the right one"
+end
+function arms.read(c)                           -- how they are turned, and where they are: as the motion has them and with their new length
+    local p, n, q = { 0, 0, 0 }, { 0, 0, 0 }, { 0, 0, 0, 1 }
+    for i = 1, #c do
+        local a, j, b = c[i], c[i].j, c[i].b
+        local x, y, z = b and b.wx or j:read_float(X), b and b.wy or j:read_float(Y), b and b.wz or j:read_float(Z)
+        local r = { j:read_float(TURN), j:read_float(TURN + 4), j:read_float(TURN + 8), j:read_float(TURN + 12) }
+        local ax, ay, az = turned(q, x, y, z)
+        local bx, by, bz = ax, ay, az
+        if b then bx, by, bz = turned(q, b.nx, b.ny, b.nz) end
+        p, n = { p[1] + ax, p[2] + ay, p[3] + az }, { n[1] + bx, n[2] + by, n[3] + bz }
+        a.up, q = q, both(q, r)
+        a.r, a.q, a.p, a.n = r, q, p, n
+    end
+    return p, n
+end
+local function less(a, b) return a[1] - b[1], a[2] - b[2], a[3] - b[3] end
+local function span(x, y, z) return sqrt(x * x + y * y + z * z) end
+local function between(ax, ay, az, bx, by, bz)  -- the shortest turn from one direction to another
+    local w = span(ax, ay, az) * span(bx, by, bz) + ax * bx + ay * by + az * bz
+    local x, y, z = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+    local l = sqrt(x * x + y * y + z * z + w * w)
+    if l < 1e-9 then return { 0, 0, 0, 1 } end
+    return { x / l, y / l, z / l, w / l }
+end
+local function back(q) return { -q[1], -q[2], -q[3], q[4] } end
+local function sizes(c)                         -- upper arm and forearm, and how far the hand can be from the shoulder
+    local a, b = span(less(c[#c - 1].n, c[#c - 2].n)), span(less(c[#c].n, c[#c - 1].n))
+    return a, b, (a + b) * 0.998
+end
+local function bend(t, c, x, y, z)              -- the hand goes there, turned as it was, and the elbow keeps pointing where it did
+    local hand, fore, arm = c[#c], c[#c - 1], c[#c - 2]
+    local s, e = arm.n, fore.n
+    local a, b, most = sizes(c)
+    local tx, ty, tz = x - s[1], y - s[2], z - s[3]
+    local far_off = span(tx, ty, tz)
+    if a < 0.05 or b < 0.05 or far_off < 0.05 then return end
+    local r = max(abs(a - b) + 0.01, min(most, far_off))
+    tx, ty, tz = tx / far_off, ty / far_off, tz / far_off
+    local ux, uy, uz = less(e, s)
+    local vx, vy, vz = less(hand.n, e)
+    local along = ux * tx + uy * ty + uz * tz
+    local kx, ky, kz = ux - tx * along, uy - ty * along, uz - tz * along
+    local k = span(kx, ky, kz)
+    if k < 0.002 then return end                -- the arm is straight that way: it does not say where its elbow points
+    local on = (a * a - b * b + r * r) / (2 * r)
+    local h = sqrt(max(0, a * a - on * on)) / k
+    local ex, ey, ez = tx * on + kx * h, ty * on + ky * h, tz * on + kz * h
+    local one = between(ux, uy, uz, ex, ey, ez)
+    vx, vy, vz = turned(one, vx, vy, vz)
+    local up = both(one, arm.q)
+    local low = both(between(vx, vy, vz, tx * r - ex, ty * r - ey, tz * r - ez), both(one, fore.q))
+    for _, w in ipairs({ { arm, both(back(arm.up), up) }, { fore, both(back(up), low) }, { hand, both(back(low), hand.q) } }) do
+        t[#t + 1] = w
+        for n = 1, 4 do w[1].j:write_float(TURN + n * 4 - 4, w[2][n]) end
+    end
+end
+function arms.step(f)
+    local L, R = f.arms.L, f.arms.R
+    local lp, ln = arms.read(L)
+    local rp, rn = arms.read(R)
+    local gx, gy, gz = less(lp, rp)
+    local apart = span(gx, gy, gz)
+    local much = min(1, (arms.FAR - apart) / (arms.FAR - arms.NEAR))
+    f.apart, f.moved, f.pulled = apart, 0, 0
+    if much <= 0 then return true end
+    local x, y, z = ln[1] + (rn[1] + gx - ln[1]) * much, ln[2] + (rn[2] + gy - ln[2]) * much, ln[3] + (rn[3] + gz - ln[3]) * much
+    local s, _, _, most = L[#L - 2].n, sizes(L)
+    local dx, dy, dz = x - s[1], y - s[2], z - s[3]
+    local d = span(dx, dy, dz)
+    f.turns = {}
+    if d > most then                            -- too long a weapon for these arms: it is held closer to the body
+        local k = min(0.12, d - most) / d
+        bend(f.turns, R, rn[1] - dx * k, rn[2] - dy * k, rn[3] - dz * k)
+        x, y, z = x - dx * k, y - dy * k, z - dz * k
+        f.pulled = k * d
+    end
+    bend(f.turns, L, x, y, z)
+    f.moved = span(x - ln[1], y - ln[2], z - ln[3])
+    return true
+end
+function arms.said(f)
+    local t = {}
+    for i, k in ipairs({ "left", "right" }) do local j = f.guns[i] t[i] = j and string.format("%.1f in the %s", long({ j:read_float(X), j:read_float(Y), j:read_float(Z) }), k) or nil end
+    return string.format("weapons at %s, centimetres; the hands %.2f m apart, the left one put %.3f m away from where its arm left it, the weapon %.3f m closer; turned again after us %d times", table.concat(t, " and "),
+        f.apart or 0, f.moved or 0, f.pulled or 0, f.again or 0)
+end
+function fit.said() local f = fit.now return f and f.arms and arms.said(f) or nil end
+function arms.off(f)                            -- as the game left them
+    local t, again = f.turns, false
+    f.turns = nil
+    for i = 1, t and #t or 0 do
+        local a, q = t[i][1], t[i][2]
+        if abs(a.j:read_float(TURN) - q[1]) > 0.0005 then again = true end
+        for n = 1, 4 do a.j:write_float(TURN + n * 4 - 4, a.r[n]) end
+    end
+    if again then f.again = (f.again or 0) + 1 end
+end
 function fit.stop() fit.now, fit.want, fit.tall = nil, nil, 1 end
 -- Pairs of bones, the one of the body and the one of the look that is drawn with it. Each piece of the look brings its
 -- own bones: the ones of the piece with most of them count first.
@@ -526,7 +639,7 @@ function fit.start(who)
             local two = far(from, p.two.p) > LEAST and p.two.p or nil
             local d = max(far(to, from), two and far(to, two) or 0)
             if d > 0.5 then odd[#odd + 1] = name(p.two)
-            elseif d > LEAST then
+            elseif d > LEAST and not name(p.two):find("^[LR]_Wep$") then       -- the motions put the weapon in the palm, from the hand: that is its place in any hand
                 f[#f + 1] = { j = hold(p.two.j), d = d, name = name(p.two), from = from, two = two, to = to,
                     x = to[1] - from[1] * s, y = to[2] - from[2] * s, z = to[3] - from[3] * s }
             end
@@ -536,11 +649,12 @@ function fit.start(who)
         hip and hip.look.P[2] or 0, hip and hip.one.P[2] or 0, top.look.P[2], top.one.P[2], #lost, table.concat(lost, " ", 1, min(8, #lost)), #odd, table.concat(odd, " ", 1, min(8, #odd))))
     fit.want = nil
     if #f == 0 then return end
+    local with = try("arms of the look", arms.find, f, all)
     local most = {}
     for i, b in ipairs(f) do most[i] = b end
     table.sort(most, function(a, b) return a.d > b.d end)
     for i = 1, #most do most[i] = i <= 14 and string.format("%s %.1f to %.1f", most[i].name, long(most[i].from), long(most[i].to)) or nil end
-    log.info("bones of " .. who .. ", centimetres: " .. table.concat(most, ", "))
+    log.info("bones of " .. who .. ", centimetres: " .. table.concat(most, ", ") .. (with or ""))
     fit.now, fit.who, fit.tall = f, who, max(0.6, min(1.3, tall))
 end
 function fit.off()                              -- before the game moves it again
@@ -554,13 +668,14 @@ function fit.off()                              -- before the game moves it agai
             local b = f[i]
             if abs(b.j:read_float(X) - b.nx) + abs(b.j:read_float(Y) - b.ny) + abs(b.j:read_float(Z) - b.nz) > 0.0002 then n = n + 1 if n <= 12 then who[n] = b.name end end
         end
-        log.info(string.format("bones of %s: %d moved by the motions, %d moved again after us %s", fit.who, f.moving or 0, n, table.concat(who, " ")))
+        log.info(string.format("bones of %s: %d moved by the motions, %d moved again after us %s", fit.who, f.moving or 0, n, table.concat(who, " ")) .. (f.arms and "; " .. arms.said(f) or ""))
     end
     for i = 1, #f do
         local b = f[i]
         local j = b.j
         put(j, X, b.wx) put(j, Y, b.wy) put(j, Z, b.wz)
     end
+    arms.off(f)
 end
 function fit.step()                             -- once it has been moved
     local f = fit.now
@@ -595,9 +710,43 @@ function fit.step()                             -- once it has been moved
         put(j, X, nx) put(j, Y, ny) put(j, Z, nz)
     end
     if count then f.moving = moving end
+    if f.arms and not try("arms of the look", arms.step, f) then f.arms = nil end
     local b = f[#f]
     b.j:call("set_LocalPosition(via.vec3)", Vector3f.new(b.nx, b.ny, b.nz))      -- and so the game knows that they moved
     f.on, f.bad = true, nil
+end
+end)()
+-- Ada carries her hook gun at the hip, just where a pistol goes: with one in her hands it looked like the same pistol twice.
+-- It is a part of the model of her body, and the game has a switch for it.
+cast.hip = { BODY = "cha200_00", PART = 2, changes = 0 }
+;(function()
+local hip = cast.hip
+local SMALL = { [0] = true, [5] = true }        -- chainsaw.WeaponCategory: a handgun, a magnum
+local function kind(id) return sdk.find_type_definition("chainsaw.ItemIDDefine"):get_method("getWeaponCategory(chainsaw.WeaponID)"):call(nil, id) end
+function hip.stop() hip.mesh, hip.off, hip.id = nil, nil, nil end
+function hip.start(list)                        -- with each look: does this one have it?
+    hip.stop()
+    local e = list and list:get_field("_entries")
+    for i = 0, (e and min(20, e:read_dword(0x1C)) or 0) - 1 do
+        local m = cast.at(e, 0x20 + i * 24 + 16)
+        local go = m and m:call("get_GameObject")
+        if go and tostring(go:call("get_Name")) == hip.BODY then
+            hip.mesh = hold(m)
+            return log.info("the hook gun at the hip of " .. (cast.now and cast.now.name or "?") .. ": drawn " .. tostring(m:call("getPartsEnable(System.UInt64)", hip.PART)))
+        end
+    end
+end
+function hip.step()
+    if not hip.mesh or C.n % 4 ~= 0 then return end
+    local g = C.p2 and C.p2:call("get_HeadUpdater"):call("get_Equipment")
+    local id = g and g:call("get_EquipWeaponID")
+    if not id or id == hip.id then return end   -- only when it takes another weapon
+    hip.id = id
+    local off = SMALL[kind(id)] == true
+    if off == (hip.off == true) then return end
+    if hip.mesh:call("get_Valid") ~= true then return hip.start(C.p2:call("get_CostumeMeshList")) end       -- its clothes are others now
+    hip.mesh:call("setPartsEnable(System.UInt64, System.Boolean)", hip.PART, not off)
+    hip.off, hip.changes = off, hip.changes + 1
 end
 end)()
 function cast.watch()                           -- once it is there: did the costume arrive?
@@ -614,6 +763,7 @@ function cast.watch()                           -- once it is there: did the cos
             try("pieces of the look", cast.whole, list)
             cast.fit.times = 0
             try("bones of the look", cast.fit.start, cast.now.name)
+            try("hip of the look", cast.hip.start, list)
         end
         cast.since, cast.keep = nil, C.kept_look ~= cast.name and os.clock() + 20 or nil
     elseif waited > 25 then
@@ -688,7 +838,7 @@ local function remove(why)                      -- undoes request(), in the same
     try("lights of the players", C.lamp.leave)
     try("second interface", C.twin.drop, why)
     try("triggers", C.feel.loosen)
-    cast.fit.stop()
+    cast.fit.stop() cast.hip.stop()
     C.past = nil                                -- its body stays for a few frames more, and goes on asking for its reticle
     if C.p2 and C.head then try("head", function() C.past = { head = C.head, keep = hold(C.p2:call("get_HeadUpdater")), n = C.n } end) end
     local cm, id = manager(), S.id
@@ -1212,20 +1362,22 @@ end
 -- of player 2 is hidden during that step.
 do
 local PHASE, WHO, KIND, SETUP = 0x14, 0x28, 0x38, 1      -- PlayerGuiObserver.Observer: _CurrPhase, _SelfPlayerContext; Context.KindID
-local seen = 0
+local seen, hidden = 0, { n = 0 }                      -- by how many at once
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerGuiObserver.Observer"):get_method("onLateUpdate"), function(args)
     local st = thread.get_hook_storage()
-    st.kind = nil
+    st.c = nil
     C.twin.main = true                          -- the interface of the game is at work
     if not C.p2 then return end
     local o = sdk.to_managed_object(args[2])
     if not o or o:read_dword(PHASE) ~= SETUP then return end
-    st.o, st.c, st.kind = o, C.p2, C.p2:read_dword(KIND)
+    if hidden.n == 0 then hidden.kind = C.p2:read_dword(KIND) end
+    st.o, st.c, hidden.n = o, C.p2, hidden.n + 1
     st.c:write_dword(KIND, 0xFFFFFFFF)
 end, function(ret)
     local st = thread.get_hook_storage()
-    if not st.kind then return ret end
-    st.c:write_dword(KIND, st.kind)
+    if not st.c then return ret end
+    hidden.n = hidden.n - 1
+    if hidden.n == 0 then st.c:write_dword(KIND, hidden.kind) end
     seen = seen + 1
     local who = st.o:read_qword(WHO)
     if seen <= 20 then log.info("the interface of the game follows " .. (who == 0 and "nobody yet" or who == addr(st.c) and "player 2, which is WRONG" or "player 1")) end
@@ -1335,14 +1487,16 @@ end)
 -- it: the vibration a sound asks for, the one of the recordings it plays and the part of the sound meant for the speaker.
 local VIB = sdk.find_type_definition("soundlib.SoundVibrationManager")
 local RECENT = 20                               -- frames
+feel.by = {}                                    -- for each thread, whose the sound is that is asking for it: the game has several going at once
 sdk.hook(VIB:get_method("triggerVibration(System.UInt32, System.UInt32, soundlib.SoundVibrationManager.SideType, System.Single, System.Single)"), function(args)
     feel.all = (feel.all or 0) + 1
     if not C.p2 or not C.pad then return end
-    if feel.hush or feel.on or feel.on == nil and feel.alone() then
+    local by = feel.by[sdk.to_int64(args[1])]
+    if feel.hush or by or by == nil and feel.alone() then
         feel.shakes = feel.shakes + 1
         return sdk.PreHookResult.SKIP_ORIGINAL
     end
-    if (feel.two or -99) >= C.n - RECENT then feel.let = (feel.let or 0) + 1 if feel.let <= 12 then log.info(string.format("vibration left to controller 1 while player 2 fires: of player 1 %s, player 1 fired %s frames ago", tostring(feel.on), tostring(C.fired1 and C.n - C.fired1))) end end
+    if (feel.two or -99) >= C.n - RECENT then feel.let = (feel.let or 0) + 1 if feel.let <= 12 then log.info(string.format("vibration left to controller 1 while player 2 fires: of player 1 %s, player 1 fired %s frames ago", tostring(by), tostring(C.fired1 and C.n - C.fired1))) end end
 end, nil)
 function feel.alone()                           -- only player 2 has just fired or been hurt: the shells, the hits and the sparks are its own
     local n = C.n - RECENT
@@ -1365,7 +1519,8 @@ function feel.tell(what, p)                     -- for the report: which way the
     end)
 end
 sdk.hook(sdk.find_type_definition("soundlib.SoundVibrationBehavior"):get_method("vibrationByTrigger"), function(args)
-    feel.on = nil
+    local t = sdk.to_int64(args[1])
+    thread.get_hook_storage().t, feel.by[t] = t, nil
     if not C.p2 or not C.pad then return end
     feel.tell("asked by a sound", args[3])
     local ok, r = pcall(function()
@@ -1373,9 +1528,9 @@ sdk.hook(sdk.find_type_definition("soundlib.SoundVibrationBehavior"):get_method(
         if not go then return end
         if owned(go) then return true elseif first(go) then return false end
     end)
-    if ok then feel.on = r end                  -- true: of player 2, false: of player 1, nil: of something else
+    if ok then feel.by[t] = r end               -- true: of player 2, false: of player 1, nil: of something else
 end, function(ret)
-    feel.on = nil
+    feel.by[thread.get_hook_storage().t] = nil
     return ret
 end)
 -- What player 2 does has to be as loud as what player 1 does. The game has one pair of ears, at camera 1, and one body it
@@ -2534,7 +2689,7 @@ end)()
 -- Player 2 has no such camera, so its view never moved. Camera 2 gets both here: the numbers are the ones the game has for
 -- the weapon in hand with its parts and upgrades, and the steps are those of its own camera.
 ;(function()
-local kick = { n = 0, told = {}, watch = {}, mine = 0, heard = 0 }
+local kick = { n = 0, told = {}, watch = {}, mine = {}, heard = 0 }
 C.kick, C.low, C.high = kick, -1.0, 0.9                     -- and how far down and up player 2 can look
 local SIDE, UP, SECONDS, KEPT = 0x18, 0x20, 0x30, 0x34      -- CameraRecoilParam: two ranges in degrees (start, length), how long it lasts, how long the stick cannot end it
 local LEVELS, PARTS, LIST = 0xB8, 0xC0, 0x10                -- Arms: its upgrades and its parts
@@ -2627,16 +2782,23 @@ local function fire(g)                          -- a shot of player 2, from its 
         log.info(string.format("first shot of player 2: kick %s, shake %s, its own numbers %s, %s", tostring(k ~= nil), tostring(s ~= nil), tostring(own and true or false), kick.heard > 0 and "as the game says it" or "seen by its bullet"))
     end
 end
+function kick.enter(st, t)                      -- something that only concerns player 1 begins, on this thread: others go on with the rest of the world meanwhile
+    t = sdk.to_int64(t)
+    st.one, kick.mine[t] = t, (kick.mine[t] or 0) + 1
+end
+function kick.leave(st)
+    local t = st.one
+    if t then st.one, kick.mine[t] = nil, kick.mine[t] > 1 and kick.mine[t] - 1 or nil end
+end
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerEquipment"):get_method("execFire"), function(args)
     local st, who = thread.get_hook_storage(), sdk.to_int64(args[2])
     st.one = nil
     if not C.gear or not C.p2 then return end
-    if who ~= C.gear then st.one, kick.mine = true, kick.mine + 1 return end
+    if who ~= C.gear then kick.enter(st, args[1]) return end
     kick.heard = kick.heard + 1
     try("kick", fire, sdk.to_managed_object(args[2]))
 end, function(ret)
-    local st = thread.get_hook_storage()
-    if st.one then st.one, kick.mine = nil, kick.mine - 1 end
+    kick.leave(thread.get_hook_storage())
     return ret
 end)
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerCameraController"):get_method("requestRecoil"), function(args)
@@ -2681,7 +2843,7 @@ end
 -- What shakes the world is felt from both cameras, each one at its distance. What only concerns player 1 is not.
 sdk.hook(sdk.find_type_definition("chainsaw.CameraShakeController"):get_method("request"), function(args)
     local o = kick.shaker
-    if not o or not C.p2 or kick.mine > 0 or sdk.to_int64(args[2]) == addr(o) then return end
+    if not o or not C.p2 or kick.mine[sdk.to_int64(args[1])] or sdk.to_int64(args[2]) == addr(o) then return end
     try("shake of the world", function()
         local s = sdk.to_managed_object(args[3])
         local life, move = s and node(s, LIFE), s and node(s, MOVE)
@@ -2697,7 +2859,7 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerBodyUpdater"):get_method("call
     st.one = nil
     if not C.p2 or not kick.shaker then return end
     local u = sdk.to_managed_object(args[2])
-    if not u or addr(u:call("get_GameObject")) ~= C.body then st.one, kick.mine = true, kick.mine + 1 return end
+    if not u or addr(u:call("get_GameObject")) ~= C.body then kick.enter(st, args[1]) return end
     try("shake of a movement", function()
         local t = sdk.to_managed_object(args[3])
         local own = node(u, SHAKES)
@@ -2707,8 +2869,7 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerBodyUpdater"):get_method("call
         if s then kick.moves = (kick.moves or 0) + 1 shake(s, place(u)) end
     end)
 end, function(ret)
-    local st = thread.get_hook_storage()
-    if st.one then st.one, kick.mine = nil, kick.mine - 1 end
+    kick.leave(thread.get_hook_storage())
     return ret
 end)
 
@@ -2993,7 +3154,7 @@ function framing.place(p, q)                    -- p where player 2 stands, q th
     local x, y, z = a.x - p.x, a.y - p.y, a.z - p.z
     local fine
     if close then fine = max(abs(side), abs(up), abs(back)) < 0.8 and x * x + z * z < 2.25 and e.y - p.y > 0.3 and e.y - p.y < 2.5 and k.fov > 2 and k.fov < 120
-    else fine = back > 0.15 and back < 5 and abs(side) < 1.5 and abs(up) < 1.5 and t.y - p.y > 0.3 and t.y - p.y < 2.8 and k.fov > 12 and k.fov < 120 end
+    else fine = back > 0.15 and back < 5 and abs(side) < 1.5 and abs(up) < 2.5 and t.y - p.y > 0.3 and t.y - p.y < 2.8 and k.fov > 12 and k.fov < 120 end
     if not fine then
         log.info("camera of player 2, " .. k.name .. ": those numbers make no sense, ours are used")
         k.o = nil
@@ -4644,6 +4805,7 @@ end
 -- its camera all the time; player 2 looks somewhere else more often, so what its camera sees in reach is good for it,
 -- and it turns to the enemy when the button is pressed.
 melee.REACH = { [32] = 0, [1024] = 0, [256] = 1, [512] = 2, [1] = 3, [64] = 4 }     -- TargetType to CharacterFatalRange.Type
+melee.PARAM = 0x150                              -- CharacterHeadUpdater: the numbers of its character
 melee.SURE = { [0] = 1.5, 2.0, 2.0, 5.0, 1.2 }
 -- Two panels of the game say it, and both can be there at once: one for what is done with the knife, and one for the rest.
 melee.LEGS = 0x390
@@ -4659,9 +4821,8 @@ function melee.reach(t, again)                  -- metres, from the tables of th
     melee.far = melee.far or {}
     if not melee.far[key] then
         local ok, d = pcall(function()
-            local all = sdk.find_type_definition("chainsaw.PlayerCommonParameter"):get_method("get_PlayerCommonParamUserData"):call(nil)
-            local set = sdk.to_managed_object(sdk.to_ptr(all:read_qword(0xB8)))
-            return sdk.to_managed_object(sdk.to_ptr(set:read_qword(0x20))):call("getRangeXZ(chainsaw.CharacterFatalRange.Type, System.Boolean)", k, again)
+            local all = node(C.p2:call("get_HeadUpdater"), melee.PARAM):call("get_PlayerCommonParamUserData")
+            return node(node(all, 0xB8), 0x20):call("getRangeXZ(chainsaw.CharacterFatalRange.Type, System.Boolean)", k, again)
         end)
         melee.far[key] = ok and type(d) == "number" and d > 0.3 and d < 6 and d or melee.SURE[k]
         log.info(string.format("melee: reach of move %d is %.2f m%s", t, melee.far[key], ok and "" or " (guessed)"))
@@ -4816,10 +4977,11 @@ end
 -- The game warns every player on its own, but there is one drawing for all, placed for the whole screen. The one of
 -- player 2 is left out and drawn in its half.
 do
-local sign = { seen = 0 }
+local sign = { seen = 0, moment = {}, from = {}, life = { { n = 0 }, { n = 0 } } }
 C.sign = sign
-local OWNER = 0x10
+local OWNER, BIG, LAST = 0x10, 0x22, 0x24                    -- ActionSignGuiUnit: whose it is, whether the big one is up and its pattern
 local PARRY, AVOID, ON, LARGE = 0x60, 0x68, 0x10, 0x4A       -- PlayerHeadActionSign.ParryInfo, AvoidInfo; Info.IsEnable, IsLargeActionSign
+local PRESSED, RIGHT = 0x13, 0x4C                            -- Info.InputTrigger, JustTiming
 local function own(a)                           -- the part of player 2 that receives them
     if not C.head or a == 0 then return false end
     if sign.head ~= C.head then
@@ -4831,18 +4993,66 @@ local function own(a)                           -- the part of player 2 that rec
     end
     return a == sign.at
 end
-local function info(o, i)
-    local p = o:read_qword(i)
-    p = p ~= 0 and sdk.to_managed_object(sdk.to_ptr(p))
+local function info(p)
     if p and p:read_byte(ON) ~= 0 then return p:read_byte(LARGE) ~= 0 and 2 or 1 end
 end
-sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign.ActionSignGuiUnit"):get_method("update"), function(args)
-    if C.twin.doing == sdk.to_int64(args[2]) then return end
+-- For the report: how long a warning is there for each player, when the right moment to press comes, and what was done.
+local function follow(who, p, q)
+    local k, now = sign.life[who], os.clock()
+    local on, right = p and p:read_byte(ON) ~= 0 and "stop" or q and q:read_byte(ON) ~= 0 and "dodge", p and p:read_byte(RIGHT) ~= 0 or q and q:read_byte(RIGHT) ~= 0
+    if on then
+        if not k.t then k.t, k.from, k.frames, k.what, k.right, k.at, k.press, k.stopped = now, C.n, 0, on, 0, nil, nil, nil end
+        k.last, k.till, k.frames = C.n, now, k.frames + 1
+        if right then k.right, k.at = k.right + 1, k.at or now - k.t end
+    end
+    if not k.t then return end
+    if not k.press and (p and p:read_byte(PRESSED) ~= 0 or q and q:read_byte(PRESSED) ~= 0) then k.press = now - k.t end
+    if on or C.n - k.last < 12 then return end      -- some come and go: that is one with holes
+    k.n = k.n + 1
+    if k.n <= 25 then
+        log.info(string.format("player %d was warned to %s for %.2f s, there in %d of %d frames; the right moment %s; the button %s%s", who, k.what, k.till - k.t, k.frames, k.last - k.from + 1,
+            k.at and string.format("after %.2f s, for %d frames", k.at, k.right) or "did not come", k.press and string.format("after %.2f s", k.press) or "was not pressed", k.stopped and ", and it worked" or ""))
+    end
+    k.t = nil
+end
+-- The game forgets the right moment as soon as it has asked for the panel, and for player 2 the panel is asked for later.
+local function show(u, a, b)
+    local o = node(u, OWNER)
+    local p, q = node(o, PARRY), node(o, AVOID)
+    local x, y = p:read_byte(RIGHT), q:read_byte(RIGHT)
+    p:write_byte(RIGHT, a) q:write_byte(RIGHT, b)
+    local ok, why = pcall(u.call, u, "update()")
+    p:write_byte(RIGHT, x) q:write_byte(RIGHT, y)
+    if not ok then error(why, 0) end
+end
+local function close(u, how, last)
+    local big, now = u:read_byte(BIG), u:read_dword(LAST)
+    u:write_byte(BIG, 1) u:write_dword(LAST, last)
+    local ok, why = pcall(u.call, u, "closeLargeGui(System.Boolean)", how)
+    u:write_byte(BIG, big) u:write_dword(LAST, now)
+    if not ok then error(why, 0) end
+end
+local function ours(args)                       -- is it the one of player 2? and what the game is told if it is not
+    local a = sdk.to_int64(args[2])
+    if C.twin.doing == a then return end
     local u = sdk.to_managed_object(args[2])
     local o = u and u:read_qword(OWNER) or 0
-    if not own(o) then return C.past and o ~= 0 and o == sign.at and sdk.PreHookResult.SKIP_ORIGINAL or nil end         -- also when it is leaving
-    o = sdk.to_managed_object(sdk.to_ptr(o))
-    local parry, avoid = info(o, PARRY), info(o, AVOID)
+    if own(o) then return u, sdk.to_managed_object(sdk.to_ptr(o)) end
+    if C.past and o ~= 0 and o == sign.at then return nil, nil, sdk.PreHookResult.SKIP_ORIGINAL end         -- also when it is leaving
+    return nil, o ~= 0 and u or nil
+end
+local function usable() return C.twin.usable(101) and C.twin.usable(100) and cam.on and not C.menu end
+local unit = sdk.find_type_definition("chainsaw.PlayerHeadActionSign.ActionSignGuiUnit")
+sdk.hook(unit:get_method("update"), function(args)
+    local u, o, skip = ours(args)
+    if not u then
+        o = o and node(o, OWNER)
+        if o then try("warnings of player 1", follow, 1, node(o, PARRY), node(o, AVOID)) end
+        return skip
+    end
+    local p, q = node(o, PARRY), node(o, AVOID)
+    local parry, avoid = info(p), info(q)
+    try("warnings of player 2", follow, 2, p, q)
     if parry or avoid then
         if not sign.n or C.n - sign.n > 30 then
             sign.seen, sign.t = sign.seen + 1, os.clock()
@@ -4850,13 +5060,80 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign.ActionSignGuiUn
         end
         sign.n, sign.parry, sign.avoid = C.n, parry, avoid
     end
-    if C.twin.usable(101) and C.twin.usable(100) and cam.on and not C.menu then C.twin.later(u, "update()") end
+    if p and q and usable() then C.twin.later(u, show, p:read_byte(RIGHT), q:read_byte(RIGHT)) end
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
-sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign"):get_method("onHitParry"), function(args)
-    thread.get_hook_storage().mine = own(sdk.to_int64(args[2]))
+sdk.hook(unit:get_method("closeLargeGui"), function(args)          -- the big one is put away from several places
+    local u, _, skip = ours(args)
+    if not u then return skip end
+    if u:read_byte(BIG) ~= 0 then
+        u:write_byte(BIG, 0)
+        if usable() then C.twin.later(u, close, sdk.to_int64(args[3]) & 0xFF ~= 0, u:read_dword(LAST)) end
+    end
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+-- The best moment to press is written in the attack or, in some of them, is when it is close enough to "the player", who is
+-- always the first one. For player 2 it is measured with player 2: what is lit in its half, and what the enemy makes of it.
+local NOW, GOING, HEAD, CONTEXT, PLACE = 0x10, 0x24, 0x30, 0x50, 0x60          -- EnemyActionSignUtility: _ActionSignInfo, _IsEnableActionSign, _OwnerHeadUpdater; the head and its context
+local WRITTEN, NEAR, BEST, BUTTON = 0x18, 0x14, 0x39, 0x3C                     -- EnemyActionSignTrack: what the attack says; EnemyActionSignInfo: _JustDistance, _JustTiming, _ButtonSetting
+function sign.measure(u, t)
+    local a, i, w = u:get_address(), node(u, NOW), node(t, WRITTEN)
+    if C.n - (sign.swept or 0) > 600 then       -- the ones that ended in the middle of an attack
+        sign.swept = C.n
+        for _, l in ipairs({ sign.moment, sign.from }) do for x, k in pairs(l) do if C.n - k.n > 60 then l[x] = nil end end end
+    end
+    if u:read_byte(GOING) == 0 or not i or not w then sign.moment[a] = nil return end
+    local k = sign.moment[a] or { u = hold(u) }
+    sign.moment[a] = k
+    k.n, k.one, k.two = C.n, i:read_byte(BEST), w:read_byte(BEST)
+    local far = i:read_float(NEAR)
+    if k.two ~= 0 or i:read_dword(BUTTON) == 1 or far <= 0 then return end
+    local h = node(u, HEAD)
+    local c, p = h and node(h, CONTEXT), C.p2
+    if c and (c:read_float(PLACE) - p:read_float(PLACE)) ^ 2 + (c:read_float(PLACE + 4) - p:read_float(PLACE + 4)) ^ 2 + (c:read_float(PLACE + 8) - p:read_float(PLACE + 8)) ^ 2 <= far * far then k.two = 1 end
+end
+local utility = sdk.find_type_definition("chainsaw.EnemyActionSignUtility")
+local function lend(st, k)                      -- the answer of player 2, while the game asks for it
+    if not k or C.n - k.n > 2 or k.one == k.two then return end
+    local i = node(k.u, NOW)
+    if not i then return end
+    st.i, st.was = i, i:read_byte(BEST)
+    i:write_byte(BEST, k.two)
+    sign.lent = (sign.lent or 0) + 1
+end
+local function back(st)
+    if st.i then st.i:write_byte(BEST, st.was) st.i = nil end
+end
+sdk.hook(utility:get_method("onUpdateTrack"), function(args)
+    local st = thread.get_hook_storage()
+    st.u = C.head and C.p2 and sdk.to_managed_object(args[2]) or nil
+    st.t = st.u and sdk.to_managed_object(args[3])
 end, function(ret)
-    if thread.get_hook_storage().mine then sign.stops = (sign.stops or 0) + 1 if sign.stops <= 30 then log.info("player 2 stops an attack with the knife: " .. (sdk.to_int64(ret) & 0xFF)) end end
+    local st = thread.get_hook_storage()
+    if st.u and st.t then try("right moment", sign.measure, st.u, st.t) end
+    return ret
+end)
+sdk.hook(utility:get_method("sendActionSignInfo(via.GameObject, via.GameObject, chainsaw.EnemyActionSignTrack.EnemyActionSignInfo)"), function(args)
+    local st = thread.get_hook_storage()
+    st.i = nil
+    if not C.p2 or (C.body or 0) == 0 or sdk.to_int64(args[4]) ~= C.body then return end
+    local k = sign.moment[sdk.to_int64(args[2])]
+    sign.from[sdk.to_int64(args[3])] = k
+    lend(st, k)
+end, function(ret)
+    back(thread.get_hook_storage())
+    return ret
+end)
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadActionSign"):get_method("onHitParry"), function(args)
+    local st, a = thread.get_hook_storage(), sdk.to_int64(args[2])
+    st.who, st.i = own(a) and 2 or 1, nil
+    if st.who == 2 then lend(st, sign.from[sdk.to_int64(args[3])]) end
+end, function(ret)
+    local st = thread.get_hook_storage()
+    back(st)
+    local yes = sdk.to_int64(ret) & 0xFF ~= 0
+    if yes then sign.life[st.who].stopped = true end
+    if st.who == 2 then sign.stops = (sign.stops or 0) + 1 if sign.stops <= 30 then log.info("player 2 stops an attack with the knife: " .. (yes and 1 or 0)) end end
     return ret
 end)
 function sign.draw()
@@ -4879,6 +5156,371 @@ function sign.draw()
     imgui.pop_font_size()
 end
 end
+
+---------------------------------------------------------------- the enemies of player 2
+-- The game takes pains only with the enemies that camera 1 sees or that are near player 1. The others have a single shape to
+-- be hit in, so a shot in the head or in a leg is a shot like any other and never leaves them open to a kick; with many of
+-- them they move ten times a second, and all wear the model of far away. And "the player" is always the first one: whether
+-- there is a clear way to it, and whether it is aiming at them. Here what camera 2 sees counts as seen, distances are the ones
+-- of the camera or the player that is closer, and for an enemy that is after player 2 the player is player 2.
+-- What is asked for player 1 keeps the answer of the game, and so does the turn to attack player 1.
+;(function()
+local eyes = { known = {}, near = {}, all = 0, off = {}, fine = {}, lines = 0, given = 0, asked = 0, detail = 0, exact = 0, hits = { 0, 0 }, opens = 0, FILE = "re4coop_enemies.json", VERSION = 1 }
+C.eyes = eyes
+local CONTEXT, PLACE, HOLD, SEEN = 0x50, 0x60, 0x271, 0x284                 -- any updater; CharacterContext; PlayerBaseContext: State, bit 8; EnemyBaseContext: IsInsideCameraMain
+local HATE, CURRENT, WHO, OPEN = 0x2E8, 0x90, 0x10, 0x34C                   -- EnemyHeadUpdater: HateController, its CurrentTarget and who that is; _EnableFatalState
+local SPOT, NUMBERS, KEEP = 0xF0, 0x358, 0x480                              -- MainCameraController: _CameraPosition; Ch1c0BodyUpdaterCommon: its numbers, _KeepNormalDamageCollisionShapeDist
+local ITEMS, COUNT, FIRST = 0x10, 0x18, 0x20                                -- a list, and what holds what is in it
+local BODY = 0x18                                                           -- the drivers of a character: its BodyUpdater
+local function save(what) json.dump_file(eyes.FILE, { version = eyes.VERSION, trying = what, fine = eyes.fine }) end
+do
+    local k = json.load_file(eyes.FILE)
+    if k and k.version == eyes.VERSION then
+        eyes.fine = type(k.fine) == "table" and k.fine or {}
+        if k.trying then
+            eyes.off[k.trying] = true
+            log.info("@The enemies near player 2 are as the game has them this time: it closed just after trying \"" .. k.trying .. "\".")
+            save()
+        end
+    end
+end
+local function free(what)                       -- if the game closes by itself soon after something new, it is left out the next time; new things start one by one
+    if eyes.fine[what] then return true end
+    if eyes.off[what] or eyes.began and eyes.began.what ~= what then return false end
+    if not eyes.began then
+        eyes.began = { what = what, n = C.n }
+        save(what)
+    end
+    return true
+end
+local function say(...)
+    if eyes.lines >= 30 then return end
+    eyes.lines = eyes.lines + 1
+    log.info(string.format(...))
+end
+
+---- what is the same for all of them in a frame
+local function now()
+    if eyes.n == C.n then return eyes.on end
+    eyes.n, eyes.on = C.n, false
+    if not (C.p1 and C.p2 and C.play and C.eye and cam.on and cam.fov and cam.c) then return false end
+    local s = single("chainsaw.CameraSystem")
+    eyes.main = s and s:call("get_MainCameraController")
+    if not eyes.main then return false end
+    local all, b = node(manager(), 0x48), node(C.p2, 0x258)                 -- CharacterManager: the enemies; PlayerBaseContext: its body
+    eyes.many, eyes.goal = all and all:read_dword(0x40) >= 10, b and b:read_qword(0x10) or 0
+    for i, p in ipairs({ C.p1, C.p2 }) do
+        eyes[i] = eyes[i] or {}
+        eyes[i].x, eyes[i].y, eyes[i].z = p:read_float(PLACE), p:read_float(PLACE + 4), p:read_float(PLACE + 8)
+    end
+    eyes.on = true
+    return true
+end
+local function off(e, p) return (e.x - p.x) ^ 2 + (e.y - p.y) ^ 2 + (e.z - p.z) ^ 2 end
+local function sees(e)                          -- in the picture of camera 2 and with nothing in between; the ray is only cast every few frames
+    local x, y, depth = project({ x = e.x, y = e.y + 1, z = e.z }, true)
+    local k = depth and 480 / math.tan(math.rad(cam.fov) / 2) / depth       -- pixels in a metre
+    e.view = depth ~= nil and x > 960 - 0.6 * k and x < 1920 + 0.6 * k and y > -1.2 * k and y < 1080 + 1.2 * k
+    if not e.view then e.clear = nil return false end
+    if e.clear == nil or (C.n + e.turn) % 5 == 0 then
+        local c = C.eye
+        for _, h in ipairs({ 1.6, 0.9 }) do     -- its head, and if not its waist
+            local hit = wall(c.x, c.y, c.z, e.x, e.y + h, e.z)
+            e.clear = not hit or hit > sqrt((e.x - c.x) ^ 2 + (e.y + h - c.y) ^ 2 + (e.z - c.z) ^ 2) - 0.6
+            if e.clear then break end
+        end
+    end
+    return e.clear
+end
+local function after(h, e)                      -- is it player 2 that it is after? Without anybody, the one who is closer
+    local k = node(h, HATE)
+    local t = k and node(k, CURRENT)
+    local who = t and t:read_qword(WHO) or 0
+    if who == 0 then return e.d2 < e.d1 end
+    return who == C.body
+end
+function eyes.look(h)                           -- h: the head of an enemy, just after the game looked at it with camera 1
+    local a = h:read_qword(CONTEXT)
+    if a == 0 then return end
+    local e = eyes.known[a]
+    if not e then
+        eyes.all = eyes.all + 1
+        e = { o = hold(sdk.to_managed_object(sdk.to_ptr(a))), turn = eyes.all % 5 }
+        eyes.known[a] = e
+    end
+    local o = e.o
+    e.n, e.x, e.y, e.z = C.n, o:read_float(PLACE), o:read_float(PLACE + 4), o:read_float(PLACE + 8)
+    e.d1, e.d2 = off(e, eyes[1]), off(e, eyes[2])
+    if e.mine == nil or (C.n + e.turn) % 5 == 0 then e.mine = after(h, e) end
+    e.one, e.two = o:read_byte(SEEN) ~= 0, sees(e)
+    if e.two and not e.one and free("seen") then
+        o:write_byte(SEEN, 1)
+        e.gave, eyes.given = true, eyes.given + 1
+        if eyes.given == 1 then say("enemies that only camera 2 sees count as seen: the first one %.1f m from player 2 and %.1f from player 1", sqrt(e.d2), sqrt(e.d1)) end
+    end
+    local open = h:read_dword(OPEN)
+    if open ~= e.open then
+        if open ~= 0 and e.open and eyes.opens < 40 then
+            eyes.opens = eyes.opens + 1
+            log.info(string.format("an enemy is open to a move (%d), %.1f m from player 2 and %.1f from player 1, last hit by player %s", open, sqrt(e.d2), sqrt(e.d1), tostring(e.by)))
+        end
+        e.open = open
+    end
+end
+function eyes.of(a)                             -- what is known of it in this frame or in the last one; a: where its context is
+    local e = eyes.known[a]
+    return e and C.n - e.n <= 1 and e or nil
+end
+
+function eyes.settle()                          -- once a frame
+    if eyes.began and C.n - eyes.began.n > 300 then
+        eyes.fine[eyes.began.what] = true
+        eyes.began = nil
+        save()
+    end
+    if C.n % 600 == 0 then
+        for a, e in pairs(eyes.known) do if C.n - e.n > 300 then eyes.known[a] = nil end end
+        for a, e in pairs(eyes.near) do if C.n - e.n > 300 then eyes.near[a] = nil end end
+    end
+end
+
+---- the questions of the game
+-- It moves several enemies at the same time, each in a thread. So nothing that others read is changed while one of these runs,
+-- neither the list of the players nor camera 1: what changes is what is asked about one enemy, or what is answered.
+local function hook(class, m, before, done)
+    local t = sdk.find_type_definition("chainsaw." .. class)
+    local f = t and t:get_method(m)
+    if not f then log.info("enemies of player 2: the game has no " .. class .. "." .. m) return end
+    sdk.hook(f, before, done)
+end
+local function whose(p)                         -- p: any updater of an enemy; what is known of it
+    local o = sdk.to_managed_object(p)
+    return o and eyes.of(o:read_qword(CONTEXT)), o
+end
+local function lend(e, seen)                    -- while the game asks about this one, it is or it is not in the picture
+    if e.o:read_byte(SEEN) == seen then return end
+    e.o:write_byte(SEEN, seen)
+    return e
+end
+local function given_back(ret)
+    local st = thread.get_hook_storage()
+    if st.e then st.e.o:write_byte(SEEN, (st.e.one or st.e.gave) and 1 or 0) st.e = nil end
+    return ret
+end
+hook("EnemyHeadUpdater", "updateCameraInside", function(args)
+    local st, on = thread.get_hook_storage(), now()
+    local h = (on or next(eyes.known)) and sdk.to_managed_object(args[2]) or nil
+    local e = h and eyes.known[h:read_qword(CONTEXT)]
+    if e and e.gave then e.o:write_byte(SEEN, 0) e.gave = nil end         -- one that was in the picture is let go later: the game looks at its own answer of the last frame
+    st.h = on and h or nil
+end, function(ret)
+    local h = thread.get_hook_storage().h
+    if h then try("what player 2 sees", eyes.look, h) end
+    return ret
+end)
+-- The way to the player: some rays to the first one, answered in the next frame. One that is after player 2 casts them to
+-- player 2, and when it is asked for player 1 (to be kicked it needs a clear way) it is looked at here.
+local asks = {}                                 -- by thread: an enemy after player 2 is about to say from where to where
+hook("EnemyHeadUpdater", "updateRayToPlayer", function(args)
+    local st = thread.get_hook_storage()
+    st.k = nil
+    local e = now() and whose(args[2])
+    if not e then return end
+    e.about, e.told = e.told, e.mine and eyes.goal ~= 0 and free("player") or nil
+    if not e.told then return end
+    eyes.asked = eyes.asked + 1
+    st.k = sdk.to_int64(args[1])
+    asks[st.k] = true
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if st.k then asks[st.k] = nil end
+    return ret
+end)
+hook("EnemyCommonParamUserData", "getCastRayPositions", function(args)
+    if asks[sdk.to_int64(args[1])] then args[4] = sdk.to_ptr(eyes.goal) end
+end)
+for _, class in ipairs({ "Ch1c0HeadUpdaterCommon", "Ch1c8z0HeadUpdater" }) do
+    hook(class, "checkRayToPlayerForFatal", function(args)
+        local st = thread.get_hook_storage()
+        local e = now() and sdk.to_int64(args[3]) == addr(C.p1) and whose(args[2])
+        st.e = e and e.about and e or nil
+    end, function(ret)
+        local e = thread.get_hook_storage().e
+        if not e then return ret end
+        local p = eyes[1]
+        local hit = wall(p.x, p.y + 1.3, p.z, e.x, e.y + 1.2, e.z)
+        return sdk.to_ptr((not hit or hit > sqrt(e.d1) - 0.5) and 1 or 0)
+    end)
+end
+-- What can be done to an enemy is only offered to who sees it: those that only camera 2 sees are not for player 1.
+hook("PlayerTargetSelector", "checkTargetType", function(args)
+    local st = thread.get_hook_storage()
+    st.no = nil
+    local e = C.head1 and now() and eyes.of(sdk.to_int64(args[3]))
+    if not e or not e.gave then return end
+    local o = sdk.to_managed_object(args[2])
+    if not o or o:read_qword(0x50) ~= C.head1 then return end             -- PlayerTargetSelector.HeadUpdater
+    st.no = true
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, function(ret)
+    return thread.get_hook_storage().no and sdk.to_ptr(0) or ret
+end)
+-- Is the player aiming at it? The game follows the camera of the first one; here the one of player 2 too.
+local function aimed(v)                         -- v: a capsule. How near the line of the camera goes to the segment in the middle of it
+    local p, d = C.eye, C.fwd
+    local x, y, z = v:read_float(0), v:read_float(4), v:read_float(8)
+    local ux, uy, uz, r = v:read_float(16) - x, v:read_float(20) - y, v:read_float(24) - z, v:read_float(32)
+    local wx, wy, wz = p.x - x, p.y - y, p.z - z
+    local uu, ud, uw, dw = ux * ux + uy * uy + uz * uz, ux * d.x + uy * d.y + uz * d.z, ux * wx + uy * wy + uz * wz, d.x * wx + d.y * wy + d.z * wz
+    local k = uu - ud * ud
+    local s = k > 1e-6 and max(0, min(1, (uw - ud * dw) / k)) or 0
+    local t = max(0, s * ud - dw)
+    s = uu > 1e-6 and max(0, min(1, (uw + t * ud) / uu)) or 0
+    wx, wy, wz = wx + t * d.x - s * ux, wy + t * d.y - s * uy, wz + t * d.z - s * uz
+    return wx * wx + wy * wy + wz * wz <= r * r
+end
+hook("Ch1c0BodyUpdaterCommon", "isAimedByPlayer", function(args)
+    thread.get_hook_storage().v = now() and C.p2:read_byte(HOLD) & 1 ~= 0 and free("player") and sdk.to_valuetype(args[3], "via.Capsule") or nil
+end, function(ret)
+    local v = thread.get_hook_storage().v
+    if not v or sdk.to_int64(ret) & 0xFF ~= 0 then return ret end
+    return sdk.to_ptr(try("aimed at", aimed, v) and 1 or 0)
+end)
+-- Its shapes to be hit in: the ones apart if it is seen or near the first player; here near player 2 as well.
+hook("Ch1c0BodyUpdaterCommon", "updateDamageCollision", function(args)
+    local st = thread.get_hook_storage()
+    st.e = nil
+    if not now() then return end
+    local e, o = whose(args[2])
+    if not e then return end
+    if not e.keep then
+        local k = node(o, NUMBERS)
+        e.keep = k and k:read_float(KEEP) or 0
+    end
+    if e.d2 <= e.keep * e.keep and free("player") then st.e = lend(e, 1) end
+end, given_back)
+-- How finely each one is drawn and moved: by how far it is from the camera that is closer. With the distances of the game.
+local function measure(d)                       -- d: one of the two drivers of a character
+    local a = d:get_address()
+    local k = eyes.near[a]
+    if not k then
+        eyes.all = eyes.all + 1
+        k = { turn = eyes.all % 6 }
+        eyes.near[a] = k
+    end
+    k.n = C.n
+    if k.two and (C.n + k.turn) % 6 ~= 0 then return k end
+    local b = node(d, BODY)
+    k.context = b and b:read_qword(CONTEXT) or 0
+    local c = k.context ~= 0 and node(b, CONTEXT)
+    if not c then k.two = nil return end
+    local m, e, x, y, z = eyes.main, C.eye, c:read_float(PLACE), c:read_float(PLACE + 4) + 1, c:read_float(PLACE + 8)
+    k.one = (x - m:read_float(SPOT)) ^ 2 + (y - m:read_float(SPOT + 4)) ^ 2 + (z - m:read_float(SPOT + 8)) ^ 2
+    k.two = (x - e.x) ^ 2 + (y - e.y) ^ 2 + (z - e.z) ^ 2
+    return k
+end
+local function level(k, d, at)                  -- how many of its distances (they are squared) are left behind, seen from camera 2; at: where it keeps them
+    local l = d:read_qword(at)
+    if k.list ~= l then
+        local o = node(d, at)
+        local items = o and node(o, ITEMS)
+        k.list, k.steps = l, {}
+        for i = 1, items and min(o:read_dword(COUNT), 8) or 0 do k.steps[i] = items:read_float(FIRST + (i - 1) * 4) end
+    end
+    local n = 0
+    for i, f in ipairs(k.steps) do if f < k.two then n = i end end
+    return n, #k.steps
+end
+local function drawn(d)
+    local k = measure(d)
+    if not k then return end
+    local n, most = level(k, d, 0x50)           -- CharacterLODControlDriver: _LODDistanceSqList; 0x38: BaseLODLevel
+    local base = d:read_dword(0x38)
+    n = n + (base < 0x80000000 and base or base - 0x100000000) - (cam.fov < 20 and 2 or cam.fov < 40 and 1 or 0)      -- a camera that brings things closer
+    return max(0, min(most, n))
+end
+hook("CharacterLODControlDriver", "calcLODLevel", function(args)
+    thread.get_hook_storage().d = now() and sdk.to_managed_object(args[2]) or nil
+end, function(ret)
+    local d, was = thread.get_hook_storage().d, sdk.to_int64(ret) & 0xFFFFFFFF
+    local n = d and was > 0 and was < 100 and try("detail", drawn, d)
+    if not n or n >= was or not free("detail") then return ret end
+    eyes.detail = eyes.detail + 1
+    return sdk.to_ptr(n)
+end)
+-- The one of the movements: with ten enemies or more, those that camera 1 has far away or does not see move every few frames.
+-- For what camera 2 sees and has closer the level is worked out here, in the way of the game, which is then left out.
+local OWN, FAR, NOW, BEFORE = 0x58, 0x48, 0x50, 0x54                        -- EnemyCpuLODControlDriver: EnemyBody, LODDistanceSqList, CurrentLODLevel, PrevLODLevel
+local function moved(d)
+    local k = eyes.many and measure(d)
+    local e = k and eyes.of(k.context)
+    if not e or not e.two or e.one and k.one <= k.two or d:read_qword(OWN) == 0 or eyes.main:read_byte(0xD0) ~= 0 then return end       -- MainCameraController: player 1 looks through a scope, and everything moves
+    local n, most = level(k, d, FAR)
+    if most == 0 or d:call("checkForceLOD_0") == true then return end
+    return n
+end
+hook("EnemyCpuLODControlDriver", "updateLODControl", function(args)
+    if not now() then return end
+    local d = sdk.to_managed_object(args[2])
+    local n = d and try("detail", moved, d)
+    if not n or not free("detail") then return end
+    eyes.moved = (eyes.moved or 0) + 1
+    local was = d:read_dword(NOW)
+    if n ~= was then d:call("invokeOnChangedLOD(chainsaw.LODControlUserData.LOD_LEVEL)", n) end
+    d:write_dword(BEFORE, was)
+    d:write_dword(NOW, n)
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end)
+-- Whose turn it is to attack is kept for each player, and those in its picture go first: in the picture of the one they attack.
+local function exact(e, two)
+    e = lend(e, (two and e.two or not two and e.one) and 1 or 0)
+    if e then eyes.exact = eyes.exact + 1 end
+    return e
+end
+hook("EnemyAttackPermitManager", "requestAttackPermit", function(args)
+    local st = thread.get_hook_storage()
+    local e = now() and eyes.of(sdk.to_int64(args[3]))
+    st.e = e and exact(e, sdk.to_int64(args[4]) == addr(C.p2)) or nil
+end, given_back)
+hook("character.ActionCondition_EnemyAttackDefaultWorker", "isInsideCameraMain", function(args)
+    local st = thread.get_hook_storage()
+    local e = now() and eyes.of(sdk.to_int64(args[4]))
+    st.e = e and exact(e, e.mine) or nil
+end, given_back)
+
+---- for the report: where each player hits them, and what they make of it
+local PARTS = { [0] = "head", "chest", "stomach", "shoulder", "upper arm", "forearm", "hand", "thigh", "shin", "foot" }       -- chainsaw.EnemyDefine.BodyParts
+function eyes.hit(h, i, what)
+    local a = addr(i:call("get_AttackOwnerObject"))
+    local who = a ~= 0 and (a == C.body and 2 or a == C.body1 and 1)
+    local e = who and eyes.of(h:read_qword(CONTEXT))
+    if not e then return end
+    e.by = who
+    if eyes.hits[who] >= 25 then return end
+    eyes.hits[who] = eyes.hits[who] + 1
+    local d = i:call("get_DamageUserData")
+    local p = d and d:get_field("Parts")
+    log.info(string.format("player %d hits an enemy: %s, it does %d; %.1f m from player 2 and %.1f from player 1, camera 1 %s it and camera 2 %s", who, PARTS[p] or "part " .. tostring(p), what,
+        sqrt(e.d2), sqrt(e.d1), e.one and "sees" or "does not see", e.two and "does" or "does not"))
+end
+hook("EnemyHeadUpdater", "findDamageReaction", function(args)
+    local st = thread.get_hook_storage()
+    st.h = now() and sdk.to_managed_object(args[2]) or nil
+    st.i = st.h and sdk.to_managed_object(args[3])
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if st.h and st.i then try("hit of an enemy", eyes.hit, st.h, st.i, sdk.to_int64(ret) & 0xFFFFFFFF) end
+    return ret
+end)
+function eyes.report()
+    local n, one, two, mine = 0, 0, 0, 0
+    for _, e in pairs(eyes.known) do
+        if C.n - e.n <= 1 then n = n + 1 one = one + (e.one and 1 or 0) two = two + (e.two and 1 or 0) mine = mine + (e.mine and 1 or 0) end
+    end
+    return string.format("%d now, camera 1 sees %d, camera 2 %d, after player 2 %d; seen only by camera 2 %d times; told of player 2 %d, drawn better for camera 2 %d, moved for it %d, turns to attack put right %d",
+        n, one, two, mine, eyes.given, eyes.asked, eyes.detail, eyes.moved or 0, eyes.exact)
+end
+end)()
 
 ---------------------------------------------------------------- every frame
 local ready = 0
@@ -4908,7 +5550,7 @@ local HP, NO_DAMAGE, NO_DEATH = 0x14, 0x19, 0x1A        -- fields of chainsaw.Hi
 local LIFT, REACH = 2, 3                                -- seconds holding the button, metres
 local DEAD_HEAD = 0x20                                  -- PlayerBehaviorTreeAction_MFSM_Base.HeadUpdater
 local NORMAL = 1                                        -- PlayerDefine.DeadType.Normal
-local hurt = { hits = 0, falls = 0, blocked = 0, friendly = 0 }
+local hurt = { hits = 0, falls = 0, blocked = 0, friendly = 0, inside = {} }
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("onHitDamage"), function(args)
     local st = thread.get_hook_storage()
     st.who = nil
@@ -4926,11 +5568,13 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("onHi
     end
     local me = who == C.head and C.two or C.one
     me.by, me.by_n = o and tostring(o:call("get_Name")) or "nobody", C.n
-    st.who, hurt.inside = who, who
+    st.t = sdk.to_int64(args[1])
+    st.who, hurt.inside[st.t] = who, who        -- on this thread: both can be hit at once
     -- the game takes this protection off after every hit: with two hits in one frame the second one killed for real
     if me.hp and (me == C.two or me.mine) and not hurt.ending then me.hp:write_byte(NO_DEATH, 1) end
 end, function(ret)
-    if thread.get_hook_storage().who then hurt.inside = nil end
+    local st = thread.get_hook_storage()
+    if st.who then hurt.inside[st.t] = nil end
     return ret
 end)
 -- Two players are twice the shots: an option of the menu makes enemies take more of them. Only the health they lose is less:
@@ -4965,7 +5609,7 @@ end
 sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("requestDead"), function(args)
     if not C.head or hurt.ending then return end
     local who = sdk.to_int64(args[2])
-    local me = who == C.head and C.two or who == C.head1 and hurt.inside == who and C.one.mine and C.one
+    local me = who == C.head and C.two or who == C.head1 and hurt.inside[sdk.to_int64(args[1])] == who and C.one.mine and C.one
     if not me then return end
     me.fatal = sdk.to_int64(args[3]) & 0xFFFFFFFF
     return sdk.PreHookResult.SKIP_ORIGINAL
@@ -5119,18 +5763,37 @@ sdk.hook(ESCAPE:get_method("update"), function(args)
         if not g.freed then g.freed = true log.info("grab ended: " .. (me.down and "the player is down" or "it went too far")) end
     end
 end, nil)
-sdk.hook(ESCAPE:get_method("updateGUI"), function(args)        -- the game would show it to player 1
-    local a = sdk.to_managed_object(args[2])
-    local me = victim(a, ACTION.WHO)
-    if me ~= C.two then return end
-    me.prompt, me.effort = C.n, a:read_float(ACTION.COUNT) / max(1, a:read_dword(ACTION.TRIES))
-    return sdk.PreHookResult.SKIP_ORIGINAL
-end, nil)
-sdk.hook(sdk.find_type_definition("chainsaw.EnemyBehaviorTreeAction_MFSM_CheckEscapeGrapple"):get_method("openGUI"), function(args)
-    if victim(sdk.to_managed_object(args[2]), 0x48) ~= C.two then return end
-    C.two.prompt, C.two.effort = C.n, 0
-    return sdk.PreHookResult.SKIP_ORIGINAL
-end, nil)
+-- What is shown to who is held is asked for by each kind of enemy, and there is one for all, placed for the whole screen:
+-- player 1 would see it. For player 2 it is asked for later, with the second interface, in the same frames and with the same
+-- numbers. The one drawn here stays until that one has been seen working.
+local GRAB, GUIDE = 102, 20
+local function shown(class, name, at, kind, how)        -- at: where who is held is kept; how: asks for it, and tells how far it is
+    local d = sdk.find_type_definition("chainsaw." .. class)
+    local m = d and d:get_method(name)
+    if not m then return end
+    sdk.hook(m, function(args)
+        if C.twin.doing == sdk.to_int64(args[2]) then return end
+        local a = sdk.to_managed_object(args[2])
+        local who = a and a:read_qword(at) or 0
+        if who ~= 0 and C.past and who == C.past.head then return sdk.PreHookResult.SKIP_ORIGINAL end     -- also when it is leaving
+        if victim(a, at) ~= C.two then return end
+        C.two.prompt, C.two.prompts = C.n, kind
+        C.two.effort = try("break free", how, a, C.twin.usable(kind) and cam.on and not C.menu, args) or 0
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end, nil)
+end
+local function same(a, usable, args)
+    local far = a:call("getProgress()")
+    if usable then C.twin.later(a, "openGUI(chainsaw.ActionSignGuiPattern, System.Single)", sdk.to_int64(args[3]) & 0xFFFFFFFF, far) end
+    return far
+end
+shown("Ch1c0z0BehaviorTreeAction_CheckEscapeGrapple", "updateGUI", ACTION.WHO, GRAB, function(a, usable)
+    if usable then C.twin.later(a, "updateGUI()") end
+    return a:read_float(ACTION.COUNT) / max(1, a:read_dword(ACTION.TRIES))
+end)
+shown("EnemyBehaviorTreeAction_MFSM_CheckEscapeGrapple", "openGUI", 0x48, GRAB, same)
+shown("Ch4f9z0BehaviorTreeAction_CheckEscapeGrapple", "openGUI", 0x48, GUIDE, same)
+shown("Ch1d4z0BehaviorTreeAction_CheckEscapeGrapple", "openGUI", 0x80, GRAB, function(a, usable) if usable then C.twin.later(a, "openGUI()") end end)
 -- Seen on console: held by an enemy, player 2 and the enemy slid together across the map. The place where the grab
 -- began is kept, and both are taken back by the same distance.
 function hurt.pin(me, c)
@@ -5467,7 +6130,7 @@ local function health_bar()
     if not hurt.drawn then hurt.drawn = true log.info("health bar of player 2 on screen") end
     local k = C.two.down and 0 or hurt.part
     ring.draw(k, (C.two.flash or 0) > 0)
-    if C.two.prompt and C.n - C.two.prompt < 4 and not C.two.down then
+    if C.two.prompt and C.n - C.two.prompt < 4 and not C.two.down and not C.twin.on(C.two.prompts) then
         plate(1440, 579) cross(1440, 579)
         imgui.push_font_size(20)
         draw.text(C.tr("Break Free", "Soltarse"), 1462, 570, 0xFFFFFFFF)
@@ -6264,6 +6927,7 @@ around("chainsaw.ItemIconGuiBehavior", function(b, st)
 end, function(b, st)
     if st.t then st.t:call("set_Position", Vector3f.new(st.x, st.y, st.z)) st.t = nil end
 end)
+twin.in_view = {}                                  -- by thread: the panel of player 2 that is asking whether its enemy is in view
 -- What can be done to an enemy, over it. These two stand in the world and turn to the camera they know. The one of the kicks
 -- also counts its own time and asks its manager to close it, so it has to happen with the second table in place; the one
 -- with the knife is hidden when camera 1 does not have the enemy in view, which for player 2 is a question for camera 2.
@@ -6279,12 +6943,13 @@ for type, at in pairs({ ["chainsaw.StealthKillIconGuiBehavior"] = twin.KNIFE, ["
         end
         st.was = st.b.b:read_qword(at)
         if st.was ~= 0 then st.b.b:write_qword(at, addr(cam.go)) end
-        twin.asks_from, twin.asks_for = sdk.to_int64(args[1]), a
+        st.from = sdk.to_int64(args[1])
+        twin.in_view[st.from] = a
     end, function(ret)
         local st = thread.get_hook_storage()
         if st.b then
             if st.was ~= 0 then st.b.b:write_qword(at, st.was) end
-            st.b, twin.asks_from, twin.asks_for = nil, nil, nil
+            st.b, twin.in_view[st.from] = nil, nil
         end
         return ret
     end)
@@ -6292,7 +6957,7 @@ end
 sdk.hook(sdk.find_type_definition("chainsaw.MainCameraController"):get_method("isInside(via.vec3)"), function(args)
     local st = thread.get_hook_storage()
     st.p = nil
-    if not twin.asks_for or twin.asks_from ~= sdk.to_int64(args[1]) then return end
+    if not twin.in_view[sdk.to_int64(args[1])] then return end
     local v = sdk.to_valuetype(args[3], "via.vec3")
     st.p = v and { x = v:read_float(0), y = v:read_float(4), z = v:read_float(8) }
 end, function(ret)
@@ -6306,13 +6971,15 @@ around("chainsaw.ItemNoticeGuiBehavior", function(b, st)            -- its size 
     local by = sqrt((p.x - a.x) ^ 2 + (p.y - a.y) ^ 2 + (p.z - a.z) ^ 2) - sqrt((p.x - c.x) ^ 2 + (p.y - c.y) ^ 2 + (p.z - c.z) ^ 2)
     st.f, st.n = b.b:read_float(twin.FAR), b.b:read_float(twin.NEAR)
     b.b:write_float(twin.FAR, st.f + by) b.b:write_float(twin.NEAR, st.n + by)
-    twin.facing = addr(b.b:call("get_GameObject"))
 end, function(b, st)
-    twin.facing = nil
     b.b:write_float(twin.FAR, st.f) b.b:write_float(twin.NEAR, st.n)
 end)
+-- Which camera it turns to is a question for the panel itself. The game moves several of them at the same time, each one in a
+-- thread: with "the one that is being moved" written down in one place, one took it from another, and the light of player 2
+-- jumped at random between its own camera and the one of player 1.
 sdk.hook(sdk.find_type_definition("chainsaw.GuiUtil"):get_method("GuiLookAt"), function(args)
-    if twin.facing and sdk.to_int64(args[2]) == twin.facing and cam.go then args[3] = sdk.to_ptr(addr(cam.go)) end
+    local t = cam.on and cam.go and twin.list[64]
+    if t and t.bodies and t.bodies[sdk.to_int64(args[2])] then args[3] = sdk.to_ptr(addr(cam.go)) end
 end, nil)
 twin.OVER = { ["chainsaw.FloatIconGuiBehavior"] = true, ["chainsaw.ItemIconGuiBehavior"] = true }
 function twin.settle()                          -- once camera 2 is in its place for this frame, the icons go exactly over their things
@@ -7011,6 +7678,13 @@ if data and data.version == 2 and data.case then            -- all of it but how
 end
 if not data or data.version ~= model.VERSION then data = { version = model.VERSION, items = {} } end
 data.items = data.items or {}
+-- Some of it comes with the mod, from a console that had seen it: the case as it is when the game starts, and what one carries
+-- by then. So the one of player 2 is there from the first time. What player 1 shows when it opens its own goes before that.
+local given = __case and json.load_string(__case)
+__case = nil
+if not given or given.version ~= model.VERSION then given = { items = {} } end
+for id, l in pairs(given.items) do data.items[id] = data.items[id] or l end
+if given.case and (not data.case or data.given) then data.case, data.given = given.case, true end
 model.data = data
 do
     local t = json.load_file(model.TRY)
@@ -7030,7 +7704,7 @@ do
             say("closed while: " .. tostring(t.trying))
         end
     end
-    if data.case then say("known from before: " .. #data.case.pieces .. " pieces") end
+    if data.case then say((data.given and "known from the start: " or "known from before: ") .. #data.case.pieces .. " pieces") end
 end
 local function risky(what)                      -- true once it is safe to go on: the note is out of the console's memory
     if model.risk then return C.n >= model.risk end
@@ -7321,7 +7995,7 @@ local function watch(k)                         -- one step for each frame; true
             return
         end
         if #look.case.pieces == 0 then error("it has no models", 0) end
-        data.case = look.case
+        data.case, data.given = look.case, nil
         save()
         model.drop("a new look at it")
         say(string.format("done: %d pieces, %d lights, %d things", #data.case.pieces, #data.case.lights, model.learned or 0))
@@ -8000,8 +8674,13 @@ function model.coming(key)                      -- or on its way? Nothing else h
     return C.n - awaited[key] < 90
 end
 local function build(bag)
-    if not risky("build") then return end
     local n = data.case
+    if data.given and (bag.rows ~= n.rows or bag.cols ~= n.cols) then       -- it has been made bigger: the drawn one, until player 1 opens its own
+        say(string.format("the case of player 2 is %d x %d and the one that comes with the mod %d x %d", bag.cols, bag.rows, n.cols, n.rows))
+        data.case = nil
+        return
+    end
+    if not risky("build") then return end
     model.fit = fit(bag.rows, bag.cols)
     local root = { go = object("re4coop_case") }
     root.t = root.go:call("get_Transform")
@@ -8053,9 +8732,9 @@ local function park(r)                          -- out of sight, as it is
     model.state, r.on, r.ready, r.done = "ready", nil, C.n, nil
 end
 function model.settled() return model.state == "ready" and model.rig.done == true end       -- nothing left to do for it
--- What is known of the case goes in the report too, once in each session, for a later version to have it from the start. It is
--- long and says the same things again and again: what is already there is told as a ~, how far back it is and how long it goes
--- on, in digits of base 93, and numbers are as long as they have to be. tests/case_data.py reads it back.
+-- What this console knows of the case and did not come with the mod goes in the report, once in each session, for a later
+-- version to bring it. It is long and says the same things again and again: what is already there is told as a ~, how far back
+-- it is and how long it goes on, in digits of base 93, and numbers are as long as they have to be. tests/case_data.py reads it.
 local letter
 local LEAST, MOST, REACH = 8, 100, 93 ^ 3 // 1 | 0           -- letters that are worth it, the most at once and the furthest
 local function digits(n, many) local s = "" for _ = 1, many do s, n = string.char(33 + n % 93) .. s, n // 93 end return s end
@@ -8084,15 +8763,18 @@ end
 function model.tell()
     local l = letter
     if not l then
-        if model.sent or not data.case or model.dirty or C.n < 1200 then return end
-        model.sent, letter = true, { parts = {}, names = {}, n = 0, at = 1, from = 1, last = {}, out = {} }
-        for id in pairs(data.items) do letter.names[#letter.names + 1] = id end
-        table.sort(letter.names)
+        if model.sent or not data.case or model.dirty or C.n < 1200 or C.n % 30 ~= 0 then return end
+        local names, n = {}, given.case
+        for id in pairs(data.items) do if not given.items[id] then names[#names + 1] = id end end
+        local case = not data.given and not (n and n.rows == data.case.rows and n.cols == data.case.cols)
+        if #names == 0 and not case then return end
+        table.sort(names)
+        model.sent, letter = true, { parts = {}, names = names, case = case, n = 0, at = 1, from = 1, last = {}, out = {} }
         return
     end
     if not l.text then                          -- one thing in each frame
         local id = l.names[#l.parts]
-        l.parts[#l.parts + 1] = #l.parts == 0 and "{" .. written("version", data.version) .. "," .. written("case", data.case) .. "," .. json.dump_string("items") .. ":{" or id and (#l.parts > 1 and "," or "") .. written(id, data.items[id] or {}) or "}}"
+        l.parts[#l.parts + 1] = #l.parts == 0 and "{" .. written("version", data.version) .. "," .. (l.case and written("case", data.case) .. "," or "") .. json.dump_string("items") .. ":{" or id and (#l.parts > 1 and "," or "") .. written(id, data.items[id] or {}) or "}}"
         if not id and #l.parts > 1 then l.text, l.parts = table.concat(l.parts), nil end
         return
     end
@@ -8329,8 +9011,8 @@ function bag.open()
     if not bag.read() then return say("it cannot be read") end
     bag.on, bag.mute, bag.n = true, true, bag.n + 1
     C.model.asked_at = C.n
-    if not bag.told and not C.model.off and not C.model.data.case then      -- the drawn one is there until its models are known
-        bag.told = true
+    if not bag.explained and not C.model.off and not C.model.data.case then      -- the drawn one is there until its models are known
+        bag.explained = true
         C.board.say({ en = "As soon as player 1 opens their case, this one will look the same. Once is enough.", es = "Cuando el jugador 1 abra su maletín, este va a ser igual. Alcanza con una sola vez." }, 7, 2)
     end
     for _, k in ipairs({ "menu", "move", "plan", "recipes", "parts", "wheel", "look", "ask", "hint" }) do bag[k] = nil end
@@ -9731,8 +10413,7 @@ end
 function rate.report()
     local out = {}
     for i, k in ipairs({ rate[1], rate[2] }) do
-        if (k.t or 0) > 2 then out[#out + 1] = string.format("%s %.1f, in the worst second %.1f (%.0f s)", i == 2 and "with two players" or "with one player", k.n / k.t, k.worst or 0, k.t) end
-        rate[i] = {}
+        if (k.t or 0) > 2 then out[#out + 1] = string.format("%s %.1f, in the worst second %.1f (%.0f s)", i == 2 and "with two players" or "with one player", k.n / k.t, k.worst or 0, k.t) rate[i] = {} end
     end
     return #out > 0 and table.concat(out, "; ") or "not measured"
 end
@@ -9910,6 +10591,10 @@ function C.state()
     log.info("along the gun: " .. C.lens.report())
     log.info("lights of the players: " .. C.lamp.report())
     log.info(string.format("melee: offered to player 2 %d times, asked %d, behind a wall %d", melee.offers, melee.asks, melee.walls or 0))
+    log.info("enemies of player 2: " .. C.eyes.report())
+    local arms = cast.now and cast.fit.said()
+    if arms then log.info(string.format("hands of %s: %s", cast.now.name, arms)) end
+    if cast.hip.mesh then log.info(string.format("hook gun of %s: %s, %d changes, with weapon %s in the hands", cast.now and cast.now.name or "?", cast.hip.off and "out of sight" or "at the hip", cast.hip.changes, tostring(cast.hip.id))) end
     log.info(C.assist.report())
     log.info(string.format("camera 2: %.2f of the way back, stopped %d times, turned by itself %d times; interfaces followed %d, corrected %d times", C.free or 1, C.walls or 0, C.spin.n, #hud.order, hud.fixed or 0))
     log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s; %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
@@ -9918,6 +10603,7 @@ end
 re.on_pre_application_entry("UpdateBehavior", function()
     C.n = C.n + 1
     try("bones of the look", cast.fit.off)
+    try("enemies of player 2", C.eyes.settle)
     if not C.p2 then C.body, C.icon = nil, nil
     elseif C.n % 15 == 0 or not C.body then C.body = addr(try("body", function() return C.p2:call("get_BodyGameObject") end)) end
     if C.n % 15 == 0 then
@@ -9977,6 +10663,7 @@ end)
 re.on_pre_application_entry("BeginRendering", function() try("panels of the case", C.pane.mask.last) end)
 re.on_application_entry("LateUpdateBehavior", function()
     try("bones of the look", cast.fit.step)
+    try("hip of the look", cast.hip.step)
     if C.n % 2 == 0 and ready >= 16 then
         C.menu = try("menus", menu_open)
         if C.menu then C.ask = nil              -- it is already there
@@ -10023,8 +10710,8 @@ re.on_frame(function()
     if C.n % ((C.reports or 0) < 40 and 1800 or 9000) == 0 and C.n > 0 then
         local frames = C.n - (C.pulsed or 0)
         C.pulsed = C.n
-        local h, m, k, a, x, all, most = __stats()
-        log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB", C.n, a, x, h, m, k))
+        local h, m, k, a, x, all, most, threads, met = __stats()
+        log.info(string.format("pulse: frame %d, co-op %.2f ms (max %.1f), hooks %d, waits %d, memory %d KB; run by %d threads of the game, two at the same moment %d times", C.n, a, x, h, m, k, threads or 0, met or 0))
         local l, out = {}, { {}, {} }
         for name, t in pairs(C.time) do l[#l + 1] = { t[1] * 1000 / frames, t[2] * 1000, name } end      -- some steps are part of others
         for by = 1, 2 do

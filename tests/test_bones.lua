@@ -9,7 +9,7 @@ O.__index = O
 local function obj(type, does) at = at + 0x1000 local o = setmetatable({ a = at, m = {}, type = type, does = does or {} }, O) mem[at] = o return o end
 function O:read_qword(i) return self.m[i] or 0 end
 O.read_dword = O.read_qword
-function O:read_float(i) assert(not self.gone, "it is not there any more") return self.m[i] or 0 end
+function O:read_float(i) assert(not self.gone and not (self.blind and i >= 0x30), "it is not there any more") return self.m[i] or 0 end
 function O:write_float(i, v) assert(type(v) == "number" and v == v) self.m[i] = string.unpack("f", string.pack("f", v)) self.writes = (self.writes or 0) + 1 end
 function O:add_ref() self.held = true return self end
 function O:get_field(n) return self.f[n] end
@@ -34,6 +34,7 @@ local function skeleton(bones, up)
         local j = obj("via.Joint")
         j.name, j.base, j.turn, j.tf = b[1], b[3], b[4] or NONE, tf
         for k = 1, 3 do j:write_float(0x1C + k * 4, b[3][k]) end
+        for k = 1, 4 do j:write_float(0x2C + k * 4, j.turn[k]) end
         for _, o in ipairs(joints) do if o.name == b[2] then j.up = o end end
         j.does = { get_Name = b[1], get_NameHash = hash(b[1]), get_Parent = function() return j.up end, get_Owner = tf, get_BaseLocalPosition = { x = b[3][1], y = b[3][2], z = b[3][3] },
             get_BaseLocalRotation = { x = j.turn[1], y = j.turn[2], z = j.turn[3], w = j.turn[4] }, get_ConstraintJoint = function() return j.same end,
@@ -45,12 +46,12 @@ local function skeleton(bones, up)
     array.m[0x1C], tf.m[0xD0], tf.joints = #bones, array.a, joints
     return tf
 end
-local function stand(j)                         -- where it is in the world, with the turns it was drawn with and the places it has now
-    local p = { j.m[0x20], j.m[0x24], j.m[0x28] }
-    if not j.up then return p, j.turn end
+local function stand(j)                         -- where it is in the world, with the turns and the places it has now
+    local p, r = { j.m[0x20], j.m[0x24], j.m[0x28] }, { j.m[0x30], j.m[0x34], j.m[0x38], j.m[0x3C] }
+    if not j.up then return p, r end
     local a, q = stand(j.up)
     local v = spin(q, p)
-    return { a[1] + v[1], a[2] + v[2], a[3] + v[3] }, mul(q, j.turn)
+    return { a[1] + v[1], a[2] + v[2], a[3] + v[3] }, mul(q, r)
 end
 local function drawn(j) local p = {} local t = j while t do p[#p + 1] = t t = t.up end          -- the same with the places it was drawn with
     local a, q = { 0, 0, 0 }, NONE for i = #p, 1, -1 do local v = spin(q, p[i].base) a = { a[1] + v[1], a[2] + v[2], a[3] + v[3] } q = mul(q, p[i].turn) end return a end
@@ -67,6 +68,7 @@ end
 local C = { n = 100 }
 local cast = { at = function(o, i) local p = o and o:read_qword(i) or 0 return p ~= 0 and mem[p] or nil end }
 local env = setmetatable({ C = C, cast = cast, min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, log = { info = function(s) logs[#logs + 1] = s end }, addr = function(o) return o and o.a or 0 end,
+    try = function(n, f, ...) local ok, a, b = pcall(f, ...) if ok then return a, b end logs[#logs + 1] = "ERROR " .. n .. ": " .. tostring(a) end,
     hold = function(o) return o and o:add_ref() end, Vector3f = { new = function(x, y, z) return { x = x, y = y, z = z } end } }, { __index = _G })
 assert(load(part("cast.fit = {", "function cast.watch()"), "bones", "t", env))()
 local fit = cast.fit
@@ -141,4 +143,100 @@ check(fit.now == nil and fit.want == nil and #logs == 1 and logs[1]:find(" 0 to 
 ---- they come later
 logs = {} C.p2 = join(obj("context"), body, nil) fit.start("Ada") check(fit.now == nil and fit.want == "Ada", "while there is nothing to look at it waits") C.p2.does.get_CostumeMeshList = meshes(piece("body", look))
 fit.step() check(#logs == 1, "without asking all the time") C.n = C.n + 121 fit.step() check(fit.now ~= nil and #logs == 3, "and finds them later")
+fit.off() fit.stop()
+---- with a weapon in the hands: the lengths in the report of a console
+local WIDE = turn(0, 0, 1, 90)
+local function armed(shoulder, arm, fore, hand, palm, neck)
+    local t = { { "root", nil, { 0, 0, 0 } }, { "Hip", "root", { 0, 1.0, 0 } }, { "Spine_0", "Hip", { 0, 0.05, 0 } }, { "Spine_1", "Spine_0", { 0, 0.14, 0 } }, { "Spine_2", "Spine_1", { 0, 0.14, 0 } },
+        { "Neck_0", "Spine_2", { 0, neck, 0 } }, { "Head", "Neck_0", { 0, 0.1, 0 } } }
+    for _, k in ipairs({ { "L", 1 }, { "R", -1 } }) do                      -- arms along their own y, open to the sides
+        local n, d = k[1], k[2]
+        for _, b in ipairs({ { "_Shoulder", "Spine_2", { 0.02 * d, shoulder, 0.01 }, turn(0, 0, 1, -90 * d) }, { "_UpperArm", "_Shoulder", { 0, arm, 0 } }, { "_Forearm", "_UpperArm", { 0, fore, 0 }, turn(1, 0, 0, 6) },
+            { "_Hand", "_Forearm", { 0, hand, 0 } }, { "_Wep", "_Hand", { 0, palm, 0 } }, { "_IndexF1", "_Hand", { 0.02, 0.09, 0 } } }) do
+            t[#t + 1] = { n .. b[1], b[2] == "Spine_2" and b[2] or n .. b[2], b[3], b[4] }
+        end
+    end
+    return t
+end
+local LEON, HERS = { 0.153, 0.150, 0.29, 0.264, 0, 0.2 }, { 0.139, 0.109, 0.28, 0.221, 0.085, 0.17 }
+local gunner = skeleton(armed(table.unpack(LEON))) local ada = skeleton(armed(table.unpack(HERS)), gunner)
+C.p1, C.p2 = join(obj("context"), skeleton(armed(table.unpack(LEON))), nil), join(obj("context"), gunner, meshes(piece("body of Ada", ada)))
+local function tell(j, q) local l = math.sqrt(q[1] ^ 2 + q[2] ^ 2 + q[3] ^ 2 + q[4] ^ 2) for k = 1, 4 do j:write_float(0x2C + k * 4, q[k] / l) end end
+local function arc(a, b)                        -- turning until one direction is the other
+    local la, lb = math.sqrt(a[1] ^ 2 + a[2] ^ 2 + a[3] ^ 2), math.sqrt(b[1] ^ 2 + b[2] ^ 2 + b[3] ^ 2)
+    local c = { a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1] }
+    local l = math.sqrt(c[1] ^ 2 + c[2] ^ 2 + c[3] ^ 2)
+    if l < 1e-9 then return NONE end
+    return turn(c[1] / l, c[2] / l, c[3] / l, math.deg(math.atan(l, a[1] * b[1] + a[2] * b[2] + a[3] * b[3])))
+end
+local function reach(side, to)                  -- the motion: its hand goes there, from the chest
+    local hand = bone(gunner, side .. "_Hand")
+    tell(bone(gunner, side .. "_Forearm"), mul(turn(1, 0, 0, 40), turn(0, 0, 1, side == "L" and 30 or -30)))
+    for _ = 1, 300 do
+        for _, n in ipairs({ "_Forearm", "_UpperArm" }) do
+            local j = bone(gunner, side .. n)
+            local h, a, q = stand(hand), stand(j)
+            local _, up = stand(j.up)
+            local w = mul(arc({ h[1] - a[1], h[2] - a[2], h[3] - a[3] }, { to[1] - a[1], to[2] - a[2], to[3] - a[3] }), q)
+            tell(j, mul({ -up[1], -up[2], -up[3], up[4] }, w))
+        end
+    end
+    return stand(hand)
+end
+local function away(a, b) return math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2 + (a[3] - b[3]) ^ 2) end
+local function gap(tf) local l, q = stand(bone(tf, "L_Hand")) local r, p = stand(bone(tf, "R_Hand")) return { l[1] - r[1], l[2] - r[2], l[3] - r[3] }, mul({ -p[1], -p[2], -p[3], p[4] }, q) end
+local function wrist(n, x, y, z, deg) local j = bone(gunner, n) tell(j, turn(x, y, z, deg)) end
+local function grip(n) return bone(gunner, n .. "_Wep") end
+local function palm(n, x, y, z) local j = grip(n) j:write_float(0x20, x) j:write_float(0x24, y) j:write_float(0x28, z) end
+local function all() local t = {} for i, j in ipairs(gunner.joints) do for k = 0x20, 0x3C, 4 do t[#t + 1] = j.m[k] end end return t end
+local function equal(a, b) for i = 1, #a do if math.abs(a[i] - b[i]) > 1e-6 then return false end end return true end
+logs, fit.times = {}, 0
+palm("R", 0.004, 0.085, 0.01) palm("L", 0.004, 0.085, -0.01)               -- where the motions of player 1 put a weapon
+fit.start("Ada")
+check(logs[2]:find("L_Hand 26.4 to 22.1", 1, true) and logs[2]:find("its left hand goes with the right one", 1, true), "her arms are known: " .. logs[2])
+check(not logs[2]:find("_Wep", 1, true), "the bones that hold a weapon are nobody's own: the motion says where they go")
+for _, p in ipairs({ { "a pistol", { -0.03, 1.55, 0.42 }, { 0.07, -0.03, 0.01 } }, { "a shotgun", { -0.1, 1.42, 0.2 }, { 0.1, 0, 0.3 }, true }, { "close to the chest", { -0.08, 1.45, 0.24 }, { 0.09, 0.05, 0.05 } }, { "a long rifle", { -0.1, 1.44, 0.24 }, { 0.1, 0, 0.285 }, true } }) do
+    local to = p[2]
+    local r = reach("R", to) local l = reach("L", { to[1] + p[3][1], to[2] + p[3][2], to[3] + p[3][3] })
+    wrist("R_Hand", 0, 1, 0, 25) wrist("L_Hand", 1, 0, 0, -30)
+    check(away(r, to) < 0.002 and away(l, { to[1] + p[3][1], to[2] + p[3][2], to[3] + p[3][3] }) < 0.002, string.format("%s: the hands of player 1 are there (%.3f)", p[1], away(r, to)))
+    local want, turned = gap(gunner) local before = all()
+    fit.step()
+    local got, now = gap(gunner)
+    check(away(got, want) < 0.0015, string.format("%s: the left hand holds it where the motion says, %.1f mm away", p[1], 1000 * away(got, want)))
+    check(math.abs(math.abs(turned[1] * now[1] + turned[2] * now[2] + turned[3] * now[3] + turned[4] * now[4]) - 1) < 1e-5, p[1] .. ": and turned like that")
+    local hand, wq = stand(bone(gunner, "R_Hand")) local wep = stand(grip("R"))
+    local v = spin({ -wq[1], -wq[2], -wq[3], wq[4] }, { wep[1] - hand[1], wep[2] - hand[2], wep[3] - hand[3] })
+    check(same(v, { 0.004, 0.085, 0.01 }), string.format("%s: the weapon is in the palm, %.1f cm from the wrist", p[1], 100 * away(wep, hand)))
+    for _, x in ipairs({ { "L_UpperArm", "L_Forearm", 0.28 }, { "L_Forearm", "L_Hand", 0.221 }, { "R_Forearm", "R_Hand", 0.221 }, { "Spine_2", "L_Shoulder", away({ 0.02, 0.139, 0.01 }, { 0, 0, 0 }) } }) do
+        if math.abs(away(stand(bone(gunner, x[1])), stand(bone(gunner, x[2]))) - x[3]) > 1e-5 then check(false, x[2] .. " has another length") end
+    end
+    check(true, p[1] .. ": each arm with its own length")
+    local pulled = fit.now.pulled
+    check(p[4] and pulled > 0.003 and pulled < 0.06 or not p[4] and pulled == 0, string.format("%s: %.1f cm closer to the body, so that her arm reaches", p[1], pulled * 100))
+    fit.off() check(equal(all(), before), p[1] .. ": and all goes back as the game left it")
+end
+---- hands that have nothing to do with each other
+wrist("L_Shoulder", 0, 0, 1, -90) wrist("R_Shoulder", 0, 0, 1, 90) for _, n in ipairs({ "L_UpperArm", "R_UpperArm", "L_Forearm", "R_Forearm" }) do wrist(n, 1, 0, 0, 5) end
+local turns = {} for _, n in ipairs({ "L_UpperArm", "L_Forearm", "L_Hand" }) do turns[n] = bone(gunner, n).m[0x30] end
+fit.step() for n, v in pairs(turns) do if bone(gunner, n).m[0x30] ~= v then check(false, n .. " was turned with the arms open") end end check(fit.now.moved == 0 and fit.now.apart > 0.85, "with the arms open each one goes its own way") fit.off()
+---- between one thing and the other, never a jump
+local last, most, first, before = nil, 0, nil, nil
+for k = 0, 120 do
+    local to = { -0.05 - k * 0.004, 1.4, 0.35 - k * 0.001 }
+    reach("R", to) reach("L", { 0.1 + k * 0.002, 1.35, 0.35 })
+    fit.step()
+    local now = stand(bone(gunner, "L_Hand"))
+    if last then most = math.max(most, away(now, last)) end
+    last, first = now, first or fit.now.moved
+    fit.off()
+end
+check(most < 0.006 and first > 0.012 and fit.now.moved < 0.001, string.format("opening the arms it lets go little by little: at most %.1f mm in a frame, from %.1f mm to %.1f", 1000 * most, 1000 * first, 1000 * fit.now.moved))
+---- an arm that would not reach, a straight one, and an error
+reach("R", { -0.5, 1.5, 0.3 }) reach("L", { -0.02, 1.5, 0.45 }) fit.step() check(fit.now ~= nil and fit.now.arms ~= nil, "a place too far away is only pointed at") fit.off()
+reach("R", { -0.03, 1.55, 0.42 }) reach("L", { 0.04, 1.52, 0.43 }) before = all()
+bone(gunner, "L_Hand").blind = true logs = {} fit.step() fit.off() bone(gunner, "L_Hand").blind = nil
+check(#logs == 1 and logs[1]:find("ERROR arms of the look", 1, true) and fit.now ~= nil and fit.now.arms == nil and equal(all(), before), "an error with the arms takes only that away: " .. tostring(logs[1]))
+fit.step() check(math.abs(away(stand(bone(gunner, "L_Forearm")), stand(bone(gunner, "L_Hand"))) - 0.221) < 1e-5 and #logs == 1, "and her bones go on") fit.off() check(equal(all(), before), "as before")
+fit.stop()
 print("RESULT: each look has its own bones, and the game never sees them")

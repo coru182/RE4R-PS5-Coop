@@ -1,59 +1,97 @@
-build 10, commit bdd21cf
-19	info @Co-op #.# alpha is ready. Load your game. Player # joins with its touchpad held and Options.
+build 14, commit 317262a
+20	info @Co-op #.# alpha is ready. Load your game. Player # joins with its touchpad held and Options.
 1	info @Co-op #.# alpha with test weapons is ready. Load your game. Player # joins with its touchpad held and Options.
 1	info D-pad of player #, direction #: allowed false, case of its own, weapon item #
-19	info P# # # #; P# chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #; list #, swapped #; moves #, looks #, came
-2	info P# # # #; P# gone; list #, swapped #; moves #, looks #, camera kept #, early looks #; commands #; stick # #, device # #; 
-18	info [draw] could not create via.gui.Rect
-18	info [draw] layer ready: base layer #, # elements hidden, output #
-19	info [draw] layer ready: base plñ😀#, # elements hidden, output #
-18	info [draw] output #: # via.gui.Circle visible
-19	info [draw] output #: # via.gui.Rect visible
-19	info [draw] output #: # via.gui.Text visible
-19	info [draw] output #: segment #
+20	info P# # # #; P# chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #; list #, swapped #; moves #, looks #, came
+4	info P# # # #; P# gone; list #, swapped #; moves #, looks #, camera kept #, early looks #; commands #; stick # #, device # #; 
+19	info [draw] could not create via.gui.Rect
+19	info [draw] layer ready: base layer #, # elements hidden, output #
+20	info [draw] layer ready: base plñ😀#, # elements hidden, output #
+19	info [draw] output #: # via.gui.Circle visible
+20	info [draw] output #: # via.gui.Rect visible
+20	info [draw] output #: # via.gui.Text visible
+20	info [draw] output #: segment #
 1	info a part of a gun changed: its owner has no camera of the game and gets an empty one for that
 2	info a part of a gun of player # changed, but the game has no camera to copy: left out
-18	info ammunition of player #: # / #
+20	info aim assist of player #: # times, the one of player # is #
+20	info along the gun: # times, now nil; shots through the glass #; left to player # #; its effect kept #; the stick at #
+19	info ammunition of player #: # / #
 1	info an animation for two ended after the other character was gone: nothing to put back
 3	info bones of Ada: there are none to look at
 1	info both players are down: the game ends
-20	info build #
-19	info camera # and the weapons: shots #, kicks #, shakes # (# of movements, # of the world), up to # cm and # degrees, # left out
+21	info build #
+20	info camera # and the weapons: shots #, kicks #, shakes # (# of movements, # of the world), up to # cm and # degrees, # left out
 1	info camera # has: chainsaw.FloatIconGuiBehavior
-16	info camera # has: via.render.LDRPostProcess
+17	info camera # has: via.render.LDRPostProcess
 1	info camera # has: via.render.VolumetricFogControl
-18	info camera # like the one of the game: its place
-17	info camera # like the one of the game: its place while aiming
-19	info camera # like the one of the game: lent # times, left there #; situations ; without numbers #; range # down and # up
+19	info camera # like the one of the game: its place
+18	info camera # like the one of the game: its place while aiming
+20	info camera # like the one of the game: lent # times, left there #; situations ; without numbers #; range # down and # up
 1	info camera # like the one of the game: lent to its arms and head
-18	info camera # like the one of the game: ten seconds without trouble
-19	info camera #: # of the way back, stopped # times; interfaces followed #, corrected # times
-18	info camera #: # settings, # failed
-16	info camera #: LDRPostProcess, # settings, # failed
+19	info camera # like the one of the game: ten seconds without trouble
+1	info camera # turns by itself: a quick turn while running, # degrees in # s
+20	info camera #: # of the way back, stopped # times, turned by itself # times; interfaces followed #, corrected # times
+19	info camera #: # settings, # failed
+17	info camera #: LDRPostProcess, # settings, # failed
 1	info camera #: VolumetricFogControl, # settings, # failed
-18	info camera #: at # # #, rotation # # # #, fov #, near #, far #, aspect #, type #/#
-16	info camera #: color correction, # settings, # failed
-18	info camera #: output #, region # # # #, quality #, scale #, interleave false, own layer false, clipping false, manual aspect false, cutscene false
-18	info camera #: walls on layer #, mask #
-19	info camera type: #
-15	info case measured with fov #, screen # wide, corrected # times
-3	info case of player # as it was: # taken out, # put in, # without room
+19	info camera #: at # # #, rotation # # # #, fov #, near #, far #, aspect #, type #/#
+17	info camera #: color correction, # settings, # failed
+19	info camera #: output #, region # # # #, quality #, scale #, interleave false, own layer false, clipping false, manual aspect false, cutscene false
+19	info camera #: walls on layer #, mask #
+20	info camera type: #
+1	info case as known #: !(H#~!J#}~!#n"~&o#}~!$R"~!J#}~!J#,#~"*sD~!+L}~!+L}~&z>#~!+L},~"h^#~%)=}~!J#}~!J#}~!J#}~!J#}~!J#}~!J#"-~!>e"~%)=}":[~$]ZK~!#e!~$gxH~!+#!~$g
+1	info case as known #: !+###~"r"J~!?d!#~"r"#~"qC#~"*$/#~"*%}~!+>}~!+>}~!+>}~!+>}~!+>q#,#,#~!#)/~!+;!~"r!H~!+=!-~"r!J~!+:!~"r!H~!+#!~"r!K~!+#!#~"r!#~!+#~"*'/#~"*(
+1	info case as known #: !+G}rty#~&=#}~!QT"#~&=#}~!+#!~(OR}~!#A"~$>Q}~$>Q}p":[~'Ym"#,#~"*_;~$]eF~!#[!~'ejH~!+#!~$]eK~!#Y!#~'ejD~!#U!~$]e#~!+#~##a/#~%H%}~!#V}~!#V}~
+1	info case as known #: #$#":#~!!E&~!!F,#":#~!!F&#~!!k+#":#~!!F&#":tru~!"#%#":#~!!E&#~!!j+#":#~!!F&#~!!F*#":#~!!D%#":#~!#S&#~!"B)#":#~!!W'~!#.+#":#~!!|&#~!"B+#":#
+1	info case as known #: #,#,#~!#C##,#,#~!+q/~!#F!#,#,#~!Sx;#,#,#~!^k#~!#D!#,#,#~!#A##,#,#~!#C#~!+-.#~!+-}~!+-}~!+-}~!+-}~!?S}~!?Sm#,#,#~!S=#~!?S!#,#,#~!Ic#,#,#~!?
+1	info case as known #: #,#,#~!#[/~!+###,#,#~!"q/~!+#$#,#,#~!?[#~")p/#~")q}~!+#}~!+#}~!#|!~")q}~"BE"#~!#Q+#~">;}~")qM#,#,#~!H!/~!+#!~!}A"#,#~!I#/~!+#!#,#,#~!+#,#,
+1	info case as known #: #,#~)XH#~!sJ$~$]bH~!#c!~!?v"~*d@?~!+;!-~!KJ"-~*d@@~!#b!~!L_"~*d@?~!#_!~$]b#~!#\#~#*=/#~##Z}~!#<!~!#\}~!*|#~!#\}~!#A!~!#\}~!#A#~!#\}~!#\,~&
+1	info case as known #: #R}~!#RO#~"*WG~#{g}~!TK(~#{g}u~!+F}~"^;#~!+F}~!J&}~!J&}~$gJ$#~$f)}~!`m"#~!+F}~!+FH~!J&?~#{g}~!s#(~#{g}~!?j"~#{g}~!#T&~"ra/~"r`}~!#T}~!#T}~
+1	info case as known #: #}~!#>#~!s#}.#,#,#~&mw#~!#X#~$h"E~!#X$~'Q)H~!#V#~$]eE~!#U$#~'Q)E~!#Q#~'Q)#~!#R#~##^/#~%Gx}~!#R}~"}#}~!?C!~!#_+~!J*}~!*X#~!#R}~!#R,#~"*cH~!
+1	info case as known #: %#b*~*y,H~!+G}~!Wi'~!+G}~!(+!~!#_}~!"#!~!J#}~!):#~!#_}~!#_}~!#_}~!#_I-~)c#"#,#~)do#~$]iF~!#\!~(GeJ~!+#!~$]iH~!#Y!~$h'K~!+#!~$h'#~!#T#~#*=/
+1	info case as known #: %>%}~!sK&-~""."~'#&@~!+G}~'H}(~!+G}~!(+!~'Eq}~!"#!~%)?}~!+Z#~$]#}~"#p!#~'%Z*~$gB}~$gB}~"GC'~'P/!~">E"#,#~$#/#~'N##~'#$G~"+*##~'#$E~!+#!~$g
+1	info case as known #: +.##,#,#~!Kb/~!#@!#,#,#~!JE#~!Ii"#,#,#~!+#.~!Id#~!+#}~!+#}~!+#}o~!#=}~!Id}~!+#l#,#,#~!?P:#,#,#~!#?#,#,#~!*U/~!+/!#,#,#~!?T:#,#,#~!#R#~!+#!
+1	info case as known #: +>}":[~)di"#~(Q,>~!+>}~"*a#~$h##~!+>}~"S\}~![O&~"S\}~!*d"~"S\}~!-'"~"S\}~"S\}~!|$!#,#,#~!#T#~#fz"~(Q#?~!#Q!~(Q#N~!+:!~$]_H~!#U!-~(Q#M~!#[!
+1	info case as known #: ,#,#~!#D##,#,#~!#J#~")x/#~")y}~!+;}~!+;}~!+;}~!+;}~!+;p#,#,#~!(j/~!+;$#,#,#~!T#:#,#,#~!,O/~!+#$#,#,#~!tD#~!+###,#,#~!Ik:#,#,#~!^#~"){/#~")
+1	info case as known #: ,#,#~#r@#-~'<?!~$h$A~!#Y#~$h$E~!+#$~$]fH~!#W#~$h$E~!#V$~$]f#~!#R#~##^/#~##^}~!#R}~$)p}~!*f!~!`c+~!J*}~!-;#~!J*}~!J*%}}
+1	info case as known #: .#,#,#~!+l/~!+#!#,#,#~!+#~!+#~!+#}roperty#~!)$+#~!+#}~!-Q!~!+#}roperty#~!)o+#~!+#}perty~!"@+~!+#}#,#,#~!*W/~!+#$#,#,#~!)|.~!+###,#,#~!*!/~
+1	info case as known #: .#~!-]/~!#G$#,#,#~!?Z#~!+#~!+#}~!+#}~!+#}~!+#}~!+#}~!+#m#,#,#~!*Z/~!+#!#,#,#~!+##,#,#~!Sv:#,#,#~!*U/~!+#!#,#,#~!![/~!+#!#,#,#~!Sx#~!+/.#~!
+1	info case as known #: /#~##]}~!)I!~!J#}~!)I#~!#M}~!#A!~!#M}~!#A#~!#M}~!#M+#~&R!H#,~!+@}~!,T!~+#eF~!+@}~!#N#~!+@}~$vT$~!#Q}~!(##~)'.}~!*T"~"?D}~!AC"~"*s}~"*s}~!Q
+1	info case as known #: ?}~!}X}~!}XH~!Iu?~#\a}\~!#P&~#\a}~$#!~!?c!#.~#\a}~$#]&~"Sg/~"Sf}~!#U}~!+#}~!+#}~!+#}~!+#H~!#U!#~"*dD~!+E}~!+E}~"gh/~!+E}~$=$#~!+E}~!J,}rty
+1	info case as known #: S/~!?S!#,#,#~!#C#,#,#~!,z/~!+#$#,#,#~!rP#,#,#~!#>#~!+#~!+#}~!+#}~!+#}~!+#}~!+#}~!+#m~!>w"#,#~!=_/~!+-!-~!@###,#~!!]/~!+#!#,#,#~!Sx;#,#,#~!
+1	info case as known #: XG~!#Y#~$]g#~!+#~#*#/#~##M}~!#!~!#Y}~!##~!#Y}~!#A!~!#Y}~!#A#~!#Y}~!#Y,~&QlH#,~!+?}":[-~((e"~(evA~!+?}~!J#-~$h(#~!+?}~!#O}~!#O}~!#O}~"-B&~$
+1	info case as known #: ]]H~!#J#~'<@F~!+#$~$]]#~!#M#~%=Y/#~&QJ}~!*|"~!#M}~!(o"~!J#}~!#A!~"hU}~!*)#~!#M}~!#M,#~"*sF#,~!+@}p":[~'F_H~!+@}~%HR&~!+@}~!($!~!#Q}~!"#!~!
+1	info case as known #: y#~!-E+~!#H}~!#S#~!#H}ty~!#HH#,#,#~!#J#,#,#~!)B/~!+#!#,#,#~!*Y/~!+#!#,#,#~!#D##,#,#~!+j.~!+#!#,#,#~!+#~!+-.#~!+-}~!+-}~!+-}~!+-}~!?T}ty#~!
+1	info case as known #: {"version":#,"case":{"pieces":[{"joints":[{"n":"joint \u#e#","p":[#,#,#]},~!!V+#","p":[#,#,#~!!^.#~!"###,#,#~!![.#~!";$#,#,#~!!^.#~!";%#,#
+1	info case as known #: {~$g*}~!S"!~!hm#~$g*}~!^^)~$g*}~&E}&#~#)z/~$g*}~!#:"~!J)}~!(E#~!J)}~!J)}~#_P+~!J)}~!J),#~"*eG~$qR}~!?x&~$qR}~!,`!~!?|!~$qR}~&PH(~!+I}~!J#}
+1	info case as known #: }~!#[#~&Zc"#,#~'p%;#~$]bG~!#Z!~(<NH~!+#!~(<NK~!#X!~(<NH~!#U!~$h$#~!#V#~##B/#~##B}~!'M!~!#V}~!##~!#V}~!#A!~!#V}~!#A#~!#V}~!#V,~&QcG#,~!+@}p
+1	info case as known #: ~!+F}~!+F}~"{I!~"h?}~!+##~"Sb}~!+#!~"*]}~!#A"~!?w}~!?wI~"*]C~$RK}~!hs%~$RK}~"Se#~$RK}~!+#&~#)}/~$RK}~!(&"~##;}~!H##~$q"}~!uU!~%eO}~!#A#~$\
+1	info case as known #: ~!T#(~$#C}~!?d%~$#C}~"\#'#~"#q}~!R%"~!#V}~!#V}~!#V}~!#VP#~"*[G#,~$=i}~!h{!~$=i}\~!+G}~%F_#~!+G}~!+G}pe~!#_}~!#_}~!#_}~!.O"~##>}#,~$=i}:[#.
+1	info case as known #: ~!{A!~!|e}~!p.##~"'h+~!|e}r~!|e}~"-#(~")u}~"#~!SB"#,#~!Re/~!+#$#,#,#~!![/~!+###,#,#~!"#~!^.$#,#,#~!}:/~!#E!#,#,#~!,G/~!+#$#,#,#~!Sx#~")p#~
+1	info case as known #: ~"HL}r~!#Im-~"#J"#,#~!S|:#,#,#~!S|;#,#~!"#!#~!,E/~!#G!#,#,#~!!X/~!+#$#,#,#~!"n/~!+###,#,#~!#A#~")t/#~")u}~!+#}~!+#}~!+#}~!+#}~!+#n#,#,#~!=
+1	info case as known #: ~"h<##~((#!~'zG?~!+>}~({Y%~!+>}~!*B!~"*_}~!"#!~"*_}~!#j#~"*_}~!+c!~"SZ}~!$P!~'oV}n~)%h;~!\g!#,#~($Y#~!s)##~$]cE~!#Q!-~%I<#~'zNB~!+#!~'zNH~
+1	info case as known #: ~##C}~##n&~##{,~##C}"~!,."#~##C}operty~##C}~",###~##C}perty~#)#}~##C}#e~!#i!~!?CH~!+#!~!?CK~!+#!~!?C#~!+#-~##C}~#=S}operty~##C}~!)[$~#=S}~
+1	info case as known #: ~#_])~!J#!#.~!+F}~!+F}~!?{}~#^N'~"SY}~!,D!~#Q!+~!+F}~!+Fm~#\P?~#H)}#~!J-$~#H)}#e~!#U!-~#H)}s~#f\$~"?#/~"?#}~!#j!~"]e}~!#>$~"G#+~!+-}~!+-}~
+1	info case as known #: ~('pG~!#R#~$]k#~!#S#~#*(/#~&pG}~$Hx!~!\J+~!?k}~!(J#~!?k}~!?k}~"IL}~"IL#],"#~&Q\H~!+;}~"*a$~(#-G~!+;}~)Gc$~!+;}~)DT}~!#l'#"~)DT}~!*-!~'("}~
+1	info case as known: that is all, # lines for # letters
+16	info case measured with fov #, screen # wide, corrected # times
+4	info case of player # as it was: # taken out, # put in, # without room
 1	info case of player #: closed, by its player
 1	info case of player #: closed, not the moment
 1	info case of player #: item # (Ammunition), kind #, # x # at # #, turned false, #
 1	info case of player #: no getNameMsgID for item #: empty
 1	info case of player #: open, # x #, # things
-19	info case of player #: opened # times, # things, moved #, without picture #
-18	info chainsaw.FloatIconGuiBehavior: panel nil at # #, scaled true
-16	info color: on false, tables  |  | , blend #, #
-19	info context: chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
-19	info controller # given to user #: true
-19	info controller of player #: vibrations given #; kept from controller #: # and # + # recordings, speaker # times; in its own speaker #; the game: # vibrations, 
-18	info controllers, one by one: # is a DualSense of user #, player #; # is a DualSense of user #, player #
+20	info case of player #: opened # times, # things, moved #, without picture #
+19	info chainsaw.FloatIconGuiBehavior: panel nil at # #, scaled true
+17	info color: on false, tables  |  | , blend #, #
+20	info context: chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
+20	info controller # given to user #: true
+20	info controller of player #: vibrations given #; kept from controller #: # and # + # recordings, speaker # times; in its own speaker #; the game: # vibrations, 
+19	info controllers, one by one: # is a DualSense of user #, player #; # is a DualSense of user #, player #
 1	info controllers, one by one: # is a DualSense of user #, player #; # is a PS VR# Sense of user #, not for playing; # is a DualSense of user #, player #
 1	info controllers: connected #, #, #; user # has # (# devices), user # has # (# devices)
-18	info controllers: connected #, #; user # has # (# devices), user # has # (# devices)
-18	info controllers: connected #, #; user # has # (# devices), user # has nil (# devices)
+19	info controllers: connected #, #; user # has # (# devices), user # has # (# devices)
+19	info controllers: connected #, #; user # has # (# devices), user # has nil (# devices)
 3	info costume of Ada: kind #, number #, # files, found: 
 3	info costume of Ashley: none here
 3	info costume of Luis: none here
@@ -62,97 +100,114 @@ build 10, commit bdd21cf
 1	info deadly grapple of the chainsaw on player # left out
 1	info death of a hit held back: player #, by nobody
 17	info door icon of player # at # #, # m away
-19	info doors: player # reached # areas, used #
+20	info doors: player # reached # areas, used #
 1	info endless ammunition: the game asks, and is told so
-18	info first shot of player #: kick true, shake true, its own numbers false, as the game says it
-19	info floor for player #: walls on layer #, mask #
+1	info enemies take more to fall: # of # for chainsaw.Ch#d#z#HeadUpdater
+19	info first shot of player #: kick true, shake true, its own numbers false, as the game says it
+20	info floor for player #: walls on layer #, mask #
 1	info fog in the air, camera #/camera #: on false/false, running false/false, clouds #/#
-19	info fog in the air: player # has none
+20	info fog in the air: player # has none
 1	info fog of player #: ten seconds without trouble
-6	info full screen
+20	info frames per second: not measured
+2	info frames per second: with one player #, in the worst second # (# s)
+2	info frames per second: with one player #, in the worst second # (# s); with two players #, in the worst second # (# s)
+14	info frames per second: with two players #, in the worst second # (# s)
+7	info full screen
 1	info grab ended: the player is down
 1	info grab of player # over after # frames, taken back # m in total
 1	info grab of player #, frame #: # m from the start, at # # #, enemy at # # #, grapple false
-18	info health bar of player # on screen
-19	info health: hits #, falls #, between players # left out and # not, down nil
+19	info health bar of player # on screen
+20	info health: hits #, falls #, between players # left out and # not, down nil
 6	info health: hits #, falls #, between players # left out and # not, down player #
-4	info hit between players left out: # to player #
-19	info interface # was already open
-18	info interface plñ😀#: output #, own texture false, screen # x #, scales # # | # #, size kept #; nil:none@#,#
-19	info interfaces of the case: plates, numbers and cursor not copied, shown # times, # things, told # times, failed #
-18	info interfaces on output #: #
-18	info interfaces outside output #: 
-15	info inventory asked for: full screen before it appears, fov # to #
-18	info inventory of player # kept apart: chainsaw.CsInventoryController
-19	info it took # s
-18	info items copied: #
-19	info items: player # took #, # more for player #, # out of sight
-18	info kick of player #, weapon #: up #, to the side #, # s, the stick may end it after # of it
+5	info hit between players left out: # to player #
+20	info interface # was already open
+19	info interface plñ😀#: output #, own texture false, screen # x #, scales # # | # #, size kept #; nil:none@#,#
+20	info interfaces of the case: plates, numbers and cursor not copied, shown # times, # things, told # times, failed #
+19	info interfaces on output #: #
+19	info interfaces outside output #: 
+16	info inventory asked for: full screen before it appears, fov # to #
+19	info inventory of player # kept apart: chainsaw.CsInventoryController
+20	info it took # s
+1	info item # for both: # of # for player #
+19	info items copied: #
+20	info items: player # took #, # more for player #, # out of sight; for both #, weapons #, improved #
+19	info kick of player #, weapon #: up #, to the side #, # s, the stick may end it after # of it
 1	info kinds of character with a costume here: #
 2	info kinds of character with a costume here: # #
-16	info linear color steps: #
-18	info main camera after creating camera #: plñ😀#
+1	info lamp of player #, three seconds after it left a dark place: off
+1	info lamp of player #, three seconds after it was in a dark place: off
+20	info lights of the players: told player # # times, player # #, late #; soft light of player # in # frames
+17	info linear color steps: #
+19	info main camera after creating camera #: plñ😀#
 1	info melee of player #: Finish offered (type #), enemy # m away
 1	info melee of player #: Kick offered (type #), enemy # m away
 1	info melee of player #: button pressed for Finish
 1	info melee of player #: button pressed for Kick
-19	info melee: offered to player # # times, asked #, behind a wall #
+20	info melee: offered to player # # times, asked #, behind a wall #
 3	info menu of the co-op opened by player #
-19	info menu open: #
-19	info menus closed
-19	info models of the case: off, copied not yet, # things known, # without model, asked #, shown # times, failed #
+20	info menu open: #
+20	info menus closed
+1	info models of the case: known from before: # pieces
+20	info models of the case: off, copied not yet, # things known, # without model, asked #, shown # times, failed #
+19	info options of the co-op: aim #, alone #, assist #, auto false, camera #, damage #, endless #, enemies #, friendly false, guns true, invert false, share false,
+1	info options of the co-op: aim #, alone #, assist #, auto false, camera #, damage #, endless #, enemies #, friendly false, guns true, invert false, share true, 
+20	info options of the game: priority #, speed mode #, high frame rate #, ray tracing #, HDR #, field of view #, buttons #, aiming #, running #, crouching #, quick
 1	info panels of the case: name and description not made, opened # times; buttons not made, opened # times; options not made, opened # times; register shortcut no
-18	info pending weapons cleared: #
-19	info place # for player #: left, # m, its floor # from the one of player #; not good: right: a wall
-19	info places for player #: walls on layer #, mask #
-19	info player # after # s: at # # #, # m from where it was placed, on the floor true, body drawn false, # of # pieces drawn
-19	info player # button: #
+19	info pending weapons cleared: #
+20	info place # for player #: left, # m, its floor # from the one of player #; not good: right: a wall
+20	info places for player #: walls on layer #, mask #
+20	info player # after # s: at # # #, # m from where it was placed, on the floor true, body drawn false, # of # pieces drawn
+1	info player # asks for the pause
+20	info player # button: #
 3	info player # can look like: Ada
-18	info player # carries now: equipped item #, ammunition #
-18	info player # carries: equipped item #, ammunition #
+19	info player # carries now: equipped item #, ammunition #
+19	info player # carries: equipped item #, ammunition #
 1	info player # changes without leaving
-19	info player # created: chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
-18	info player # had: equipped item #, ammunition #
+20	info player # created: chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
+19	info player # had: equipped item #, ammunition #
 1	info player # has weapon # in hand
 1	info player # heals with item #: +#, health #
 1	info player # heals with player #: # to #
 2	info player # hit: # to # by nobody, reaction #
-4	info player # hit: # to # by plñ😀#, reaction #
+5	info player # hit: # to # by plñ😀#, reaction #
 3	info player # hit: # to # by something else, reaction #
 1	info player # hit: # to # by something else, reaction #, held
-19	info player # id: nil
-8	info player # is back on its feet (lifted by player #), health #/#
+20	info player # id: nil
+9	info player # is back on its feet (lifted by player #), health #/#
 6	info player # is down: deadly attack, kind #
-6	info player # is down: no health left
-19	info player # is here: #
+7	info player # is down: no health left
+20	info player # is here: #
+1	info player # is in a dark place
 17	info player # is next to plñ😀#, chainsaw.InteractTriggerKey: chainsaw.GmDoorBase, check #, key #
 1	info player # is warned: parry #, dodge nil, knife true
-19	info player # joins: #
+20	info player # joins: #
 1	info player # leaves
+1	info player # leaves a dark place
 2	info player # looks like Ada after # s, nil meshes
 1	info player # looks like Ada after # s, nil meshes, without leaving
-19	info player # looks like player # after # s, nil meshes
+20	info player # looks like player # after # s, nil meshes
 1	info player # picks up item # (Ammunition): # of #, carries #
 1	info player # picks up item # (Grenade): # of #, carries #
-19	info player # reads user #
+20	info player # reads user #
 1	info player # started the death of the game
 16	info player # uses the door or object plñ😀#: button, running false
-16	info player # uses the door or object plñ😀#: stick, running false
+15	info player # uses the door or object plñ😀#: stick, running false
 3	info player # will look like Ada
-19	info player #: chainsaw.ChCommonPlContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
-20	info pulse: frame #, co-op # ms (max #), hooks #, waits #, memory # KB
+20	info player #: chainsaw.ChCommonPlContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
+21	info pulse: frame #, co-op # ms (max #), hooks #, waits #, memory # KB
 1	info ray tracing does not go off
-19	info ray tracing option: #
+20	info ray tracing option: #
 1	info removing player #: a deadly attack does not let it go
 2	info removing player #: another character
 1	info removing player #: it left
 1	info removing player #: player # is gone
+1	info removing player #: player # rides something
 1	info removing player #: the game took it for dead
-19	info requested: head #, body #
-19	info requesting player #: kind #, costume #
+20	info requested: head #, body #
+20	info requesting player #: kind #, costume #
 2	info requesting player #: kind #, costume #, looking like Ada
-19	info reticle of player #: asked for # times, state already cleared #, kept on #, closed #
-18	info screen split
+20	info reticle of player #: asked for # times, state already cleared #, kept on #, closed #
+19	info screen split
 1	info second interface: action guide of the game in use for player #
 1	info second interface: action guide: chainsaw.ItemNoticeGuiControlBehavior, mould none, # panels, single #
 1	info second interface: action guide: panel chainsaw.FloatIconGuiBehavior, ready true
@@ -196,9 +251,15 @@ build 10, commit bdd21cf
 1	info second interface: icon: phase #, drawn false
 1	info second interface: icon: set up true, panels #
 1	info second interface: item preview of the game in use for player #
-1	info second interface: item preview: chainsaw.FloatIconControlBehavior, mould none, # panels, single #
+1	info second interface: item preview: chainsaw.VitalGuiControlBehavior, mould none, # panels, single #
 1	info second interface: item preview: panel chainsaw.FloatIconGuiBehavior, ready true
+1	info second interface: item preview: phase #, drawn false
 1	info second interface: item preview: set up true, panels #
+1	info second interface: kicks of the game in use for player #
+1	info second interface: kicks: chainsaw.VitalGuiControlBehavior, mould none, # panels, single #
+1	info second interface: kicks: panel chainsaw.FloatIconGuiBehavior, ready true
+1	info second interface: kicks: phase #, drawn false
+1	info second interface: kicks: set up true, panels #
 1	info second interface: knife of the game in use for player #
 1	info second interface: knife: chainsaw.FloatIconControlBehavior, mould none, # panels, single #
 1	info second interface: knife: panel chainsaw.FloatIconGuiBehavior, ready true
@@ -209,18 +270,23 @@ build 10, commit bdd21cf
 1	info second interface: large warning: panel chainsaw.FloatIconGuiBehavior, ready true
 1	info second interface: large warning: phase #, drawn false
 1	info second interface: large warning: set up true, panels #
+1	info second interface: lights over things of the game in use for player #
+1	info second interface: lights over things: chainsaw.FloatIconControlBehavior, mould none, # panels, single #
+1	info second interface: lights over things: panel chainsaw.FloatIconGuiBehavior, ready true
+1	info second interface: lights over things: set up true, panels #
 1	info second interface: log of the game in use for player #
 1	info second interface: log: chainsaw.VitalGuiControlBehavior, mould none, # panels, single #
 1	info second interface: log: panel chainsaw.FloatIconGuiBehavior, ready true
 1	info second interface: log: phase #, drawn false
 1	info second interface: log: set up true, panels #
-1	info second interface: melee of the game in use for player #
-1	info second interface: melee: chainsaw.VitalGuiControlBehavior, mould none, # panels, single #
-1	info second interface: melee: panel chainsaw.FloatIconGuiBehavior, ready true
-1	info second interface: melee: phase #, drawn false
-1	info second interface: melee: set up true, panels #
-19	info second interface: off; in use: ; not seen yet: health, ammunition, knife, weapon shortcuts, icon, item preview, action guide, large warning, grapple warnin
-1	info second interface: on; in use: health, ammunition, knife, weapon shortcuts, icon, item preview, action guide, large warning, grapple warning, small warning,
+1	info second interface: making; in use: ; not seen yet: health, ammunition, knife, weapon shortcuts, icon, item preview, lights over things, action guide, large 
+1	info second interface: melee with the knife of the game in use for player #
+1	info second interface: melee with the knife: chainsaw.VitalGuiControlBehavior, mould none, # panels, single #
+1	info second interface: melee with the knife: panel chainsaw.FloatIconGuiBehavior, ready true
+1	info second interface: melee with the knife: phase #, drawn false
+1	info second interface: melee with the knife: set up true, panels #
+20	info second interface: off; in use: ; not seen yet: health, ammunition, knife, weapon shortcuts, icon, item preview, lights over things, action guide, large war
+1	info second interface: on; in use: health, ammunition, knife, weapon shortcuts, icon, item preview, lights over things, action guide, large warning, grapple war
 1	info second interface: panel put together: chainsaw.FloatIconGuiBehavior
 1	info second interface: reticle of the game in use for player #
 1	info second interface: reticle: chainsaw.ItemNoticeGuiControlBehavior, mould none, # panels, single #
@@ -243,29 +309,36 @@ build 10, commit bdd21cf
 1	info second interface: weapon shortcuts: panel chainsaw.FloatIconGuiBehavior, ready true
 1	info second interface: weapon shortcuts: phase #, drawn false
 1	info second interface: weapon shortcuts: set up true, panels #
+1	info soft light of player #: # m from camera #, on false
+1	info soft light of player #: output # to #, intensity #
 1	info sound of player #: plñ😀#, listeners #
 1	info test weapons: asking for it again
+1	info test weapons: rifle in the case, ammunition # of #
 1	info test weapons: room made, kinds of item taken out: #
 1	info test weapons: shotgun in the case, ammunition # of #
 1	info test weapons: submachine gun in the case, ammunition # of #
+1	info test weapons: the scope is on the rifle: true
 1	info the arms of player # follow its camera
+1	info the controller of player # is added to the one of player # for the ride
 1	info the game asks for its end (request): cause #, health of player # #, player # held false, player # held false, last hit # frames ago by nobody: left out
 1	info the game asks for its end (request): cause #, health of player # #, player # held false, player # held false, last hit none: left out
 1	info the game asks for its end (reserve): cause #, health of player # #, player # held false, player # held false, last hit # frames ago by nobody: left out
 3	info the game loaded slot #: player # has a case of its own there
 3	info the game was saved in slot #: case of player # saved too
 1	info the interface of the game follows player #
-19	info the speaker of controller # is asked for: listener #, user #, settings abc
-19	info the speaker of controller # is on: listener #, device #, number #
+1	info the ride is over and player # is back: #
+20	info the speaker of controller # is asked for: listener #, user #, settings #f#faa#
+20	info the speaker of controller # is on: listener #, device #, number #
 3	info this look comes without: Body, Head, Hair
 1	info trigger of player #, #: power #, rate #, from # to #
-17	info trigger: weapon #, gun false, equipped item #, ammunition #; shots #, sight #, skipped #; can shoot false/false, can fire false, gun empty false, holding f
+18	info trigger: weapon #, gun false, equipped item #, ammunition #; shots #, sight #, skipped #; can shoot false/false, can fire false, gun empty false, holding f
 1	info turning ray tracing off, requestSetCurrentOptionValue
 1	info turning ray tracing off, setCurrentOptionValue
+19	info turns that the camera of the game makes by itself, #: 
 1	info vibration asked by a sound: plñ😀#, of player # false
 1	info vibration asked by a sound: plñ😀#, of player # true
-17	info vibration given to player #: a shot
-10	info vibration given to player #: a wound
-18	info view of player # after a shot: up # at frame #, # after #
+18	info vibration given to player #: a shot
+11	info vibration given to player #: a wound
+19	info view of player # after a shot: up # at frame #, # after #
 1	info warnings of player #: found
-18	info weapon handed over: #
+19	info weapon handed over: #

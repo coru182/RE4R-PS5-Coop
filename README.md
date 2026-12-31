@@ -65,6 +65,10 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
     <td><img src="docs/images/revive.jpg" alt="Player 1 lifts player 2, who is down"></td>
     <td><img src="docs/images/crafting.jpg" alt="Player 2 mixes herbs in their own case while player 1 keeps playing"></td>
   </tr>
+  <tr>
+    <td><img src="docs/images/ada.jpg" alt="Player 2 as Ada, with the preview of what an enemy left behind, while player 1 waits inside a house"></td>
+    <td><img src="docs/images/menu.jpg" alt="The co-op menu on the half of player 2: friendly fire, items picked up, new weapons for both, enemies with two players, getting up alone"></td>
+  </tr>
 </table>
 
 ## Status
@@ -83,7 +87,10 @@ Each thing that has been seen working on a console has checks that look after it
 | Case of player 2 | Moving, turning, sorting, equipping, loading guns, combining, crafting, herbs, parts, laser sight, D-pad |
 | Interface of player 2 | Health, ammunition, D-pad, buttons over things, with its own numbers |
 | Second controller | Vibration, and the light with the health of player 2. The feel of the triggers is not confirmed. The controllers of PlayStation VR2 can be on |
-| Ada, Ashley and Luis | With their own proportions |
+| Ada, Ashley and Luis | With their own proportions, and changed in a moment without leaving |
+| What is at hand | The preview of the game, on the half of player 2 |
+| Co-op menu | Its five pages |
+| Frame rate | 60 per second with two players on a PS5 Pro, measured in the first chapters |
 
 **New in this version, only tried in a simulator so far.** Reports about these are worth the most, also the ones that say that it works:
 
@@ -92,16 +99,19 @@ Each thing that has been seen working on a console has checks that look after it
 | Rides | The boat, the mine cart and the water scooter: whole screen, both controllers count, and player 2 is back afterwards |
 | Scopes and iron sights | Player 2 looks along the gun, with its own picture in the glass |
 | Dark places | Each player with their own lamp and their own soft light |
-| Items | Preview of what player 2 has at hand, light over what enemies leave, button and mark over enemies to kick, original list of parts, question before throwing something away |
+| Enemies | The ones close to player 2 and far from player 1 are as lively as the rest: they can be stunned, kicked and parried by player 2, with the timing of player 1 |
+| Items | Steady light over what enemies leave, button and mark over enemies to kick, original list of parts, question before throwing something away |
+| Case of player 2 | There from the first time on any console, without player 1 opening theirs first |
+| Ada and Ashley | The gun in the palm of the hand, and no second pistol at the hip of Ada |
 | Options | Items and new weapons for both, tougher enemies, aim assist for player 2, getting up alone, stopping the game with either controller |
 | Second controller | Its speaker |
-| Player 2 | Quick turn, changing who they are without leaving, coming back after falling off the map, keeping what they carry in each save slot |
+| Player 2 | Quick turn, coming back after falling off the map, keeping what they carry in each save slot |
 
 **Not confirmed, not measured or not there yet**
 
 - The prologue, everything from chapter 3 on, bosses, long sessions, Separate Ways and The Mercenaries have not been played with two
-- Ladders, chests, knife parries and breaking free of a grab with player 2 are not confirmed
-- The frame rate with two views has not been measured. The report does it now
+- Ladders, chests and breaking free of a grab with player 2 are not confirmed
+- The frame rate has not been measured on a base PS5. The report does it
 - Motion aiming for player 2, and a screen split in top and bottom, are not there
 
 ## Requirements
@@ -133,7 +143,6 @@ It checks the build before writing anything, reading data only, and on any other
    ```
 4. **Wait for "Co-op 0.1.0 alpha is ready"** and load a save you can afford to lose.
 5. **Player 2 joins** by holding the **touchpad** and pressing **Options** on the second controller.
-6. The first time, **player 1 opens the case once**. That is how the mod learns what the case of player 2 has to look like; after that it is remembered.
 
 Repeat steps 2 to 5 each time you start the game. Its ray tracing option is turned off while there are two players, because two cameras cannot use it at once.
 

@@ -28,7 +28,7 @@ local env = setmetatable({ C = C, min = math.min, max = math.max, abs = math.abs
     sdk = { PreHookResult = { SKIP_ORIGINAL = "skip" }, to_int64 = function(p) return p end, to_ptr = function(p) return p end, to_managed_object = function(p) return mem[p] end,
         find_type_definition = function(t) return { get_method = function(_, m) return t .. "." .. m end } end, hook = function(m, a, b) hooks[m] = { a, b } end } }, { __index = _G })
 ---- leaving
-env.S, env.cast, env.go_to, env.manager = { id = 1, stage = "ready" }, { done = function() end, fit = { stop = function() order[#order + 1] = "bones" end } }, function() end, function() return nil end
+env.S, env.cast, env.go_to, env.manager = { id = 1, stage = "ready" }, { done = function() end, fit = { stop = function() order[#order + 1] = "bones" end }, hip = { stop = function() order[#order + 1] = "hip" end } }, function() end, function() return nil end
 C.remember = function() order[#order + 1] = "things" end C.feel = { loosen = function() order[#order + 1] = "triggers" end } C.free_one = function() end
 local remove = assert(load(part("local function remove(why)", "local function describe(c)", " return remove"), "remove", "t", env))()
 local twin = C.twin env.twin = twin
@@ -41,7 +41,7 @@ local c2, h2, u2 = player()
 C.p2, C.head, C.armed = c2, h2.a, true
 check(ASK({ 7, u2.a }) == "skip" and twin.asks == 1 and ASK({ 7, u1.a }) == nil and twin.asks == 1, "the one of player 2 is noted and shown by its own interface")
 remove("another character")
-check(table.concat(order, " ") == "case things scope lights interface triggers bones", "it leaves in order: " .. table.concat(order, ", "))
+check(table.concat(order, " ") == "case things scope lights interface triggers bones hip", "it leaves in order: " .. table.concat(order, ", "))
 check(C.p2 == nil and C.head == nil and C.past.head == h2.a and h2.held, "what is left of it is remembered")
 check(ASK({ 7, u2.a }) == "skip" and twin.asks == 1, "its body goes on asking for a few frames: nobody is told")
 check(ASK({ 7, u1.a }) == nil, "and player 1 is not bothered")
@@ -72,16 +72,31 @@ b1.does.get_Valid = false eye.at = nil for _ = 1, 9 do C.follow_one() end check(
 for _ = 1, 200 do eye.at = nil C.follow_one() end check(#given == 20, "and it does not go on for ever") C.past = nil
 ---- hits between players
 C.head1, C.head, C.body1, C.body, C.one = h1.a, h2.a, b1.a, b2.a, {}
-local hurt = { hits = 0, falls = 0, blocked = 0, friendly = 0 }
+local hurt = { hits = 0, falls = 0, blocked = 0, friendly = 0, inside = {} }
 env.hurt, env.NO_DEATH = hurt, 0x1A
-assert(load(part('sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("onHitDamage")', "-- Deadly attacks ask for the death directly."), "hits", "t", env))()
-local HIT = hooks["chainsaw.PlayerHeadUpdater.onHitDamage"][1]
+assert(load(part('sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("onHitDamage")', "-- Two players are twice the shots"), "hits", "t", env))()
+assert(load(part('sdk.hook(sdk.find_type_definition("chainsaw.PlayerHeadUpdater"):get_method("requestDead")', "-- What a hit calls when it leaves no health at all."), "deaths", "t", env))()
+local HIT, HIT_DONE, DEATH = hooks["chainsaw.PlayerHeadUpdater.onHitDamage"][1], hooks["chainsaw.PlayerHeadUpdater.onHitDamage"][2], hooks["chainsaw.PlayerHeadUpdater.requestDead"][1]
 b1.does.get_Name, b2.does.get_Name = "body 1", "body 2"
-local function hit(h, by) return HIT({ 7, h.a, obj("hit", { get_AttackOwnerObject = by or false, get_Damage = 120 }).a }) end
+local function hit(h, by) local r = HIT({ 7, h.a, obj("hit", { get_AttackOwnerObject = by or false, get_Damage = 120 }).a }) HIT_DONE(0) return r end
 local foe = obj("via.GameObject", { get_Name = "ch1c0z0" })
 C.set.friendly = false check(hit(h1, b2) == "skip" and hit(h2, b1) == "skip" and hurt.blocked == 2 and hurt.friendly == 0, "the players do not hurt each other") check(hit(h1, foe) == nil and hit(h2, foe) == nil and C.one.by == "ch1c0z0", "the others do")
 check(hit(h1, b1) == nil and hit(h2, b2) == nil, "and each one can hurt itself, as always")
 C.set.friendly = true check(hit(h1, b2) == nil and hit(h2, b1) == nil and hurt.friendly == 2 and C.one.by == "body 2" and C.two.by == "body 1", "unless they choose to") check(#errors == 0, tostring(errors[1]))
+---- deadly hits: the one of player 1 is only held back while it is being hit, whatever is going on with player 2 on another thread
+local mine, storage = {}, env.thread.get_hook_storage
+local on
+env.thread.get_hook_storage = function() mine[on] = mine[on] or {} return mine[on] end
+local function strike(t, h) on = t HIT({ t, h.a, obj("hit", { get_AttackOwnerObject = foe, get_Damage = 9000 }).a }) end
+local function struck(t) on = t HIT_DONE(0) end
+local function dies(t, h) on = t return DEATH({ t, h.a, 45, 0 }) ~= "skip" end
+local function life() local o = obj("hp") o.write_byte = function(x, i, v) x.m[i] = v end return o end
+C.one, C.two = { mine = true, hp = life() }, { hp = life() }
+check(dies(1, h1) and not dies(1, h2), "a fall kills player 1, and never player 2")
+strike(1, h1) check(not dies(1, h1), "a deadly hit does not") struck(1) check(dies(1, h1), "and that ends with the hit")
+strike(1, h1) strike(2, h2) check(not dies(1, h1) and not dies(2, h2), "nor with both hit at the same moment") struck(2) check(not dies(1, h1), "also if the hit of player 2 ends first") struck(1)
+strike(1, h1) check(dies(2, h1), "a fall on another thread is not part of it") struck(1) check(next(hurt.inside) == nil and #errors == 0, "and nothing is left over")
+env.thread.get_hook_storage = storage
 C.p1, C.head, C.head1, C.body, C.body1, C.two = nil, nil, nil, nil, nil, {}
 ---- the light
 local feel = {}

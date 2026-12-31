@@ -13,7 +13,7 @@
 #include "image_loader.h"
 #include "game_version.h"
 #include "relocate.h"
-extern const uint8_t bridge[], bridge_end[], bridge_size[], bridge_back[], core_so[], core_so_end[], script[], script_end[], script0[], script0_end[], script2[], script2_end[], script1[], script1_end[];
+extern const uint8_t bridge[], bridge_end[], bridge_size[], bridge_back[], core_so[], core_so_end[], script[], script_end[], script0[], script0_end[], script2[], script2_end[], script3[], script3_end[], script1[], script1_end[];
 
 #ifndef NAME
 #define NAME "re4coop"                                   /* also names the report: NAME.txt */
@@ -183,14 +183,14 @@ static int load_scripts(void) {
     if (!(text = calloc(1, A_SCRIPT_SIZE))) return 1;
     snprintf(dir, sizeof dir, "%s/mod", plat_dir());
     DIR *d = opendir(dir);
-    for (struct dirent *e; d && (e = readdir(d)) && n < MAX_SCRIPTS - 4; ) {
+    for (struct dirent *e; d && (e = readdir(d)) && n < MAX_SCRIPTS - 5; ) {
         size_t l = strlen(e->d_name);
         if (l > 4 && !strcmp(e->d_name + l - 4, ".lua")) snprintf(names[n++], sizeof names[0], "%s", e->d_name);
     }
     if (d) closedir(d);
     qsort(names, (size_t)n, sizeof names[0], (int (*)(const void *, const void *))strcmp);
     if (!add_script("compat", script0, (size_t)(script0_end - script0)) || !add_script("drawing", script1, (size_t)(script1_end - script1))
-        || !add_script("menu", script2, (size_t)(script2_end - script2))) return 1;
+        || !add_script("menu", script2, (size_t)(script2_end - script2)) || !add_script("case", script3, (size_t)(script3_end - script3))) return 1;
     for (int i = 0; i < n; i++) {
         snprintf(p, sizeof p, "%s/%s", dir, names[i]);
         FILE *f = fopen(p, "rb"); if (!f) return 1;

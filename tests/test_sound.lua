@@ -121,9 +121,16 @@ local twice = sound(gun2, body2)
 local k = twice.m[LOUD]
 hooked("soundlib.SoundManager.postRequestInfo", function() end, 1, twice)
 check(twice.m[LOUD] == k, "a sound asked for twice is not scaled twice")
+local ASKS = "soundlib.SoundVibrationBehavior.vibrationByTrigger"
+local function shakes(thread) return hooked("soundlib.SoundVibrationManager.triggerVibration(System.UInt32, System.UInt32, soundlib.SoundVibrationManager.SideType, System.Single, System.Single)", function() end, thread) end
 local seen = false
-hooked("soundlib.SoundVibrationBehavior.vibrationByTrigger", function() seen = not hooked("soundlib.SoundVibrationManager.triggerVibration(System.UInt32, System.UInt32, soundlib.SoundVibrationManager.SideType, System.Single, System.Single)", function() end) end, 1, 0, two)
+hooked(ASKS, function() seen = not shakes(1) end, 1, 0, two)
 check(seen, "controller 1 still does not shake with it")
+local first, second, third                      -- the game has several sounds going at once, each on its thread
+hooked(ASKS, function() hooked(ASKS, function() first = shakes(1) second = shakes(2) end, 2, 0, two) end, 1, 0, one)
+hooked(ASKS, function() hooked(ASKS, function() end, 2, 0, one) third = shakes(1) end, 1, 0, two)
+check(first and not second and not third, "nor when both players fire at the same moment, and then it shakes with the shots of player 1")
+check(next(feel.by) == nil, "nothing is left over")
 mem[body1.a] = nil                               -- the body of player 1 is gone: a change of scene
 check(not sound(gun2, body2).echo and errors == 0, "without a player 1 there is nothing to pass for")
 mem[body1.a] = body1

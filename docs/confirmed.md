@@ -5,15 +5,13 @@ the checks that watch over it. `make regression` runs all the tests, goes throug
 what the script does in every test with what the last version played on a console did, call by call. A new version is not
 published if a line is lost, or if something is done differently that was not meant to be.
 
-Last version played on a console: build 10, commit bdd21cf
+Last version played on a console: build 14, commit 317262a
 
-What was found broken in it, so what is done differently there is meant to be: holding the button to heal said that there was
-nothing to heal with when only mixed herbs that also raise the limit were left, and wrote on the screen how much it had healed;
-what could be kicked by player 2 was told with a drawn icon, and not at all while aiming; the list of parts was the drawn one,
-because the original had been left out after a closing of the game that was not its fault; throwing something away asked
-without a yes and a no; mixed herbs had a grey picture instead of their model, which was also seen over what was being
-examined; the picture and the light of the things nearby were not on the half of player 2; and only player 2 got parts for its
-gun with the supplies.
+What was found broken in it, so what is done differently there is meant to be: enemies that only player 2 had close were treated
+as far away ones, so a shot in the head or in a leg never left them open to a kick; the right moment to stop an attack was
+measured from player 1; the weapon was away from the hands of Ada and Ashley; the hook gun at the hip of Ada looked like the
+pistol she had in her hands; the light over the things of player 2 flickered, because the game moves several at once on
+different threads; and camera 2 jumped for a moment when it looked up or down at some angles.
 
 | What | Seen in | Checked by |
 |---|---|---|
@@ -62,6 +60,9 @@ gun with the supplies.
 | Parts are put on a gun of player 2 and taken off it | build 10 | coop: a part was put on the gun of player 2; coop: gets an empty one for that; case: put on, and it is seen there; case: taken off; case: it closed: only this session goes without them |
 | The laser of its gun ends at what is under its crosshair | build 10 | coop: the laser of player 2 ends at what is under its crosshair |
 | Herbs of player 2 heal it, from the case and holding the button | build 10 | case: a herb can be used; case: that one, and it heals; herbs: 400 are missing: the smallest one that is enough; coop: player 2 heals with item 800: +300, health 800 |
+| Its look changes at once, without leaving | build 14 | look: with the menu closed it looks like Ada in; look: it changes with the menu open; look: several in a row: the last one stays; look: it cannot change there: it leaves and comes back; coop: player 2 changes without leaving |
+| The picture and the name of what player 2 has at hand, on its half | build 14 | preview: it is on the half of player 2; preview: over the item, as its camera sees it; preview: each player beside a different one: each half with its own; preview: a door has a button and no preview |
+| The five pages of the menu | build 14 | pages: half a screen, Spanish: five pages, and everything has a text and its place |
 
 ## Not seen on a console yet
 
@@ -69,9 +70,15 @@ These have tests too, but nobody has told how they go in the real game.
 
 | What | Checked by |
 |---|---|
+| Enemies close to player 2 and far from player 1 are as lively as any other, and a shot in the head or in a leg leaves them open to a kick | eyes: what camera 2 sees counts as seen: head and legs are told apart; eyes: a shot of player 2 in a leg brings it to its knees; eyes: it moves in every frame, and it and player 2 wear the model of up close; eyes: it has its turn against player 2, looks for a way to player 2; eyes: player 1 is not offered a kick to somebody it does not see; eyes: without player 2 everything is as the game has it |
+| With many things going on at the same time, what is of one player is never taken for the other one's | eyes: a crowd of 12 moved at the same time; sound: nor when both players fire at the same moment; kick: and an explosion on another thread in the middle of a shot of player 1 is felt all the same; leave: nor with both hit at the same moment; preview: several are moved at the same time, each in a thread |
+| The warning of an attack is there as long for player 2 as for player 1, with its own right moment | sign: against player 2, that says its right moment: the same, frame by frame; sign: against player 2, whose right moment is being near: the same, frame by frame; sign: both in reach: each has its own; sign: the same times for both, that is stopped in time |
+| What to press to break free of a grab, with the panel of the game and on the half of whoever is held | grab: who is held sees the same in its half, player 1 or player 2, in every frame and with every press; grab: and nothing shows in the half of the other; grab: until the one of the game has been seen working, the drawn one is there |
+| Ada and Ashley hold the weapon in the palm, with the left hand where it goes | bones: a pistol: the weapon is in the palm; bones: a shotgun: the left hand holds it where the motion says; bones: a long rifle: the hands of player 1 are there |
+| Ada has one pistol, not two | hip: with a pistol in her hands it is not at her hip; hip: a shotgun: at her hip; hip: nothing in her hands: at her hip |
+| The case of player 2 on a console where nobody has opened it yet | models: with it, the case is there from the first time; models: for a bigger case there is the drawn one; models: until player 1 opens its own |
 | If it falls, it is back at once | place: it falls: it is brought back to another place; place: it jumps down four metres on purpose; place: both go down together in a lift |
 | The blood of low health on the half of whoever has it | twin: player 2 has little health: the blood is on its half; twin: a hit to player 2 is noted; twin: a hit to player 1 shows at once, on the other half |
-| Its look changes at once, without leaving | look: with the menu closed it looks like Ada in; look: it changes with the menu open; look: several in a row: the last one stays; look: it cannot change there: it leaves and comes back; coop: player 2 changes without leaving |
 | What player 2 picks up joins the piles it has | supply: what player 2 picks up joins what it had |
 | The list of parts of a gun, with the panel of the game | panels: the parts too; case: put on, and it is seen there; panels: what is changed from a list has a note of its own; panels: and then the list is not to blame |
 | Holding the button also uses the herbs that raise the limit, the last ones, and writes nothing | herbs: only the one that raises the limit is left: it is the one; herbs: it heals, and the limit of both goes up, as when it is used in the case; herbs: the one that raises the limit is the last one to go; herbs: without a word: the bar of the game is what says it |
@@ -84,7 +91,6 @@ These have tests too, but nobody has told how they go in the real game.
 | A closing of the game leaves out only what had never been seen working | panels: only one that has never been seen is suspected, and only while it is on the screen:; panels: from then on there is nothing to note |
 | Player 1 hurting player 2, if they choose to | leave: unless they choose to |
 | The right stick does not move the camera while the case is open | case: both sticks do nothing here |
-| The picture and the name of what player 2 has at hand, on its half | preview: it is on the half of player 2; preview: over the item, as its camera sees it; preview: each player beside a different one: each half with its own; preview: a door has a button and no preview |
 | The light over what enemies leave behind, on the half of player 2 | preview: player 2 comes in: it sees them too; preview: the ones of player 2 are turned to its own; preview: somebody takes one and it is not there any more; preview: the game puts them away for a scene; preview: the game closed just after the first one |
 | The quick turn of player 2 takes its camera with it | spin: a quick turn: camera 2 goes round to where the stick points; spin: the one of player 1 is left to the game; coop: camera 2 turns by itself: a quick turn while running, ; coop: a quick turn of player 2 while it runs: camera 2 goes round to where it runs |
 | The speaker of controller 2 | sound: then the shots of each one come out of its own controller; sound: then it is, once: the listener that the game keeps for its user; coop: the speaker of controller 2 is on: listener 3, device 1001, number 77 |
@@ -100,6 +106,6 @@ These have tests too, but nobody has told how they go in the real game.
 | Getting up alone, sooner, later or never | both: down and alone: up after 30 s; both: or 60; both: or never |
 | Aim assist for player 2, with its option | assist: on the chest in a tenth of a second; assist: the stick stops it halfway; assist: not the one behind a wall; assist: it stays on one that walks; assist: as player 1; assist: off: nothing moves |
 | Either controller stops the game, and both count in its menu | ride: the button of the pause of the second controller is added to what player 1 presses; coop: player 2 asks for the pause |
-| The pages of help and report, and marking a moment | pages: half a screen, Spanish: five pages, and everything has a text and its place; pages: the report says when, and what was going on; pages: each one has its number |
+| Marking a moment | pages: the report says when, and what was going on; pages: each one has its number |
 | What is said when it cannot start, and the report of a session that ended in a crash | start: this version of RE4 is not supported yet; start: this is the right version of RE4, but not the supported executable; start: RE4 is not open. Open it, wait for its main menu; start: is not Resident Evil 4; start: ended in a crash. Its report is |
 | What player 2 keeps between one time and the next | coop: case of player 2 as it was: 0 taken out, 30 put in, 0 without room; keep: all right |

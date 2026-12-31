@@ -63,23 +63,30 @@ Un programa que se carga dentro del juego abierto, trae Lua 5.4 y ofrece funcion
     <td><img src="docs/images/revive.jpg" alt="El jugador 1 levanta al jugador 2, que está caído"></td>
     <td><img src="docs/images/crafting.jpg" alt="El jugador 2 combina hierbas en su maletín mientras el jugador 1 sigue jugando"></td>
   </tr>
+  <tr>
+    <td><img src="docs/images/ada.jpg" alt="El jugador 2 como Ada, con la vista previa de lo que dejó un enemigo, mientras el jugador 1 espera adentro de una casa"></td>
+    <td><img src="docs/images/menu.jpg" alt="El menú del co-op en la mitad del jugador 2: fuego amigo, objetos que se juntan, armas nuevas para los dos, enemigos con dos jugadores, levantarse solo"></td>
+  </tr>
 </table>
 
 ## Estado
 
-**Jugado en una consola:** entrar y salir, pantalla dividida y cámaras; moverse, apuntar y disparar; puertas; patadas, remates, daño, caer y levantarse; juntar cosas (las armas, los tesoros, las llaves y la plata van para el jugador 1); el maletín del jugador 2 entero; su interfaz; vibración y luz del segundo control; Ada, Ashley y Luis.
+**Jugado en una consola:** entrar y salir, pantalla dividida y cámaras; moverse, apuntar y disparar; puertas; patadas, remates, daño, caer y levantarse; juntar cosas (las armas, los tesoros, las llaves y la plata van para el jugador 1); el maletín del jugador 2 entero; su interfaz; vibración y luz del segundo control; Ada, Ashley y Luis, y cambiar entre ellos sin salir; la vista previa de lo que el jugador 2 tiene cerca; el menú del co-op. En una PS5 Pro son 60 cuadros por segundo con dos jugadores, medidos en los primeros capítulos.
 
 **Nuevo en esta versión, probado solo en un simulador.** Los reportes sobre esto son los que más valen, también los que digan que anda:
 
 - La lancha, el carrito y la moto de agua
 - Miras telescópicas y de hierro del jugador 2
 - La linterna y la luz suave de cada uno en lugares oscuros
-- Vista previa de lo que el jugador 2 tiene cerca, brillo sobre lo que dejan los enemigos, botón y marca de la patada, lista de piezas original, pregunta antes de tirar algo
+- Los enemigos que están cerca del jugador 2 y lejos del 1 reaccionan como los demás: el jugador 2 los puede aturdir, patear y frenar con el cuchillo, con los tiempos del jugador 1
+- Brillo fijo sobre lo que dejan los enemigos, botón y marca de la patada, lista de piezas original, pregunta antes de tirar algo
+- El maletín del jugador 2 desde la primera vez en cualquier consola, sin que el jugador 1 abra antes el suyo
+- Ada y Ashley con el arma en la palma de la mano, y sin una segunda pistola en la cadera de Ada
 - Objetos y armas nuevas para los dos, enemigos más resistentes, ayuda para apuntar para el jugador 2, levantarse solo, frenar el juego con cualquiera de los dos controles
 - El parlante del segundo control
-- Media vuelta, cambiar de personaje sin salir, volver después de caerse del mapa, y que lo que lleva quede guardado en cada partida
+- Media vuelta, volver después de caerse del mapa, y que lo que lleva quede guardado en cada partida
 
-**Sin confirmar, sin medir o todavía no está:** el prólogo, del capítulo 3 en adelante, jefes, sesiones largas, Separate Ways y The Mercenaries; escaleras, cofres, parar golpes con el cuchillo y zafarse de un agarre con el jugador 2; los cuadros por segundo con dos cámaras; apuntar moviendo el control para el jugador 2; dividir la pantalla en arriba y abajo.
+**Sin confirmar, sin medir o todavía no está:** el prólogo, del capítulo 3 en adelante, jefes, sesiones largas, Separate Ways y The Mercenaries; escaleras, cofres y zafarse de un agarre con el jugador 2; los cuadros por segundo en una PS5 común; apuntar moviendo el control para el jugador 2; dividir la pantalla en arriba y abajo.
 
 La lista completa, con las pruebas que cuidan cada cosa, está en [docs/confirmed.md](docs/confirmed.md) (en inglés).
 
@@ -106,7 +113,6 @@ Antes de escribir nada comprueba la versión, leyendo solo datos, y con cualquie
    ```
 4. **Esperá el aviso "Co-op 0.1.0 alpha is ready"** y cargá una partida que no te importe perder.
 5. **El jugador 2 entra** manteniendo el **panel táctil** y apretando **Options** en el segundo control.
-6. La primera vez, **el jugador 1 tiene que abrir su maletín**. Así el mod aprende cómo tiene que ser el del jugador 2, y después queda guardado.
 
 Los pasos 2 a 5 se repiten cada vez que se abre el juego. Mientras hay dos jugadores se apaga el trazado de rayos, porque dos cámaras no lo pueden usar a la vez.
 

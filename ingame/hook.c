@@ -28,17 +28,29 @@ typedef struct {
 _Static_assert(offsetof(Frame, xmm) == 0x40 && offsetof(Frame, st) == 0xC0 && offsetof(Frame, r_xmm) == 0xE0 && offsetof(Frame, ref) == 0x100 && sizeof(Frame) == 0x120, "Frame");
 
 static uint64_t self(void) { uint64_t v; __asm__("movq %%fs:0, %0" : "=r"(v)); return v; }
-bool lua_enter(void) {
+static uint64_t known[32], last;                         /* threads of the game seen so far; only touched by whoever is using Lua */
+static uint32_t nknown, crossed;
+static bool enter(uint64_t patience) {
     uint64_t me = self(), t0 = __builtin_ia32_rdtsc(), z = 0;
+    bool waited = false;
     if (__atomic_load_n(&owner, __ATOMIC_ACQUIRE) == me) { depth++; return true; }
     while (!__atomic_compare_exchange_n(&owner, &z, me, false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
-        z = 0;
+        z = 0; waited = true;
         __builtin_ia32_pause();
-        if (__builtin_ia32_rdtsc() - t0 > 30000000) { __atomic_add_fetch(&A->missed, 1, __ATOMIC_RELAXED); return false; }   /* ~20 ms */
+        if (__builtin_ia32_rdtsc() - t0 > patience) { __atomic_add_fetch(&A->missed, 1, __ATOMIC_RELAXED); return false; }
     }
-    depth = 1;
+    depth = 1; crossed += waited;
+    if (me != last) {
+        uint32_t i = 0;
+        while (i < nknown && known[i] != me) i++;
+        if (i == nknown && nknown < 32) known[nknown++] = me;
+        last = me;
+    }
     return true;
 }
+bool lua_enter(void) { return enter(30000000); }         /* ~20 ms */
+/* How many threads of the game run hooks, and how often two of them wanted to at the same moment. */
+void hooks_threads(uint32_t *threads, uint32_t *met) { *threads = nknown; *met = crossed; }
 void lua_leave(void) { if (!--depth) __atomic_store_n(&owner, 0, __ATOMIC_RELEASE); }
 
 static bool is_float(uint32_t ty) { const char *n = T->full[ty]; return !strcmp(n, "System.Single") || !strcmp(n, "System.Double"); }
@@ -132,8 +144,8 @@ __attribute__((naked)) static void on_stack(Frame *f, uint64_t post, void *top, 
     __asm__("pushq %rbp\n movq %rsp,%rbp\n movq %rdx,%rsp\n callq *%rcx\n movq %rbp,%rsp\n popq %rbp\n ret");
 }
 static uint64_t spent[MAX_HOOKS];                        /* only touched by whoever is using Lua */
-static bool run(Frame *f, bool post) {
-    if (A->state != S_RUN || !lua_enter()) return false;
+static bool run(Frame *f, bool post) {                   /* the second half may have to put something back: it waits much longer before giving up */
+    if (A->state != S_RUN || !enter(post ? 600000000 : 30000000)) return false;
     uint64_t t0 = __builtin_ia32_rdtsc();
     if (depth > 1) guarded(f, post); else on_stack(f, post, stack_top, guarded);
     spent[f->slot - slots] += __builtin_ia32_rdtsc() - t0;

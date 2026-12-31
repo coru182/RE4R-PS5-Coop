@@ -15,4 +15,4 @@ body:
     id: version
     attributes:
       label: Version of the mod
-      placeholder: 0.1.0 alpha, build 14
+      placeholder: 0.1.0 alpha, build 15

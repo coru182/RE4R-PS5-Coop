@@ -583,5 +583,28 @@ do                                              -- as much as there is on a cons
     check(last and #all < #big / 4, string.format("%d letters take %d, in %d lines; %.0f ms in all and %.1f ms at the most in a frame", #big, #all, n, spent * 1000, most * 1000))
     model.data.items = real
 end
+---- what comes with the mod
+local FILE, TRIED = "re4coop_models.json", "re4coop_models_try.json"
+local brought = env.json.dump_string(model.data)
+local function fresh(with)                      -- a console where nobody has opened the case yet
+    env.C.menu, bag.on, bag.closed, phase = true, false, env.C.n, 0 frames(2) env.C.menu = nil
+    files[FILE], files[TRIED], logs, alive, env.__case, env.C.n = nil, nil, {}, 0, with, 0
+    model = start()
+end
+fresh(nil) frames(300) check(not model.usable() and alive == 0, "without it, the first time there is nothing to build it with")
+fresh(brought) check(env.__case == nil and model.usable() and model.data.given and log("known from the start: 2 pieces"), "with it, the case is there from the first time")
+local first = wait_for_it() check(model.settled() and first < 900, "and it is put together before anybody asks for it, in " .. first .. " frames")
+bag.on = true frames(60) check(model.ready() and model.rig.things[bag.list[1].key], "with its things") bag.on = false
+frames(2400) check(select(2, told()) == 0, "nothing of it is told in the report: it is known")
+model.data.items["999"] = model.data.items["1"] frames(900)
+local new = env.json.load_string(read_back((told()))) check(new.items["999"] and not new.items["1"] and new.case == nil, "only what is new")
+---- the one that comes with it is of one size
+fresh(brought) bag.cols = COLS + 1 frames(400) check(not model.usable() and alive == 0 and log("the one that comes with the mod"), "for a bigger case there is the drawn one") bag.on = true frames(20) check(not model.ready(), "(also when it is opened)") bag.on, bag.closed = false, env.C.n
+bag.cols, env.C.menu, phase = COLS, true, 7 frames(200) check(model.usable() and not model.data.given and files[FILE].case and not files[FILE].given, "until player 1 opens its own") env.C.menu, phase = nil, 0
+local mine = files[FILE] mine.case.mark = true env.__case = brought model = start() check(model.data.case.mark and not model.data.given and model.data.items["1"], "which is the one that counts from then on, also with one that comes with the mod")
+files[FILE] = { version = model.VERSION, given = true, case = { rows = 1, cols = 1, pieces = {}, lights = {} }, items = { ["1"] = mine.items["1"] } } env.__case = brought model = start()
+check(model.data.case.rows == ROWS and model.data.items["1"] == mine.items["1"] and model.data.items["2"], "one that came with an older version gives way, and what was learned stays")
+env.__case = brought:gsub('"version": *%d+', '"version":1', 1) files[FILE] = nil model = start() check(not model.usable(), "and one of another kind is not used")
+files[FILE] = mine
 logs = {} env.C.n = 0 model = start() env.json.dump_string = function() error("no") end frames(1500) check(select(2, told()) == 0 and log("telling: ") and model.settled(), "if that fails, the case goes on as always")
 print("RESULT: the models of the case work")

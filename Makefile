@@ -53,6 +53,10 @@ test: re4host re4dump_pc re4hook_pc run_lua
 	./run_lua tests/test_keep.lua
 	./run_lua tests/test_leave.lua
 	./run_lua tests/test_bones.lua
+	./run_lua tests/test_hip.lua
+	./run_lua tests/test_eyes.lua
+	./run_lua tests/test_sign.lua
+	./run_lua tests/test_grab.lua
 	./run_lua tests/test_shape.lua
 	./run_lua tests/test_models.lua
 	./run_lua tests/test_kick.lua
@@ -92,7 +96,11 @@ build/ingame.so: $(CORE_SRC) ingame/runtime.c $(wildcard core/*.h ingame/*.h)
 	ld.lld -shared -Bsymbolic -z norelro -z now -e core_frame -o $@ build/ig/*.o
 
 LOADER_SRC := payload/loader.c payload/blob.S ingame/bridge.S
-LOADER_DEP := build/ingame.so $(wildcard ingame/*.lua payload/*.h ingame/*.h)
+LOADER_DEP := build/ingame.so build/case.lua $(wildcard ingame/*.lua payload/*.h ingame/*.h)
+# What the attache case of player 2 is made of, as a report told it: see tests/case_data.py.
+build/case.lua: ingame/case.json
+	@mkdir -p build
+	{ printf '__case = [==['; cat $<; printf ']==]\n'; } > $@
 # One loader, two scripts: the co-op, which stays until the game closes, and a self test that detaches.
 COOP := -DNAME='"re4coop"' -DVERSION='"0.1.0-alpha"' -DSCRIPT='"ingame/coop.lua"'
 # The co-op with a shotgun, a submachine gun and endless ammunition for player 2, to try things faster.

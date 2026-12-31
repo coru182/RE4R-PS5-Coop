@@ -88,6 +88,7 @@ local env = setmetatable({ C = C, S = S, SLOT = 1, PURPOSE = 2, GROUP = 2, INDEX
 local function start()                          -- as when the game starts: what was kept in the file is read
     assert(load(part("local cast = { list = {}", "-- A look is drawn on the bones of player 1", " cast_ = cast"), "looks", "t", env))()
     env.cast = env.cast_
+    env.cast.hip = { stop = function() end, start = function() end }
     env.cast.fit = { stop = function() fits[#fits + 1] = "bones stop" end, off = function() fits[#fits + 1] = "bones back" end, start = function(n) fits[#fits + 1] = "bones of " .. n end }
     env.cast.look = function() env.cast.list = { { name = "Ada", kind = ADA, costume = COSTUME }, { name = "Luis", kind = LUIS, costume = COSTUME } } end
     env.cast.whole = function() end
