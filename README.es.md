@@ -146,7 +146,7 @@ Se abre manteniendo **L3 + R3** un segundo, en cualquiera de los dos controles. 
 | **Jugar** | Entra o sale el jugador 2; traer al jugador 2 con el 1 | |
 | | **Fuego amigo:** los disparos y golpes de un jugador también lastiman al otro | No |
 | | **Lo que se junta:** cada uno lo suyo, o lo que junta uno también lo recibe el otro | Cada uno lo suyo |
-| | **Armas nuevas para los dos:** lo que el jugador 1 encuentra, compra o mejora también es para el 2, en el momento | Sí |
+| | **Armas nuevas para los dos:** lo que el jugador 1 encuentra, compra o mejora también es para el 2, en el momento. Un maletín más grande, también | Sí |
 | | **Enemigos con dos jugadores:** normales, más resistentes o el doble de resistentes | Normales |
 | | **Levantarse solo:** después de 30 o 60 segundos caído, o nunca | 30 s |
 | **Jugador 2** | **Aspecto:** igual al jugador 1, o un personaje cargado en esa parte del juego | Igual al 1 |

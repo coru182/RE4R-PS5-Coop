@@ -17,7 +17,7 @@ The first public version. What has been played on a console and what has only be
 
 **Options**, in a menu inside the game, in English and Spanish
 
-- Items picked up, new weapons and upgrades: for both or for each one
+- Items picked up, new weapons, upgrades and a bigger case: for both or for each one
 - Tougher enemies while there are two players, friendly fire, damage taken, infinite ammo, how long whoever is down takes to get up alone
 - Supplies for both, copying the case of player 1, joining automatically
 - Speed of the camera of player 2; vibration, triggers and speaker of the second controller

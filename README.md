@@ -173,7 +173,7 @@ Hold **L3 + R3** for a second, on either controller. **L1 / R1** change the page
 | **Play** | Player 2 joins or leaves; bring player 2 to player 1 | |
 | | **Friendly fire:** the shots and blows of one player also hurt the other one | Off |
 | | **Items picked up:** each their own, or what one takes the other one gets too | Each their own |
-| | **New weapons for both:** what player 1 finds, buys or upgrades is for player 2 too, right away | On |
+| | **New weapons for both:** what player 1 finds, buys or upgrades is for player 2 too, right away. So is a bigger case | On |
 | | **Enemies with two players:** normal, tougher, or twice as tough | Normal |
 | | **Getting up alone:** after 30 or 60 seconds down, or never | 30 s |
 | **Player 2** | **Look:** like player 1, or a character that is loaded in that part of the game | Like player 1 |
