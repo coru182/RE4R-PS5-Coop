@@ -64,6 +64,7 @@ test: re4host re4dump_pc re4hook_pc run_lua
 	./run_lua tests/test_spin.lua
 	./run_lua tests/test_ride.lua
 	./run_lua tests/test_scope.lua
+	./run_lua tests/test_lamp.lua
 	./run_lua tests/test_aim.lua
 	./run_lua tests/test_place.lua
 	./run_lua tests/test_look.lua

@@ -9,7 +9,7 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 13     -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 14     -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other.
 C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, friendly = false, auto = false }, {}
@@ -684,6 +684,7 @@ local function remove(why)                      -- undoes request(), in the same
     try("case", C.bag.close, why)               -- while it is still there: its case, its interface and its controller
     if C.p2 and C.armed then try("case", C.remember) end
     try("scope of player 2", C.lens.leave)
+    try("lights of the players", C.lamp.leave)
     try("second interface", C.twin.drop, why)
     try("triggers", C.feel.loosen)
     cast.fit.stop()
@@ -2866,6 +2867,19 @@ function framing.stand(q, one)                  -- q: how camera 2 is turned, on
     if one then cam.c:write_float(GAZE, one:read_float(GAZE)) end
     framing.fresh = C.n
 end
+function framing.ready() return not framing.off and C.p2 ~= nil and framing.fresh ~= nil and C.n - framing.fresh <= 1 end
+function framing.hang(o, at, name)              -- something of player 2 that goes with its camera, which it keeps in at: name puts it there, at the camera itself and not beside the shoulder
+    if framing.fresh ~= C.n or o:read_qword(at) ~= 0 then return end
+    local s, e = framing.room, C.eye
+    local k = framing.me - addr(s) + WHERE
+    local x, y, z = s:read_float(k), s:read_float(k + 4), s:read_float(k + 8)
+    s:write_float(k, e.x) s:write_float(k + 4, e.y) s:write_float(k + 8, e.z)
+    o:write_qword(at, framing.me)
+    local ok, what = pcall(o.call, o, name)
+    o:write_qword(at, 0)
+    s:write_float(k, x) s:write_float(k + 4, y) s:write_float(k + 8, z)
+    if not ok then error(what, 0) end
+end
 -- The arms: every frame the game looks at what is under the crosshair, and when.
 local UNIT_HEAD = 0x60                          -- WeaponHoldStanceAdjusterUnit.HeadUpdater
 sdk.hook(sdk.find_type_definition("chainsaw.WeaponHoldStanceAdjusterUnit"):get_method("preupdate"), function(args)
@@ -3356,6 +3370,142 @@ function lens.slow()                            -- how fast the stick is, next t
 end
 function lens.report()
     return (lens.off[1] and "of player 1 left as the game has it this time; " or "") .. (lens.off[2] and "left out this time; " or "") .. string.format("%d times, now %s; shots through the glass %d; left to player 1 %d; its effect kept %d; the stick at %.2f", lens.uses, tostring(lens.on), lens.shots, lens.waits, lens.kept, lens.stick and lens.stick.k or 1)
+end
+end)()
+
+---------------------------------------------------------------- the lights of each player
+-- In a dark place the lamp of a character goes on by itself: the lamp notices that it is in there and the game tells the
+-- character. But whom it tells is kept by kind of character, one of each. With two of the same kind player 2 took the place
+-- of player 1, so the lamp of player 1 stayed as it was and the one of player 2 went by both; and once player 2 had left,
+-- nobody was told any more. Here each lamp tells the one that carries it.
+-- The camera of each character also carries a soft light, which shows what is near it. The one of player 2 was always off,
+-- because player 2 has no camera of the game. Now it goes with camera 2, placed as the game places the other one, and each
+-- of them is only for the half and the glass of its own player.
+;(function()
+local lamp = { FILE = "re4coop_lamps.json", VERSION = 1, off = {}, fine = {}, at = {}, all = {}, kept = {}, seen = {}, checks = {}, told = { 0, 0 }, late = 0, lines = 0, soft = 0 }
+C.lamp = lamp
+local HEAD, INSIDE = 0xA0, 0x98                 -- Flashlight: the object of the head it hangs from, and whether it is in a dark place
+local OBJECT, LIGHT, MORE, FOLLOWS = 0x10, 0x58, 0x78, 0xA0        -- of any component; AssistLightController: its light, others with it and the camera they go with
+local OTHER = { 2 | 8, 1 | 4 }                  -- RenderOutputID: the half and the glass of the other player
+local function save(what) json.dump_file(lamp.FILE, { version = lamp.VERSION, trying = what, lamp = lamp.fine.lamp, soft = lamp.fine.soft }) end
+do
+    local k = json.load_file(lamp.FILE)
+    if k and k.version == lamp.VERSION then
+        lamp.fine.lamp, lamp.fine.soft = k.lamp, k.soft
+        if k.trying then
+            lamp.off[k.trying] = true
+            log.info("@The " .. (k.trying == "soft" and "soft light of player 2 is off" or "lamps are as the game has them") .. " this time: the game closed just after trying it.")
+            save()
+        end
+    end
+end
+local function trying(what)                     -- if the game closes by itself soon after something new, it is left out the next time
+    if lamp.fine[what] or lamp.began then return end
+    lamp.began = { what = what, n = C.n }
+    save(what)
+end
+local function say(...)
+    if lamp.lines >= 24 then return end
+    lamp.lines = lamp.lines + 1
+    log.info(string.format(...))
+end
+local function alive(o) return o and o:call("get_Valid") == true end
+
+---- the lamps
+local function tell(a, on)                      -- a: the lamp. False if the one that carries it is not ready to be told
+    local o = sdk.to_managed_object(sdk.to_ptr(a))
+    local h = comp(o and node(o, HEAD), "chainsaw.PlayerHeadUpdater")
+    local c = h and h:call("get_Context")
+    local u = c and c:call("get_BodyUpdater")
+    if not u or not u:get_type_definition():is_a("chainsaw.PlayerBodyUpdater") then return false end
+    trying("lamp")
+    u:call(on and "inLightZone" or "outLightZone")
+    local who = is_p2(c) and 2 or 1
+    lamp.told[who] = lamp.told[who] + 1
+    say("player %d %s a dark place", who, on and "is in" or "leaves")
+    if #lamp.checks < 4 then lamp.checks[#lamp.checks + 1] = { c = hold(c), who = who, on = on, n = C.n + 180 } end
+    return true
+end
+local LAMP = sdk.find_type_definition("chainsaw.Flashlight")
+sdk.hook(LAMP:get_method("lateUpdate"), function(args)
+    if lamp.off.lamp then return end
+    local a, o = sdk.to_int64(args[2]), sdk.to_managed_object(args[2])
+    lamp.at[sdk.to_int64(args[1])] = a          -- it is the one that is going to ask for somebody to be told
+    local on, k = o:read_byte(INSIDE) ~= 0, lamp.all[a]
+    if not k or C.n - k.n > 1 then k = { on = on } lamp.all[a] = k end     -- seen for the first time, or again after a while: that is what its owner knows
+    k.n = C.n
+    if k.on == on then k.wait = nil return end
+    k.wait = (k.wait or 0) + 1                  -- it changed and nobody could be told then: the character was not there yet
+    if k.wait % 5 == 0 and k.wait < 600 and try("lamp", tell, a, on) == true then k.on, lamp.late = on, lamp.late + 1 end
+end, nil)
+sdk.hook(sdk.find_type_definition("chainsaw.LightSwitchZoneManager"):get_method("notifyLightSwitch"), function(args)
+    local a = lamp.at[sdk.to_int64(args[1])]
+    if lamp.off.lamp or not a then return end
+    local on = sdk.to_int64(args[4]) & 1 ~= 0
+    if try("lamp", tell, a, on) ~= true then return end
+    lamp.all[a].on = on
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, nil)
+
+---- the soft lights
+local function only(who, a)                     -- they are not for the other half
+    local k, i = lamp.seen[who], addr(a)
+    if k and k.a == i and C.n - k.n < 60 then return end
+    lamp.seen[who] = { a = i, n = C.n }
+    local list, m = { node(a, LIGHT) or nil }, node(a, MORE)
+    for j = 0, min(8, m and m:call("get_Count") or 0) - 1 do list[#list + 1] = m:call("get_Item(System.Int32)", j) end
+    for _, x in ipairs(list) do
+        local id = alive(x) and x:call("get_RenderOutputID") or 0
+        local now = id & ~OTHER[who]
+        if now & 31 == 0 then now = who end
+        if id & 31 ~= 0 and now ~= id then
+            if not lamp.kept[addr(x)] then
+                say("soft light of player %d: output %d to %d, intensity %.2f", who, id, now, x:call("get_Intensity") or 0)
+                lamp.kept[addr(x)] = { x = hold(x), was = id, now = now }
+            end
+            x:call("set_RenderOutputID", now)
+        end
+    end
+end
+sdk.hook(sdk.find_type_definition("chainsaw.AssistLightController"):get_method("updateFromCameraInfo"), function(args)
+    if not C.p2 or lamp.off.soft then return end
+    local a = sdk.to_managed_object(args[2])
+    local go = a and a:read_qword(OBJECT) or 0
+    local who = go ~= 0 and (go == C.body and 2 or go == C.body1 and 1)
+    if not who then return end
+    try("soft light", only, who, a)
+    if who == 1 or a:read_qword(FOLLOWS) ~= 0 or not C.framing.ready() then return end       -- without camera 2 the game puts it out
+    lamp.two = { a = a, n = C.n }
+    return sdk.PreHookResult.SKIP_ORIGINAL      -- camera 2 is not in its place yet
+end, nil)
+function lamp.step()                            -- every frame, once camera 2 is in its place
+    local k, b = lamp.two, lamp.began
+    lamp.two = nil
+    if k and k.n == C.n then
+        trying("soft")
+        C.framing.hang(k.a, FOLLOWS, "updateFromCameraInfo")
+        lamp.soft = lamp.soft + 1
+        if lamp.soft == 60 then
+            local l = node(k.a, LIGHT)
+            local t = l and l:call("get_GameObject"):call("get_Transform"):call("get_Position")
+            if t then say("soft light of player 2: %.2f m from camera 2, on %s", sqrt((t.x - C.eye.x) ^ 2 + (t.y - C.eye.y) ^ 2 + (t.z - C.eye.z) ^ 2), tostring(l:call("get_GameObject"):call("get_DrawSelf"))) end
+        end
+    end
+    if b and C.n - b.n > 600 then lamp.began, lamp.fine[b.what] = nil, true save() end
+    local c = lamp.checks[1]
+    if c and C.n >= c.n then
+        table.remove(lamp.checks, 1)
+        if alive(c.c) then say("lamp of player %d, three seconds after it %s a dark place: %s", c.who, c.on and "was in" or "left", c.c:call("get_IsLightOn") == true and "on" or "off") end
+    end
+end
+function lamp.leave()                           -- player 2 leaves
+    for _, m in pairs(lamp.kept) do if alive(m.x) and m.x:call("get_RenderOutputID") == m.now then m.x:call("set_RenderOutputID", m.was) end end
+    lamp.kept, lamp.seen, lamp.two = {}, {}, nil
+    if lamp.began then lamp.began = nil save() end
+end
+function lamp.report()
+    return (lamp.off.lamp and "lamps as the game has them this time; " or "") .. (lamp.off.soft and "no soft light for player 2 this time; " or "")
+        .. string.format("told player 1 %d times, player 2 %d, late %d; soft light of player 2 in %d frames", lamp.told[1], lamp.told[2], lamp.late, lamp.soft)
 end
 end)()
 
@@ -9337,6 +9487,7 @@ local function report()
     log.info("camera 2 and the weapons: " .. C.kick.report())
     log.info("camera 2 like the one of the game: " .. C.framing.report())
     log.info("along the gun: " .. C.lens.report())
+    log.info("lights of the players: " .. C.lamp.report())
     log.info(string.format("melee: offered to player 2 %d times, asked %d, behind a wall %d", melee.offers, melee.asks, melee.walls or 0))
     log.info(string.format("camera 2: %.2f of the way back, stopped %d times, turned by itself %d times; interfaces followed %d, corrected %d times", C.free or 1, C.walls or 0, C.spin.n, #hud.order, hud.fixed or 0))
     log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s; %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
@@ -9411,6 +9562,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("second interface", C.twin.step)
     try("models of the case", C.model.step, C.bag)
     try("camera 2", aim_camera)
+    try("lights of the players", C.lamp.step)
     try("models of the case", C.model.aim)
     if cam.on and not cam.whole then try("interfaces", interfaces) end
     try("icons of player 2", C.twin.settle)

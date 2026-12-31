@@ -174,7 +174,7 @@ static int asked; static uint64_t equipped;
 static uint64_t hpp2;
 static uint64_t shared(uint32_t t) {                         /* always the same object for a type */
     if (!same[t]) { same[t] = obj(t, 0x1000); if (t == T_P2) memcpy((void *)(uintptr_t)(same[t] + 0x10), (void *)(uintptr_t)(cond + 0x10), 0xff0); if (t == T_P2) { hpp2 = obj(T_HPC, 0x200); *(int *)(uintptr_t)(hpp2 + 0x10) = 1000; *(int *)(uintptr_t)(hpp2 + 0x14) = 1000; w64(same[t] + 0x148, hpp2);
-        if (!strcmp(mode, "swap")) { uint64_t own = obj(T_GO, 0x100), up = A(calloc(1, 64)); w64(own + 0x20, 1); w64(own + 0x30, *(uint64_t *)(uintptr_t)(the_go + 0x30)); w64(up + 0x10, own); w64(same[t] + 0x258, up); } } }
+        if (!strcmp(mode, "swap") || !strcmp(mode, "aim")) { uint64_t own = obj(T_GO, 0x100), up = A(calloc(1, 64)); w64(own + 0x20, 1); w64(own + 0x30, *(uint64_t *)(uintptr_t)(the_go + 0x30)); w64(up + 0x10, own); w64(same[t] + 0x258, up); } } }
     return same[t];
 }
 static uint64_t given_to[4]; static unsigned long in_since; static bool two_given(void);
@@ -213,7 +213,8 @@ static void f_iconlate(void *c, uint64_t b) { (void)c; uint64_t o = *(uint64_t *
 static uint64_t sighter; static int sights;      /* the reticle: asked from another thread, done on the main one with the second table */
 static uint64_t f_sighted(void *c, uint64_t o) { if (c != ctx || o != sighter || *(uint64_t *)(uintptr_t)(guim + 0x70) == first_table || *(uint64_t *)(uintptr_t)(shared(T_P2) + 0x270) != 0x105) { puts("WRONG RETICLE"); bad++; } if (++sights == 5) puts("reticle asked for on the main thread"); return 0; }
 static uint64_t f_iconset(void *c, uint64_t o, uint64_t id) { (void)c; if (!o || (uint32_t)id != 800) { puts("WRONG PICTURE"); bad++; } return 0; }
-static uint64_t f_comp(void *c, uint64_t go, uint64_t t) { (void)c; (void)go; uint64_t i; memcpy(&i, (void *)(uintptr_t)(t + 0xF0), 8); if (i >= N_TYPES) return 0; if (!comps[i]) { comps[i] = obj((uint32_t)i, 0x1000); if (i == T_CTL1 || i == T_CTL2 || i == T_CTL3) { w64(comps[i] + 0x88, pooled()); *(uint8_t *)(uintptr_t)(comps[i] + 0x50) = 1; } } return comps[i]; }
+static uint64_t hat[2]; static uint64_t f_headof(void *c, uint64_t x);   /* the objects of the two heads */
+static uint64_t f_comp(void *c, uint64_t go, uint64_t t) { (void)c; uint64_t i; memcpy(&i, (void *)(uintptr_t)(t + 0xF0), 8); if (i >= N_TYPES) return 0; if (i == T_HEAD && go && (go == hat[0] || go == hat[1])) return f_headof(c, go == hat[0] ? cond : 0); if (!comps[i]) { comps[i] = obj((uint32_t)i, 0x1000); if (i == T_CTL1 || i == T_CTL2 || i == T_CTL3) { w64(comps[i] + 0x88, pooled()); *(uint8_t *)(uintptr_t)(comps[i] + 0x50) = 1; } } return comps[i]; }
 static bool menuing(void);
 static uint64_t f_vec(float *o, void *c, uint64_t t) { (void)c; (void)t; o[0] = menuing() ? 0 : .3f; o[1] = menuing() ? 0 : .9f; return A(o); }
 /* two controllers, 28 and 29; the game gives the first one to user 0 and nothing to user 1. With a headset there are three: its own one is
@@ -631,7 +632,7 @@ static uint64_t f_tip(void *c, uint64_t unit) {
 static uint64_t f_lookat(void *c, uint64_t x, uint64_t q) { (void)c; (void)x; if (*(uint32_t *)(uintptr_t)(q + 0x30) == 4) heads++; return 0; }
 static uint64_t f_clone(void *c, uint64_t s) { (void)c; uint64_t o = obj(T_CSTAT, 0x190); memcpy((void *)(uintptr_t)(o + 0x10), (void *)(uintptr_t)(s + 0x10), 0x180); return o; }
 static uint64_t f_less(void) { return 0xFFFFFFFF; }
-static uint64_t f_holder(void) { return shared(T_HEAD); }     /* who has the gun */
+static uint64_t f_holder(void *c, uint64_t go) { return go && go == hat[0] ? f_headof(c, cond) : shared(T_HEAD); }     /* who has the gun, or the lamp */
 static void laser(void) {                                    /* and the laser of its gun: from the same place and in the same direction */
     static uint64_t gun; static int n; if (!gun) { gun = obj(T_GUN, 0x200); w64(gun + 0x60, the_go); w64(gun + 0x68, shared(T_GEAR)); w64(gun + 0x190, obj(T_ARG, 0x80)); *(float *)(uintptr_t)(gun + 0x198) = 40; }
     int was = rays; ((void (*)(void *, uint64_t))(void *)(g + 0x49154d0))(ctx, gun);
@@ -669,6 +670,66 @@ static void quick(uint64_t head) {
     if (n == 420) { pushed[1] = 1; move(ctx, head); if (*keeps || walks[0] != asks[0] || walks[2] != asks[2]) { puts("WRONG: PLAYER 2 GOES ON THE SAME WAY FOR EVER"); bad++; } else if (best > .95f) puts("a quick turn of player 2 while it runs: camera 2 goes round to where it runs, and it goes on the same way until the stick moves"); else { printf("WRONG: CAMERA 2 DID NOT GO ROUND: %f\n", best); bad++; } return; }
     move(ctx, head);
     if (walks[0] != way[0] || walks[2] != way[2]) { static int m; if (!m++) puts("WRONG: PLAYER 2 CHANGED ITS WAY DURING A QUICK TURN"); bad++; }
+}
+/* In a dark place each lamp finds it out with the code of the game, which then asks for its owner to be told: it has to be the one that carries it. And the soft light that goes with a camera
+   is placed by the code of the game: the one of player 2, with the camera that the script lends. */
+static uint64_t carrier[2]; static int told[2][2], table_told, puts_soft; static float soft_at[3], soft_turned[4]; static uint32_t soft_on = 9;
+static uint64_t f_bodyof(void *c, uint64_t x) {
+    static uint64_t same_one; (void)c; if (strcmp(mode, "aim")) { if (!same_one) same_one = obj(T_CBODY, 0x1000); return same_one; }
+    int i = x != cond; if (!carrier[i]) carrier[i] = obj(T_PBODY, 0x1000); return carrier[i];
+}
+static uint64_t f_ctxof(void *c, uint64_t x) { (void)c; return head_one && x == head_one && !strcmp(mode, "aim") ? cond : shared(T_P2); }
+static uint64_t f_dark(void *c, uint64_t b) { (void)c; told[b == carrier[1]][1]++; return 0; }
+static uint64_t f_bright(void *c, uint64_t b) { (void)c; told[b == carrier[1]][0]++; return 0; }
+static uint64_t f_bykind(void) { table_told++; return 0; }
+static uint64_t f_putsoft(void *t, const float *v) { (void)t; memcpy(soft_at, v, 12); puts_soft++; return 0; }
+static uint64_t f_turnsoft(void *t, const float *q) { (void)t; memcpy(soft_turned, q, 16); return 0; }
+static uint64_t f_state(void *c, uint64_t x, uint64_t o, uint32_t update, uint32_t draw) { (void)c; (void)x; (void)o; (void)update; soft_on = draw; return 0; }
+static uint64_t f_outof(void *c, uint64_t x) { (void)c; return *(uint32_t *)(uintptr_t)(x + 0x13C); }
+static void f_outto(void *c, uint64_t x, uint32_t v) { (void)c; *(uint32_t *)(uintptr_t)(x + 0x13C) = v; }
+static uint64_t f_zero(void) { return 0; }
+static void slots(uint64_t o, void *f) {                      /* an object whose virtual methods, of the engine and of the game, are all f */
+    uint64_t *vt = (uint64_t *)calloc(0x60, 8) + 4, *own = calloc(0x60, 8), was = **(uint64_t **)(uintptr_t)o; for (int i = 0; i < 0x50; i++) own[i] = vt[i] = A(f);
+    vt[0] = was; vt[-2] = A(own); w64(o, A(vt));
+}
+static void lights(void) {
+    static uint64_t lamp[2], over[2], soft[2], shine[2]; static int n, turns[2][2], frames, left; if (!equipped || !carrier[1] || !*(uint64_t *)(uintptr_t)(mainc + 0x10)) return;
+    if (!lamp[0]) {
+        uint64_t zone = obj(T_ARG, 0x80), busy = obj(T_PCAM, 0x600), one = *(uint64_t *)(uintptr_t)(*(uint64_t *)(uintptr_t)(shared(T_P2) + 0x258) + 0x10);
+        w64(zone + 0x10, 1); w64(zone + 0x58, obj(T_ARG, 0x40)); w64(A(g) + 0x10f336d8, obj(T_ARG, 0x40)); slots(busy, f_zero); w64(busy + 0x10, 1); w64(mainc + 0x88, busy);
+        if (!*(uint64_t *)(void *)(g + 0x10f23a90)) w64(A(g) + 0x10f23a90, obj(T_ARG, 0x60));
+        float *m = (float *)(uintptr_t)(mainc + 0xF0); m[0] = 7; m[1] = 8; m[2] = 9; m[4] = m[5] = m[6] = 0; m[7] = 1;
+        for (int i = 0; i < 2; i++) {
+            uint64_t all = obj(T_ARR, 0x60), hits = obj(T_ARG, 0x60), go = obj(T_GO, 0x100); hat[i] = obj(T_GO, 0x100); w64(hat[i] + 0x20, 1);
+            lamp[i] = obj(T_FLASH, 0x200); slots(lamp[i], f_zero); over[i] = obj(T_LIST, 0x40); w64(over[i] + 0x10, all); w64(all + 0x18, 1ull << 32); w64(all + 0x20, zone); w64(hits + 0x10, 1); *(uint8_t *)(uintptr_t)(hits + 0x30) = 1;
+            w64(lamp[i] + 0x10, hat[i]); w64(lamp[i] + 0x88, over[i]); w64(lamp[i] + 0xA0, hat[i]); *(uint32_t *)(uintptr_t)(lamp[i] + 0xA8) = 100000; w64(lamp[i] + 0xB8, hits); *(uint8_t *)(uintptr_t)(lamp[i] + 0xC0) = 1;
+            soft[i] = obj(T_SOFT, 0x200); shine[i] = obj(T_LIGHT, 0x200); w64(go + 0x20, 1); w64(shine[i] + 0x10, go); *(uint32_t *)(uintptr_t)(shine[i] + 0x13C) = 31; w64(soft[i] + 0x10, i ? one : the_go); w64(soft[i] + 0x58, shine[i]);
+            float *off = (float *)(uintptr_t)(soft[i] + 0x80); off[2] = -2; off[7] = 1;      /* two metres ahead of the camera, turned as it is */
+        }
+        w64(soft[0] + 0xA0, mainc);
+        w64(f_headof(NULL, cond) + 0x10, the_go);
+    }
+    n++;
+    for (int i = 0; i < 2; i++) {                             /* each of them goes in and out at its own time */
+        int in = n / (i ? 70 : 110) & 1, was = *(uint8_t *)(uintptr_t)(lamp[i] + 0x98); if (in != was) turns[i][in]++;
+        *(uint32_t *)(uintptr_t)(over[i] + 0x18) = (uint32_t)in; ((void (*)(void *, uint64_t))(void *)(g + 0x2416fe0))(ctx, lamp[i]);
+        if (told[i][0] != turns[i][0] || told[i][1] != turns[i][1]) { static int m; if (m++ < 3) printf("WRONG: THE LAMP OF PLAYER %d WENT IN %d TIMES AND OUT %d, AND ITS OWNER WAS TOLD %d AND %d\n", i + 1, turns[i][1], turns[i][0], told[i][1], told[i][0]); bad++; }
+    }
+    if (table_told) { static int m; if (!m++) puts("WRONG: THE GAME LOOKED FOR SOMEBODY OF THAT KIND"); bad++; }
+    if (n == 600) printf("the lamps of the two players: each owner was told in time, %d and %d times\n", told[0][0] + told[0][1], told[1][0] + told[1][1]);
+    /* what the script did with the one of player 2 in the frame before */
+    if (n > 1 && puts_soft) {
+        for (int i = 0; i < 3; i++) if (__builtin_fabsf(soft_at[i] - beside[i] - 2 * along[i]) > .6f) left++;       /* the arms measure from beside the camera and not from it */
+        if (soft_on == 1) frames++;
+    }
+    if (*(uint64_t *)(uintptr_t)(soft[1] + 0xA0)) { puts("WRONG: THE SOFT LIGHT OF PLAYER 2 KEPT THE CAMERA"); bad++; }
+    puts_soft = 0; soft_on = 9; ((void (*)(void *, uint64_t))(void *)(g + 0x4637ca0))(ctx, soft[0]);
+    if (soft_on != 1 || soft_at[0] != 7 || soft_at[1] != 8 || soft_at[2] != 7) { static int m; if (!m++) printf("WRONG: THE SOFT LIGHT OF PLAYER 1 IS AT %f %f %f, %u\n", soft_at[0], soft_at[1], soft_at[2], soft_on); bad++; }
+    puts_soft = 0; soft_on = 9; ((void (*)(void *, uint64_t))(void *)(g + 0x4637ca0))(ctx, soft[1]);
+    if (n == 800) {
+        printf("the soft light of player 2 was on and with camera 2 in %s frames, away from it in %d; outputs %u and %u\n", frames > 500 ? "all" : "TOO FEW", left, *(uint32_t *)(uintptr_t)(shine[0] + 0x13C), *(uint32_t *)(uintptr_t)(shine[1] + 0x13C));
+        if (frames <= 500) printf("only %d\n", frames);
+    }
 }
 static void aims(uint64_t head) {
     static uint64_t unit, eyes; static int n; uint64_t one = 1ull << 32 | 1, p2 = shared(T_P2);
@@ -781,7 +842,7 @@ static void redirect(uint8_t *mt) {
     int32_t zero = (int32_t)((int64_t)(stub - g) - (int64_t)ENC_BASE); stub += 16;
     for (char *r = getenv("REAL"); r && *r; r = strchr(r, ',') ? strchr(r, ',') + 1 : "") { uint64_t a = strtoull(r, NULL, 16); keep[a] = 1; spare(real, a, 5); }
     keep[UPDATE_AT] = 1;
-    static const uint32_t aim[] = {0x212aa20, 0x212e1e0, 0x27dea00, 0x6aea180, 0x64f37e0, 0x49154d0, 0x51d1630, 0x3ac3870, 0x3ac35c0};       /* the arms of a player, from the camera to the ray; a part of a gun; its laser; a quick turn */
+    static const uint32_t aim[] = {0x2416fe0, 0x4637ca0, 0x212aa20, 0x212e1e0, 0x27dea00, 0x6aea180, 0x64f37e0, 0x49154d0, 0x51d1630, 0x3ac3870, 0x3ac35c0};       /* the arms of a player, from the camera to the ray; a part of a gun; its laser; a quick turn */
     for (unsigned i = 0; i < sizeof aim / sizeof *aim; i++) keep[aim[i]] = 1;
     for (uint32_t i = 0; i < N_METH; i++) {
         int32_t e; memcpy(&e, mt + i * 12ull + 8, 4);
@@ -817,7 +878,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof, f_clone, f_change, f_contacts, f_padcount, f_padkind, f_shopitem, f_mount, f_mounted}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof, f_clone, f_change, f_contacts, f_padcount, f_padkind, f_shopitem, f_mount, f_mounted, f_bodyof, f_ctxof, f_outof, f_outto}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
@@ -831,7 +892,8 @@ static void redirect(uint8_t *mt) {
     w64(A(g) + 0xc70f938, A(memcpy));                        /* the game's import, used by the wrappers that return a structure */
     if (the_go) {                                            /* the ones the script hooks and that need more of the game than there is here */
         static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x87d100, f_busy}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x7e45680, f_output}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}, {0x3aa91b0, f_nothing}, {0x1e1a510, f_shortcuts}, {0x64f53d0, f_fired}, {0x4e9ebc0, f_shakeasked}, {0x3c1b490, f_nothing}, {0x2d19b50, f_nothing}, {0x212b330, f_tip}, {0x27c1600, f_aimray}, {0x61745a0, f_lookat}, {0x29df150, f_stickof}, {0x4679a20, f_options}, {0x50c3620, f_common},
-            {0x21b41c0, f_slotof}, {0x493e650, f_gunof}, {0x2afb490, f_weaponof}, {0x4609e40, f_nothing}, {0x4982f90, f_nothing}, {0x3c37250, f_holder}};
+            {0x21b41c0, f_slotof}, {0x493e650, f_gunof}, {0x2afb490, f_weaponof}, {0x4609e40, f_nothing}, {0x4982f90, f_nothing}, {0x3c37250, f_holder},
+            {0x2d1b8c0, f_dark}, {0x2d1bc50, f_bright}, {0x4e7cea0, f_bykind}, {0x6a67ce0, f_putsoft}, {0x6a68db0, f_turnsoft}, {0x48f7f40, f_state}, {0x69b5360, f_zero}};
         for (unsigned i = 0; i < sizeof own / sizeof *own; i++) {
             uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
             memcpy(code + 10, &own[i].to, 8); memcpy(g + own[i].at, code, sizeof code);
@@ -873,8 +935,8 @@ static void *loop(void *x) {
         if (update_at) camera();
         if (update_at && (headset() || !strcmp(mode, "aim")) && asked && calls % 400 == 200) parts();
         if (keys && f_busy()) for (uint64_t u = 0; u < 2; u++) ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x29de830))(ctx, cmd[u], keys, u);      /* player 2 is not there, and the game goes on asking */
-        if (update_at && strcmp(mode, "swap")) door();        /* the made-up door takes both players for the same body */
-        for (int k = 0; entries && k < 6; k++) { uint8_t *e = entries + (40 + k * 7) * 0xD0; uint64_t f, o, adj; memcpy(&f, e + 8, 8); memcpy(&o, e, 8); memcpy(&adj, e + 0x10, 8); o += adj;
+        if (update_at && strcmp(mode, "swap") && strcmp(mode, "aim")) door();        /* the made-up door takes both players for the same body */
+        for (int k = 0; entries && k < 6; k++) { if (k == 3 && !strcmp(mode, "aim")) lights(); uint8_t *e = entries + (40 + k * 7) * 0xD0; uint64_t f, o, adj; memcpy(&f, e + 8, 8); memcpy(&o, e, 8); memcpy(&adj, e + 0x10, 8); o += adj;
             if (f & 1) memcpy(&f, (void *)(uintptr_t)(*(uint64_t *)(uintptr_t)o + f - 1), 8);       /* the engine calls it this way */
             ((void (*)(void *))(uintptr_t)f)((void *)(uintptr_t)o); }
         calls++; clothes();
