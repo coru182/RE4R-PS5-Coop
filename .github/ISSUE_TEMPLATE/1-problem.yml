@@ -1,0 +1,69 @@
+name: Something went wrong
+description: The game closed, something does not work, or it looks wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. The report file is what tells the most: [which one, and how to get it](https://github.com/coru182/RE4R-PS5-Coop/blob/main/docs/reporting.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected to see.
+      placeholder: Player 2 opened their case next to the merchant and the screen went back to one player.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where in the game
+      placeholder: Chapter 3, next to the lake, right after getting off the boat
+    validations:
+      required: true
+  - type: dropdown
+    id: again
+    attributes:
+      label: Does it happen again?
+      options:
+        - Every time
+        - Sometimes
+        - Only once
+        - I have not tried again
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Drag `/data/re4core/re4coop.txt` here. If the game closed by itself and you have played since, `re4coop_crash.txt`. There are no names, accounts or network addresses in it.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of the mod
+      description: Co-op menu, page Report. It is also in the first line of the file.
+      placeholder: 0.1.0 alpha, build 14
+    validations:
+      required: true
+  - type: input
+    id: console
+    attributes:
+      label: Console and firmware
+      placeholder: PS5 Pro, 14.23
+    validations:
+      required: true
+  - type: dropdown
+    id: marked
+    attributes:
+      label: Did you mark the moment in the menu?
+      options:
+        - "Yes"
+        - "No"
+        - The game closed by itself
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: A picture or a video, how many controllers were on, other payloads that were running, whether it goes away when player 2 leaves and joins. Please, no files of the game.

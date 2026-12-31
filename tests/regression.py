@@ -49,8 +49,8 @@ with tempfile.TemporaryDirectory() as d, ThreadPoolExecutor(4) as p:
         print("   %-6s %-7s %d checks"%("ok" if c==0 else "FAILED",t,n))
         if c: bad.append("test "+t); print("\n".join("          "+l[:200] for l in o.split("\n") if l and not re.match("ok|OK",l))[:1500])
     text={t:"\n".join(l for l in o.split("\n") if l.startswith("ok")) for t,(c,o) in new.items()}
-    text["coop"]=open(os.path.join(here,"test_coop.py"),encoding="utf-8").read()
-    fine={t:c==0 for t,(c,o) in {**new,**rest}.items()}
+    text["coop"]=open(os.path.join(here,"test_coop.py"),encoding="utf-8").read(); text["start"]=open(os.path.join(here,"test_lua.py"),encoding="utf-8").read()
+    fine={t:c==0 for t,(c,o) in {**new,**rest}.items()}; fine["start"]=fine.get("lua")
     lost=0; rows=0
     for title,part in (("2. What has been seen working on a console",page.split("## Not seen")[0]),("3. What has not been seen on a console yet",page.split("## Not seen")[1])):
         print(title)
@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as d, ThreadPoolExecutor(4) as p:
             miss=[]
             for x in c[-1].split("; "):
                 t,_,w=x.partition(": "); w=w.strip()
-                if quick and t=="coop": continue
+                if quick and t in("coop","start"): continue
                 if t not in text or w not in text[t] and not(w=="all right" and fine.get(t)): miss.append("no longer checked: "+x)
                 elif not fine.get(t): miss.append("test %s fails"%t)
             rows+=1

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: How to get the report
+    url: https://github.com/coru182/RE4R-PS5-Coop/blob/main/docs/reporting.md
+    about: Which file to send, where it is, and what is in it.
+  - name: What works and what does not yet
+    url: https://github.com/coru182/RE4R-PS5-Coop#status
+    about: Look here first. What is not there yet does not need a report.

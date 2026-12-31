@@ -1,0 +1,46 @@
+name: My version of the game is not supported
+description: The payload says that this version of RE4 is not supported yet, or that it is not the supported executable.
+title: "Game version: "
+labels: [game version]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Nothing in your game was touched. The report says which version it is, and with it more builds can be added.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: Drag `/data/re4core/re4coop.txt` here, right after the message.
+    validations:
+      required: true
+  - type: input
+    id: id
+    attributes:
+      label: Title ID and version of the game
+      description: On the console, in the information of the game.
+      placeholder: PPSA07412, 01.000.000
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Edition
+      options:
+        - Resident Evil 4
+        - Resident Evil 4 Gold Edition
+        - Another one
+    validations:
+      required: true
+  - type: input
+    id: console
+    attributes:
+      label: Console and firmware
+      placeholder: PS5, 9.60
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Please, no files of the game.

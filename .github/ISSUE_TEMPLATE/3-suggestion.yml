@@ -1,0 +1,18 @@
+name: An idea, or something that works
+description: Something you would like the co-op to do, or something new that you have seen working.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Tell
+      description: |
+        An idea: what for, and how you picture it. If another mod does it, say which one.
+        Something that works: what it was, where in the game, and drag `/data/re4core/re4coop.txt` here. It moves to the list of what is looked after in every version.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of the mod
+      placeholder: 0.1.0 alpha, build 14
