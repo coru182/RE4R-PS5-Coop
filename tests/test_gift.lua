@@ -69,7 +69,7 @@ local C = { n = 1000, set = {}, two = {}, one = {}, p1 = p1, p2 = p2, armed = tr
 local S, cast = { stage = "ready" }, { now = { name = "Ada" }, all = { { "Ada", 380000, 200031 }, { "Ashley", 110000, 200030 }, { "Luis", 200032, 200033 } } }
 local env = setmetatable({ C = C, S = S, cast = cast, min = math.min, max = math.max, abs = math.abs, GROUP = 2, INDEX = 9, ITEMS = 0x38, addr = function(o) return o and o.a or 0 end, log = { info = function(s) logs[#logs + 1] = s if s:find("ERROR") then print(s) os.exit(1) end end },
     node = function(o, k) local q = o:read_qword(k) return q ~= 0 and mem[q] or nil end, single = function(n) return SINGLES[n] end, thread = { get_hook_storage = function() return stack[#stack] end },
-    try = function(_, f, ...) return f(...) end, ValueType = { new = function() return { write_qword = function(g, k, v) g[k] = v end } end },
+    hold = function(o) return o end, try = function(_, f, ...) return f(...) end, ValueType = { new = function() return { write_qword = function(g, k, v) g[k] = v end, set_field = function(g, k, v) g[k] = v end } end }, Vector3f = { new = function(x, y, z) return { x = x, y = y, z = z } end },
     json = { load_file = function(n) return files[n] end, dump_file = function(n, t) files[n] = t end },
     sdk = { PreHookResult = { SKIP_ORIGINAL = "skip" }, to_ptr = function(p) return p end, to_int64 = function(p) return type(p) == "table" and p.a or p end, to_managed_object = function(p) return type(p) == "table" and p or mem[p] end, hook = function(m, a, b) hooks[m] = { a, b } end,
         create_instance = function(t) assert(t == "chainsaw.gui.ItemGetLogRequest") return obj(t, { [".ctor(System.Int32, chainsaw.ItemID, chainsaw.gui.LogOwnerType, chainsaw.StatusEffectID)"] = function(o, n, id) o.n, o.id = n, id end }) end,
@@ -104,16 +104,30 @@ local function dictionary(pairs_) local d = obj("dictionary") d.keys, d.on = {},
     ["Add(chainsaw.ItemCommandType, System.Boolean)"] = function(_, k, v) assert(d.on[k] == nil and type(v) == "boolean") d.keys[#d.keys + 1], d.on[k] = k, v end } for _, x in ipairs(pairs_) do d:call("Add(chainsaw.ItemCommandType, System.Boolean)", x[1], x[2]) end return d end
 local gui, panel = obj("chainsaw.gui.commandmenu.ItemCommandMenuGui"), obj("chainsaw.AcCommandMenuGuiBehavior")
 panel.f._ItemCommandMenuGui = gui
-local where, shown = { x = 10, y = 20, z = 0 }, nil
-local function spot(t) return obj(t, { get_Position = where, get_DisplaySize = { w = 150, h = 20 } }) end
-local function line(k, on, o)
-    local l = obj("chainsaw.gui.commandmenu.ItemCommandGui")
+-- Where everything is on a line, in the units of the panel, as measured in the photos of the console: the name starts at 50,
+-- "Give to Ashley" was 113 wide, the arrows are 24 to each side of the amount, and the bar ends at 226.
+local shown, pool, BAR = nil, {}, 226
+local LETTERS = { G = 778, D = 722, A = 667, L = 556, P = 667, i = 222, l = 222, j = 222, v = 500, y = 500, s = 500, r = 333, t = 278, [" "] = 278, m = 833 }        -- of the font, in thousandths of its size
+local function wide(word, w) local n = 0 for c in word:gmatch "." do n = n + (LETTERS[c] or 556) end return n * 17.53e-3 * w / 18 end
+local function sizes(w, h) return { get_field = function(_, k) return k == "w" and w or k == "h" and h or error(k) end } end
+local function spot(t, x) local o = obj(t) o.x = x o.does = { get_Position = function() return { x = o.x, y = 1, z = 0 } end, set_Position = function(_, p) assert(p.y == 1 and p.z == 0) o.x = p.x o.sets = (o.sets or 0) + 1 end } return o end
+local function line(k, on, o, i)
+    local l = pool[i] or obj("chainsaw.gui.commandmenu.ItemCommandGui")              -- they are used again and again, for any option
+    pool[i] = l
     l.m[0x10], l.m[0x14], l.m[0x15], l.m[0x18], l.m[0x1C] = k, on and 1 or 0, (k == 12 or k == 14) and o.n >= 2 and 1 or 0, o.n, o.n
     l.word, l.picture = WORDS[k], PICTURES[k] or k
-    l.f._CommandText, l.f._IconTexture, l.f._ItemCommandNumGui = spot("via.gui.Text"), obj("via.gui.Texture", { set_UVPatternNo = function(_, n) l.picture = n end }), obj("num")
-    l.f._CommandText.does["set_Message(System.String)"] = function(_, s) l.word = s end
-    for _, n in ipairs { "_NumText", "_CursorLeftTex", "_CursorRightTex" } do l.f._ItemCommandNumGui.f[n] = spot("via.gui.Texture") end
+    if l.text then return l end
+    l.text, l.num, l.font = spot("via.gui.MaterialText", 50), obj("chainsaw.gui.commandmenu.ItemCommandNumGui"), 18
+    l.f._CommandText, l.f._IconTexture, l.f._ItemCommandNumGui = l.text, obj("via.gui.Texture", { set_UVPatternNo = function(_, n) l.picture = n end }), l.num
+    l.text.does["set_Message(System.String)"] = function(_, s) l.word = s end
+    l.text.does.get_FontSize, l.text.does["set_FontSize(via.Size)"] = function() return sizes(l.font, 18) end, function(_, z) assert(z.h == 18) l.font = z.w end
+    l.text.does.get_DisplaySize = function() return sizes(l.odd or wide(l.laid and l.laid[1] or "", l.laid and l.laid[2] or 18), 20) end        -- of what was drawn last
+    l.num.f._RootPanel, l.num.f._CursorLeftTex, l.num.f._CursorRightTex = spot("via.gui.Panel", 180), spot("via.gui.Texture", -24), spot("via.gui.Texture", 24)
     return l
+end
+local function fits(l)                          -- between the name and the arrow, and between the other arrow and the end of the bar; how wide the letters are
+    local at_ = l.num.f._RootPanel.x
+    return at_ - 24 - 4.2 - 50 - wide(l.word, l.font), BAR - at_ - 24 - 4.2, l.font / 18
 end
 local function chosen() return shown[gui.m[0x14] + 1] end
 gui.does = { ["get__CurrSelectedCommandGui()"] = chosen, ["addCount(System.Int32)"] = function(_, n) local l = chosen() if l.m[0x15] == 1 and l.m[0x18] + n <= l.m[0x1C] then l.m[0x18] = l.m[0x18] + n sounds[#sounds + 1] = "click" end end,
@@ -124,12 +138,31 @@ local function draw(d, o)
         local all, l = {}, {}
         for i, k in ipairs(d.keys) do all[i] = { k = k, i = i, r = through("chainsaw.InventoryManager.getCommandMenuPriority", { THREAD, manager, k }, function(a) return RANK[a[3]] end) } end
         table.sort(all, function(a, b) if a.r ~= b.r then return a.r < b.r end return a.i < b.i end)
-        for i, x in ipairs(all) do l[i] = line(x.k, d.on[x.k], o) end
+        for i, x in ipairs(all) do l[i] = line(x.k, d.on[x.k], o, i) end
         shown, gui.f._CommandGuis, gui.m[0x14] = l, list(l), 0
         while l[gui.m[0x14] + 1].m[0x14] == 0 do gui.m[0x14] = gui.m[0x14] + 1 end
     end)
 end
 local state = obj("chainsaw.ItemWindowGuiState_AttacheCaseSelectCommand", { ["get__CommandMenuGuiBehavior()"] = panel })
+-- the line of help below: the game asks for it by the number of a text, and the panel takes it a little later
+local HELP = { [0] = "Use item.", "Equip item.", [6] = "Register a shortcut.", [7] = "Craft item.", [8] = "Examine item.", [10] = "Discard item." }
+local help, asked = obj("chainsaw.GeneralGuideGuiBehavior"), nil
+help.word = "" help.f._GuideText = obj("via.gui.Text", { ["set_Message(System.String)"] = function(_, s) help.word = s end })
+state.does["updateGuide(chainsaw.gui.GuideButtonType, System.Guid, System.Single, System.Int32)"] = function(_, kind, g, v, n) assert(kind == 0x14 and v == -1 and n == 0) asked = obj("OpenParam") asked.m[0x18], asked.m[0x20] = g[0], g[8] end
+local function guided()                         -- another option is selected
+    through("chainsaw.ItemWindowGuiState_AttacheCaseSelectCommand.onUpdateGuide", { THREAD, state }, function()
+        local k = chosen().m[0x10]
+        if HELP[k] then state:call("updateGuide(chainsaw.gui.GuideButtonType, System.Guid, System.Single, System.Int32)", 0x14, { [0] = k + 1, [8] = 77 }, -1, 0) end       -- nothing for the others
+    end)
+end
+local function drawn_()                         -- a frame is drawn
+    for _, l in pairs(pool) do l.laid = { l.word, l.font } end
+    if asked then
+        local p = asked
+        asked = nil
+        through("chainsaw.GeneralGuideGuiBehavior.setup", { THREAD, help, p }, function() help.word = p.m[0x18] ~= 0 and HELP[p.m[0x18] - 1] or "" end)
+    end
+end
 local OPTIONS = { [HANDGUN] = { { 8, true }, { 10, true } }, [HERB] = { { 0, true }, { 7, true }, { 8, true }, { 10, true } }, [POWDER] = { { 7, true }, { 8, true }, { 10, true } }, [FLASH] = { { 1, true }, { 6, true }, { 8, true }, { 10, true } }, [KEY] = { { 8, true } }, [PISTOL] = { { 1, true }, { 6, true }, { 8, true } } }
 local function open(o)                         -- something is chosen in the case of player 1
     copy.has = {} for _, s in ipairs(one.slots) do copy.has[s.m[0x18]] = s.n end
@@ -140,9 +173,10 @@ local function open(o)                         -- something is chosen in the cas
         local a = obj("args") a.m[0x10], a.m[0x30] = one.a, o.a
         draw(through("chainsaw.InventoryManager.getItemCommandMenu", { THREAD, manager, a }, function() return dictionary(OPTIONS[o.id]) end), o)
     end)
+    guided()
 end
 local function words() local s = {} for i, l in ipairs(shown) do s[i] = (l.m[0x14] == 0 and "-" or "") .. l.word end return table.concat(s, ", ") end
-local function go(what) for i, l in ipairs(shown) do if l.word == what then gui.m[0x14] = i - 1 return end end error("there is no " .. what .. " in " .. words()) end
+local function go(what) for i, l in ipairs(shown) do if l.word == what then gui.m[0x14] = i - 1 guided() return end end error("there is no " .. what .. " in " .. words()) end
 local function move(way, n) for _ = 1, n or 1 do through("chainsaw.ItemWindowGuiState_AttacheCaseSelectCommand.onMove", { THREAD, state, way }, function() end) end end
 local back
 local function decide()
@@ -153,7 +187,7 @@ local function decide()
         if l.m[0x10] == 12 then back = true end                -- what the game does with it in a case: back to it, without a sound
     end)
 end
-local function run(n) for _ = 1, n or 1 do C.n = C.n + 1 gift.step() end end
+local function run(n) for _ = 1, n or 1 do C.n = C.n + 1 gift.step() drawn_() end end
 local LEFT, RIGHT = 2, 3
 local function same(o) return copy.has[o.m[0x18]] == o.n end
 ---- what is offered
@@ -162,7 +196,7 @@ one, two = case(60, bullets, herb, gun, key, powder), case(60, item(HANDGUN, 10)
 open(bullets) check(words() == "Examine, Give to Ada, Discard", "ammunition: one more option, after Examine: " .. words())
 check(shown[2].picture == 14 and shown[1].picture == 8 and shown[3].picture == 10, "with its own picture")
 check(shown[2].m[0x18] == 30 and shown[2].m[0x15] == 1, "it starts from all of them, as the game does when something is sold")
-check(table.concat(logs, "\n"):find("giving: Give to Ada, its text at 10 20, 150 wide", 1, true) ~= nil, "where its text and its amount are goes to the report, once") local told = #logs open(bullets) check(#logs == told, "and only once")
+check(table.concat(logs, "\n"):find("giving: Give to Ada, its text at 50 1; how many at 180 1, between -24 1 and 24 1", 1, true) ~= nil, "where its text and its amount are goes to the report, once") local told = #logs open(bullets) check(#logs == told, "and only once")
 open(herb) check(words() == "Use, Craft, Examine, Give to Ada, Discard" and gui.m[0x14] == 0, "herbs: " .. words()) open(powder) check(words() == "Craft, Examine, Give to Ada, Discard", "resources: " .. words())
 open(gun) check(words() == "Equip, Examine, Register Shortcut", "not weapons: " .. words()) open(key) check(words() == "Examine", "nor what cannot be thrown away")
 for _, x in ipairs { { "Ashley", "Give to Ashley" }, { "Luis", "Give to Luis" }, { "Leon", "Give to Player 2" } } do cast.now = { name = x[1] } open(bullets) check(shown[2].word == x[2], "with the name of who player 2 is now: " .. shown[2].word) end
@@ -170,6 +204,25 @@ cast.now = nil open(bullets) check(shown[2].word == "Give to Player 2", "with th
 cast.now = { name = "Ada" } check(gift.called(1) == "Give to Leon", "and in the case of player 2, the one of player 1: " .. gift.called(1)) kind = 380000 cast.now = { name = "Luis" } check(gift.called(1) == "Give to Ada", "whoever it is") kind = 5 check(gift.called(1) == "Give to Player 1", "or the player, if it is not known") kind, cast.now = 100000, { name = "Ada" }
 C.p2 = nil open(bullets) check(words() == "Examine, Discard", "without player 2 nothing is there") C.p2, C.armed = p2, nil open(bullets) check(words() == "Examine, Discard", "nor until it has a case of its own") C.armed, S.stage = true, "waiting" open(bullets) check(words() == "Examine, Discard", "nor while it is on its way") S.stage = "ready"
 local mine = two two = one open(bullets) check(words() == "Examine, Discard", "nor if both had the same case") two = mine
+---- there is room for the name. In the photos the arrow was on top of the end of it
+for _, x in ipairs { "Ada", "Luis", "Ashley", "Leon" } do
+    cast.now = { name = x } open(bullets)
+    local l = shown[2]
+    local a0 = fits(l)
+    run(60)
+    local a, b, k = fits(l)
+    check(a0 >= 2 and a >= 4 and b >= 1.5 and k > 0.8, string.format("%s: %.1f from the name to the arrow, %.1f from the other one to the end of the bar, letters %.2f as wide", l.word, a, b, k))
+    if x == "Ada" then check(k == 1, "a short name is left as it is") end
+end
+check(180 - 24 - 4.2 - 50 - wide("Give to Ashley", 18) < -10, "as it was, the arrow was over the last two letters")
+do local l = shown[2] open(gun) check(l.word == "Examine" and l.font == 18 and l.num.f._RootPanel.x == 180, "with another thing that line has another option, and is as the game had it") end
+local lang = C.tr C.tr = function(_, es) return es end cast.now = { name = "Leon" } open(bullets) run(60) do local a, b, k = fits(shown[2]) check(shown[2].word == "Dar al jugador 2" and a >= 4 and b >= 1.5 and k > 0.8, string.format("in Spanish too: %.1f, %.1f, %.2f", a, b, k)) end C.tr = lang
+cast.now = { name = "Ashley" } open(bullets) run(5) shown[2].num.f._RootPanel.x = 180 run(60) do local a, b = fits(shown[2]) check(a >= 4 and b >= 1.5, "also if one of its animations puts the amount back") end
+open(bullets) shown[2].odd = 900 run(60) do local a, b = fits(shown[2]) check(a >= 2 and b >= 1.5, "and if it says that it is of a size that it cannot have") end shown[2].odd = nil
+---- the line of help below
+cast.now = { name = "Ashley" } open(bullets) run(2) check(help.word == "Examine item.", "help: " .. help.word) go "Give to Ashley" run(2) check(help.word == "Give item to Ashley.", "with the option of giving it is another: " .. help.word) go "Discard" run(2) check(help.word == "Discard item.", "and then the one of the game")
+go "Give to Ashley" run(2) cast.now = nil open(bullets) go "Give to Player 2" run(2) check(help.word == "Give item to Player 2.", help.word) C.tr = function(_, es) return es end open(bullets) go "Dar al jugador 2" run(2) check(help.word == "Dar el objeto al jugador 2.", help.word) C.tr = lang
+cast.now = { name = "Ada" }
 ---- how many, and doing it
 open(bullets) go "Give to Ada" move(LEFT, 3) check(chosen().m[0x18] == 27, "left: one less each time") move(RIGHT) check(chosen().m[0x18] == 28, "right: one more") move(RIGHT, 9) check(chosen().m[0x18] == 30, "never more than there are") move(LEFT, 99) check(chosen().m[0x18] == 1, "nor less than one")
 move(RIGHT, 9) go "Examine" move(LEFT, 2) check(shown[2].m[0x18] == 10, "over another option left and right do nothing") move(0) move(1) check(shown[2].m[0x18] == 10, "and up and down are left to the game")
@@ -197,7 +250,7 @@ THREAD = 8 through("chainsaw.ItemWindowGuiState_AttacheCaseSelectCommand.onEnter
 files[FILE] = nil fresh() one, two = case(60, item(HANDGUN, 9)), case(60)
 open(one.slots[1]) check(files[FILE].trying == "list 2", "the first time it is noted") run(299) check(files[FILE].trying == "list 2", "for a while") run(2) check(files[FILE].trying == nil and files[FILE].fine["list 2"] == true, "and then that it went well")
 go "Give to Ada" move(LEFT, 2) decide() check(files[FILE].trying == "give 2", "and the same with giving") run(302) check(files[FILE].fine["give 2"] == true and files[FILE].trying == nil, "too") local kept = files[FILE] open(one.slots[1]) go "Give to Ada" decide() check(files[FILE] == kept, "then no more")
-files[FILE] = { version = 1, trying = "give 2", fine = { ["list 2"] = true } } logs = {} fresh() one = case(60, item(HANDGUN, 9))
+files[FILE] = { version = 2, trying = "give 2", fine = { ["list 2"] = true } } logs = {} fresh() one = case(60, item(HANDGUN, 9))
 check(logs[1]:find("^@Giving things to the other player is left out this time") ~= nil and files[FILE].trying == nil, "if it closed, it says so and it is left out this time") open(one.slots[1]) check(words() == "Examine, Discard", "the list is as the game has it")
 fresh() open(one.slots[1]) check(words() == "Examine, Give to Ada, Discard", "and the next time it is tried again")
 files[FILE] = nil fresh()

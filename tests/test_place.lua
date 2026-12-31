@@ -53,9 +53,11 @@ local function player(x, y, z)
     return p
 end
 local one, two = player(52.98, 2.48, -50.95), player(0, 0, 0)
-local C = { n = 1000, p1 = one, p2 = two, one = {}, two = {} }
+local eye1                                      -- camera 1, which the game asks for bodies too close to it
+local C = { n = 1000, p1 = one, p2 = two, one = {}, two = {}, lens = {}, framing = { main = function() return eye1 and { read_float = function(_, o) return eye1[({ [0xF0] = 1, [0xF4] = 2, [0xF8] = 3 })[o]] end } end } }
 local env = setmetatable({ C = C, S = {}, cast = {}, min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, sin = math.sin, cos = math.cos, wall = wall, Vector3f = { new = vec }, log = { info = function(s) logs[#logs + 1] = s end },
     vec = function(p) return string.format("%.2f %.2f %.2f", p.x, p.y, p.z) end,
+    comp = function() end,
     try = function(n, f, ...) local ok, a = pcall(f, ...) if not ok then errors[#errors + 1] = n .. ": " .. tostring(a) end return a end }, { __index = _G })
 assert(load(part("local function go_to(stage)", "-- Who player 2 looks like.", " C.bring = bring bring_now = bring"), "bring", "t", env))()
 env.bring = env.bring_now
@@ -101,6 +103,16 @@ for d = 0, 270, 90 do scene("a slope of twenty five degrees, looking at " .. d, 
 scene("stairs", function(a) return Y + math.floor((a - one.x) / 0.3 + 0.5) * 0.17 end) check(apart() > 0.5, "on another step")
 scene("a low wall", flat, function(a, b, c) box(a + 0.5, b, c - 5, a + 0.7, b + 0.7, c + 5) end) check(two.x < one.x, "not at the other side of it")
 scene("a table", flat, function(a, b, c) box(a + 0.4, b, c - 1, a + 2, b + 0.8, c + 1) end) check(two.y < Y + 0.1, "not on it")
+---- camera 1. The first time on the console it came in at 90 cm from it, and the game took its body away
+local function from_eye() return math.sqrt((two.x - eye1[1]) ^ 2 + (two.z - eye1[3]) ^ 2) end
+local function corner(a, b, c) box(a + 0.7, b - 1, c - 5, a + 1.1, b + 3, c + 5) box(a - 1.1, b - 1, c - 0.3, a - 0.7, b + 3, c + 5) end
+scene("a wall at each side", flat, corner) check(two.z < one.z and two.x < one.x, "behind, to the left: where it came in on the console")
+eye1 = { two.x - 0.23, Y + 1.5, two.z + 0.88 } scene("the same with camera 1 there", flat, corner) check(from_eye() > 1.2, string.format("another place, %.2f m from camera 1", from_eye()))
+for d = 0, 315, 45 do eye1 = { one.x - 0.45 * math.cos(math.rad(d)) - 1.6 * math.sin(math.rad(d)), Y + 1.6, one.z + 0.45 * math.sin(math.rad(d)) - 1.6 * math.cos(math.rad(d)) } scene("camera 1 behind it, looking at " .. d, flat, nil, d) check(from_eye() > 1.2, "away from it") end
+eye1 = { one.x, Y + 1.5, one.z - 1.3 }
+scene("a passage one metre wide with camera 1 behind", flat, function(a, b, c) box(a - 1, b - 1, c - 9, a - 0.5, b + 3, c + 9) box(a + 0.5, b - 1, c - 9, a + 1, b + 3, c + 9) end) check(two.z > one.z, "it comes in ahead")
+scene("the same without a way ahead", flat, function(a, b, c) box(a - 1, b - 1, c - 9, a - 0.5, b + 3, c + 9) box(a + 0.5, b - 1, c - 9, a + 1, b + 3, c + 9) box(a - 1, b - 1, c + 0.5, a + 1, b + 3, c + 1) end) check(two.z < one.z and logs[#logs]:find("next to camera 1", 1, true), "next to camera 1, which is better than in a wall: " .. logs[#logs])
+eye1 = nil
 ---- player 1 is not on the floor
 boxes, ground = {}, flat C.n = C.n + 5 spot.step() local px, pz = one.x, one.z
 one.y, one.x, one.floor = Y + 2.5, one.x + 0.5, false spot.step() C.bring() check(two.y < Y + 0.1 and math.abs(two.x - px) < 1.5, "player 1 is on a ladder: it waits at the foot of it") one.x, one.y, one.floor = px, Y, true

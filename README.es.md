@@ -72,17 +72,17 @@ Un programa que se carga dentro del juego abierto, trae Lua 5.4 y ofrece funcion
 
 ## Estado
 
-**Jugado en una consola:** entrar y salir, pantalla dividida y cámaras; moverse, apuntar y disparar; puertas; aturdir enemigos, patadas y remates con el botón del juego, daño, caer y levantarse; juntar cosas (las armas, los tesoros, las llaves y la plata van para el jugador 1); el maletín del jugador 2 entero; su interfaz; vibración y luz del segundo control; Ada, Ashley y Luis, bien agarrados a su pistola, y cambiar entre ellos sin salir; la vista previa de lo que el jugador 2 tiene cerca y el brillo sobre lo que dejan los enemigos; el menú del co-op. En una PS5 Pro son 60 cuadros por segundo con dos jugadores, medidos en los primeros capítulos.
+**Jugado en una consola:** entrar y salir, pantalla dividida y cámaras; moverse, apuntar y disparar; puertas; aturdir enemigos, patadas y remates con el botón del juego, frenar golpes con el cuchillo con los tiempos del jugador 1, daño, caer y levantarse; juntar cosas (las armas, los tesoros, las llaves y la plata van para el jugador 1); el maletín del jugador 2 entero; dar balas, hierbas, materiales y granadas de un maletín al otro; su interfaz, con sus balas también cuando recarga; vibración y luz del segundo control; Ada, Ashley y Luis, bien agarrados a su pistola, y cambiar entre ellos sin salir; la vista previa de lo que el jugador 2 tiene cerca y el brillo sobre lo que dejan los enemigos; el menú del co-op. En una PS5 Pro son 60 cuadros por segundo con dos jugadores, medidos en los primeros capítulos.
 
 **Nuevo en esta versión, probado solo en un simulador.** Los reportes sobre esto son los que más valen, también los que digan que anda:
 
 - La lancha, el carrito y la moto de agua
 - La mano izquierda del jugador 2 en la escopeta, el rifle y las demás armas largas: con el arma baja, caminando y apuntando, igual que el jugador 1
-- Miras telescópicas y de hierro del jugador 2, con todo el lugar y el otro jugador en el vidrio
-- Dar balas, hierbas, materiales y granadas, de un maletín al otro
+- Miras telescópicas y de hierro del jugador 2: con la telescópica tiene su propia imagen en el vidrio, nítida, y el jugador 1 le sigue viendo el rifle entero
+- Entrar lejos de la cámara del jugador 1, para que el jugador 2 se vea desde el primer momento
 - La linterna y la luz suave de cada uno en lugares oscuros
-- Frenar golpes con el cuchillo con el jugador 2, con los tiempos del jugador 1, y zafarse de un agarre con el cartel del juego
-- Lista de piezas original, pregunta antes de tirar algo, y las balas del jugador 2 en su propia mitad cuando recarga
+- Zafarse de un agarre con el cartel del juego
+- Lista de piezas original, y la pregunta antes de tirar algo
 - El maletín del jugador 2 desde la primera vez en cualquier consola, sin que el jugador 1 abra antes el suyo
 - Ada sin una segunda pistola en la cadera mientras tiene una en la mano
 - Objetos y armas nuevas para los dos, enemigos más resistentes, ayuda para apuntar para el jugador 2, levantarse solo, frenar el juego con cualquiera de los dos controles

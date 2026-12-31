@@ -1,10 +1,10 @@
-build 16, commit 771ffe1
+build 17, commit 4c5dfa4
 19	info @Co-op #.# alpha is ready. Load your game. Player # joins with its touchpad held and Options.
 1	info @Co-op #.# alpha with test weapons is ready. Load your game. Player # joins with its touchpad held and Options.
 1	info Co-op #.# alpha is ready. Load your game. Player # joins with its touchpad held and Options.
 1	info D-pad of player #, direction #: allowed false, case of its own, weapon item #
 20	info P# # # #; P# chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #; list #, swapped #; moves #, looks #, came
-4	info P# # # #; P# gone; list #, swapped #; moves #, looks #, camera kept #, early looks #; commands #; stick # #, device # #; 
+3	info P# # # #; P# gone; list #, swapped #; moves #, looks #, camera kept #, early looks #; commands #; stick # #, device # #; 
 19	info [draw] could not create via.gui.Rect
 19	info [draw] layer ready: base layer #, # elements hidden, output #
 20	info [draw] layer ready: base plñ😀#, # elements hidden, output #
@@ -138,6 +138,7 @@ build 16, commit 771ffe1
 2	info kinds of character with a costume here: # #
 1	info lamp of player #, three seconds after it left a dark place: off
 1	info lamp of player #, three seconds after it was in a dark place: off
+20	info left hands on the guns: turned on for player # in # frames, put there by the mod in #; now nil, weapon nil
 20	info lights of the players: told player # # times, player # #, late #; soft light of player # in # frames
 17	info linear color steps: #
 19	info main camera after creating camera #: plñ😀#

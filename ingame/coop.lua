@@ -9,7 +9,7 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 17     -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 18     -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other; share: what one picks up is for both;
 -- assist: aim assist, -1 as player 1 has it, 0 none, 1 when it starts to aim, 2 and it follows. guns: the new weapons of player 1 too; enemies: how much they take to fall, in %; alone: seconds to get up without help, 0 never.
@@ -777,23 +777,25 @@ function hip.step()
     hip.off, hip.changes = off, hip.changes + 1
 end
 end)()
--- The left hand on a long gun. The motions only bring it near; what puts it on the wood is the last thing the game does
--- to the arms, a solver of its own that a mark in the motions turns on. With player 2 it stayed off: the hand hung at the
--- hip with a shotgun or a rifle lowered, and next to the trigger with a rifle raised. It is turned on here, while that
--- hand has nothing else to do; and if the hand is still away from the gun after that, it is put on the same point of the
--- gun that the game uses.
-C.grip = { FILE = "re4coop_grip.json", VERSION = 1, told = {}, lines = 0, on = 0, put = 0, one = { who = 1 }, two = { who = 2 } }
+-- The left hand on a long gun. The motions only bring it near; what puts it on the wood is the last thing the game does to
+-- the arms: a solver of its own, which is told where by a part of the body that never gets to work for player 2. So that
+-- hand stayed in the air, a palm away from a shotgun or a rifle. Here it is put on the same point of the gun that the game
+-- uses for player 1, turned the same way, while it has nothing else to do.
+C.grip = { FILE = "re4coop_grip.json", VERSION = 2, told = {}, lines = 0, put = 0, seen = {}, one = { who = 1 }, two = { who = 2 } }
 ;(function()
 local grip = C.grip
-local DRIVER = sdk.find_type_definition("chainsaw.PlayerBodyWeaponArmFitDriver")
+local DRIVER, UNIT = sdk.find_type_definition("chainsaw.PlayerBodyWeaponArmFitDriver"), sdk.find_type_definition("chainsaw.IkArmFitUnit")
 local WHO, HAND = 0x18, 0x58                    -- PlayerBodyWeaponArmFitDriver: Context, lHandJoint
-local SKIP, ACTIVE, FADE, STRENGTH, SPEED = 0x18, 0x1C, 0x38, 0x44, 0x10      -- AnimationControlUnit: SkipLayer, ActiveLayer, _ActiveBlendRate, _CurrentBlendRate; how fast that one goes
+local OWNER, SKIP, ACTIVE, STRENGTH = 0x20, 0x18, 0x1C, 0x44      -- AnimationControlUnit: Owner, SkipLayer, ActiveLayer, _CurrentBlendRate
 local POINT = 0x29429D17                        -- "_100", the bone of a gun where the left hand goes: PlayerBodyWeaponArmFitDriver.TargetJointHash
-local MARK, FREE = 2, 8                         -- ActiveLayer.Sequence and SkipLayer.Sequence: what the motions set in each frame, that hand on the gun or that hand free; the solver clears them
+local MARK, FREE = 2, 0x6A                      -- ActiveLayer.Sequence: the motion wants that hand on the gun; SkipLayer.Gimmick, Sequence, FsmAction and Jack: it is wanted for something else
 local STATE, THERE = 0x270, 0x10                -- PlayerBaseContext.State; a joint that is still in use has its object here
 local ENOUGH = 150                              -- frames, for the report
-local AWAY, LEFT, SWING, FAST = 0.04, 0.03, 0.45, 6      -- metres from the gun: to turn it on, to put it there after that; running, a hand further away swings by itself; how fast it goes to the gun, 1/s
+local STEP = 0.1                                -- of the way to the gun in each frame
+-- how near the motion has to leave the hand, in metres, to be holding that gun; it lets go a little further away
+local NEAR, SLACK = { raised = 0.80, lowered = 0.50, running = 0.42, light = 0.25 }, 0.08
 local SMALL = { [0] = true, [5] = true }        -- chainsaw.WeaponCategory: handguns and magnums, that both hands hold in the same place
+local LIGHT_ONE = 2                             -- a submachine gun: without its stock it is carried in one hand, as a pistol
 local USED = { [0] = true, [1] = true, [2] = true, [4] = true, [5] = true, [8] = true, [9] = true }
 local function any(...) local n = 0 for _, b in ipairs({ ... }) do n = n | 1 << b end return n end
 -- chainsaw.PlayerDefine.State
@@ -829,12 +831,12 @@ local function doing(s)
     if s & BUSY ~= 0 then return "busy" end
     return s & RAISED ~= 0 and "raised" or s & RUNS ~= 0 and "running" or s & STANDS ~= 0 and "lowered" or "busy"
 end
-local function weapon(p, c, d)                  -- what it has in its hands, and the point of it where the left one goes
+local function weapon(p, c)                     -- what it has in its hands, and the point of it where the left one goes
     if p.again and C.n < p.again and p.of == addr(c) and p.gear:call("get_EquipWeaponID") == p.id then return p.joint and p.joint:read_qword(THERE) ~= 0 end
     local e = c:call("get_HeadUpdater"):call("get_Equipment")
     local id = e and e:call("get_EquipWeaponID")
     if not id then p.again = nil return false end
-    if id ~= p.id or p.of ~= addr(c) then p.on, p.from, p.much = nil, nil, nil end
+    if id ~= p.id or p.of ~= addr(c) then p.held, p.much = nil, nil end
     local w = e:call("getWeapon(chainsaw.WeaponID)", id)
     local go = w and cast.at(w, 0x10)
     local tf = go and go:call("get_Transform")
@@ -842,84 +844,153 @@ local function weapon(p, c, d)                  -- what it has in its hands, and
     p.gear, p.id, p.of, p.again = hold(e), id, addr(c), C.n + 60
     p.kind = sdk.find_type_definition("chainsaw.ItemIDDefine"):get_method("getWeaponCategory(chainsaw.WeaponID)"):call(nil, id)
     p.joint = USED[p.kind] and j and hold(j) or nil
-    p.small = SMALL[p.kind] or d:call("restrictionCorrectWeapon") == true
+    if w and USED[p.kind] and not j and not grip.seen[id] then
+        grip.seen[id] = true
+        say("weapon %d of player %d has no place for the left hand", id, p.who)
+    end
     return p.joint ~= nil
 end
-local function free(p) p.on, p.from = nil, nil end
-function grip.look(p, d, u)                     -- just before the solver of the game works for one of them
-    local c = p.who == 2 and C.p2 or C.p1
-    p.how, p.t = "busy", nil
-    if not weapon(p, c, d) then return free(p) end
-    local s = c:read_qword(STATE)
-    local how = doing(s)
-    if how == "raised" and s & PUMP ~= 0 and p.kind == 1 then how = "busy" end       -- that hand works the pump
-    p.how, p.state = how, s
-    if how == "busy" then return free(p) end
+local function count(p, how, off, mark, skip)   -- for the report
     local key = p.who .. " " .. p.id .. " " .. how
     local t = grip.told[key]
-    if not t then t = { n = 0, on = 0, skip = 0, sum = 0, most = 0, left = 0, strength = 0, put = 0 } grip.told[key] = t end
-    if p.who == 1 and t.n >= ENOUGH then return end            -- of player 1 only to compare
-    local hand = cast.at(d, HAND)
-    if not hand then return free(p) end
-    local off, active, skip = far(hand:call("get_Position"), p.joint:call("get_Position")), u:read_dword(ACTIVE), u:read_dword(SKIP)
-    t.n, t.sum, t.skip = t.n + 1, t.sum + off, t.skip | skip
+    if not t then t = { n = 0, on = 0, skip = 0, sum = 0, most = 0, left = 0, strength = 0, put = 0, unit = 0 } grip.told[key] = t end
+    t.n, t.sum = t.n + 1, t.sum + off
     if off > t.most then t.most = off end
-    if active & MARK ~= 0 then t.on = t.on + 1 end
-    p.t, p.hand, p.unit = t, hand, u
-    if p.who == 1 or grip.shut then return end
-    if p.small or skip & FREE ~= 0 or how == "running" and off > SWING then return free(p) end
-    p.from = p.from or C.n
-    if active & MARK ~= 0 or not p.on and off <= AWAY then return end        -- the motion has turned it on, or the hand is there already
-    trying()
-    p.on = p.on or C.n
-    grip.on = grip.on + 1
-    u:write_dword(ACTIVE, active | MARK)
-    cast.at(u, FADE):write_float(SPEED, FAST)
+    if mark then
+        t.unit, t.skip = t.unit + 1, t.skip | skip
+        if mark & MARK ~= 0 then t.on = t.on + 1 end
+    end
+    return t
 end
+---- player 1, only to compare
 sdk.hook(DRIVER:get_method("onBeforeUpdateArmFit"), function(args)
-    if not C.p2 then return end
+    if not C.p2 or not C.p1 then return end
     local d = sdk.to_managed_object(args[2])
-    local c = d and d:read_qword(WHO) or 0
-    local p = c ~= 0 and (c == addr(C.p2) and grip.two or C.p1 and c == addr(C.p1) and grip.one) or nil
-    if p then try("left hand on the gun", grip.look, p, d, sdk.to_managed_object(args[3])) end
+    if not d or d:read_qword(WHO) ~= addr(C.p1) then
+        if d and d:read_qword(WHO) == addr(C.p2) then grip.driven = (grip.driven or 0) + 1 end
+        return
+    end
+    local p, u = grip.one, sdk.to_managed_object(args[3])
+    try("left hand of player 1", function()
+        p.t = nil
+        if not weapon(p, C.p1) then return end
+        p.how = doing(C.p1:read_qword(STATE))
+        local t = grip.told["1 " .. p.id .. " " .. p.how]
+        if p.how == "busy" or t and t.n >= ENOUGH then return end
+        local hand = cast.at(d, HAND)
+        if hand then p.hand, p.unit, p.t = hand, u, count(p, p.how, far(hand:call("get_Position"), p.joint:call("get_Position")), u:read_dword(ACTIVE), u:read_dword(SKIP)) end
+    end)
 end, nil)
-local function put(p, off)                      -- the solver of the game was on and the hand is not there
-    if not p.arm or p.arm.tip ~= addr(p.hand) then             -- its body may have other bones since
+---- player 2
+sdk.hook(UNIT:get_method("updateAnimation"), function(args)       -- what its motions ask for in this frame, if the game has got that far with it
+    if not C.p2 or (C.body or 0) == 0 then return end
+    local u = sdk.to_managed_object(args[2])
+    if not u or u:read_qword(OWNER) ~= C.body then return end
+    local p = grip.two
+    p.marked, p.mark, p.skip = C.n, u:read_dword(ACTIVE), u:read_dword(SKIP)
+end, nil)
+local function arm(p, c)                        -- its hand; its body may have other bones since
+    if p.body == C.body and p.hand and p.hand:read_qword(THERE) ~= 0 then return true end
+    local go = c:call("get_BodyGameObject")
+    local tf = go and go:call("get_Transform")
+    local j = tf and tf:call("getJointByName(System.String)", "L_Hand")
+    p.body, p.hand, p.arm, p.much = C.body, j and hold(j), nil, nil
+    return j ~= nil
+end
+local function wanted(p, s, how, off)           -- does that hand go on the gun?
+    if how == "busy" or SMALL[p.kind] or s & LIGHT ~= 0 or how == "raised" and s & PUMP ~= 0 and p.kind == 1 then return false end      -- the pump of a shotgun is worked by that hand
+    if p.marked == C.n then
+        if p.skip & FREE ~= 0 then return false end
+        if p.mark & MARK ~= 0 then return true end
+    end
+    local near = p.kind == LIGHT_ONE and how ~= "raised" and NEAR.light or NEAR[how]
+    return off < near + (p.held and SLACK or 0)
+end
+local function two(p, c)
+    p.how, p.t = "busy", nil
+    if (C.body or 0) == 0 or not weapon(p, c) or not arm(p, c) then p.held, p.much = nil, nil return end
+    local s = c:read_qword(STATE)
+    local how = doing(s)
+    local off = far(p.hand:call("get_Position"), p.joint:call("get_Position"))
+    p.how = how
+    if how ~= "busy" then
+        local now = p.marked == C.n
+        p.t = count(p, how, off, now and p.mark, now and p.skip)
+    end
+    if grip.shut then return end
+    p.held = wanted(p, s, how, off)
+    p.much = max(0, min(1, (p.much or 0) + (p.held and STEP or -STEP)))
+    if p.much < 0.01 then p.much = nil return end
+    if not p.arm or p.arm.tip ~= addr(p.hand) then
         p.arm = cast.fit.arm(p.hand)
         if not p.arm then p.much = nil return end
         p.arm.tip = addr(p.hand)
     end
-    if p.much == 0.1 then say("the left hand of player 2 is still %.1f cm away from weapon %d %s: put there", 100 * off, p.id, p.how) end
-    cast.fit.reach(p.arm, p.much, p.joint:call("get_Position"), p.joint:call("get_Rotation"))
-    p.loose, grip.put, p.t.put = true, grip.put + 1, p.t.put + 1
+    trying()
+    local m = p.much
+    cast.fit.reach(p.arm, m * m * (3 - 2 * m), p.joint:call("get_Position"), p.joint:call("get_Rotation"))
+    p.loose, grip.put = true, grip.put + 1
+    if p.t then p.t.put = p.t.put + 1 end
+end
+local function tell(p)                          -- after everything
+    local t = p.t
+    p.t = nil
+    if not t or t.n > ENOUGH then return end
+    t.left = t.left + far(p.hand:call("get_Position"), p.joint:call("get_Position"))
+    if p.who == 1 then t.strength = t.strength + p.unit:read_float(STRENGTH) end
+    if t.n < ENOUGH then return end
+    say("left hand of player %d, weapon %d %s: the motion leaves it %.1f cm from the gun, %.1f at most, and it ends at %.1f; its motions asked for it in %d of %d frames, left out by %x%s", p.who, p.id, p.how,
+        100 * t.sum / t.n, 100 * t.most, 100 * t.left / t.n, t.on, t.unit, t.skip, p.who == 1 and string.format(", strength %.2f", t.strength / t.n) or string.format("; put there by the mod in %d", t.put))
 end
 function grip.step()                            -- once the game has moved everything
     if grip.began and C.n - grip.began > 180 then grip.began, grip.fine = nil, true save() end
-    for _, p in ipairs({ grip.one, grip.two }) do
-        local t = p.t
-        if t then
-            local off = far(p.hand:call("get_Position"), p.joint:call("get_Position"))
-            t.left, t.strength = t.left + off, t.strength + p.unit:read_float(STRENGTH)
-            if t.n == ENOUGH then
-                say("left hand of player %d, weapon %d %s: the motion leaves it %.1f cm from the gun, %.1f at most, and the game %.1f; turned on by the motion in %d of %d frames, left out by %x, strength %.2f%s",
-                    p.who, p.id, p.how, 100 * t.sum / t.n, 100 * t.most, 100 * t.left / t.n, t.on, t.n, t.skip, t.strength / t.n, p.who == 2 and string.format("; now %s, put there in %d", p.on and "turned on by the mod" or "as it was", t.put) or "")
-            end
-            if p.who == 2 then
-                local want = p.from and C.n - p.from >= 20 and off > LEFT and p.how ~= "running" and p.state & LIGHT == 0
-                local much = max(0, min(1, (p.much or 0) + (want and 0.1 or -0.1)))
-                p.much = much > 0.01 and much or nil
-                if p.much then put(p, off) end
-            end
-        elseif p.who == 2 then p.much = nil end
-        p.t = nil
-    end
+    if grip.one.t then tell(grip.one) end
+    if C.p2 then two(grip.two, C.p2) end
 end
+function grip.last() if grip.two.t then tell(grip.two) end end       -- and once its arms have the length of its look
 function grip.off()                             -- before the game moves it again
     local p = grip.two
     if p.loose then p.loose = nil cast.fit.loose(p.arm) end
 end
 function grip.leave() grip.two = { who = 2 } end
-function grip.report() return string.format("turned on for player 2 in %d frames, put there by the mod in %d%s; now %s, weapon %s", grip.on, grip.put, grip.shut and ", left out this time" or "", tostring(grip.two.how), tostring(grip.two.id)) end
+---- for the report: why does the game not do it?
+local function parts(who, c)                    -- the driver that says where, and the solver, as the game has them for one of the two
+    local b = c:call("get_BodyUpdater")
+    local a, l = b and b:call("get_AnimationController"), b and b:call("get_ManagedDrivers")
+    local d
+    for i = 0, l and l:call("get_Count") - 1 or -1 do
+        local x = l:call("get_Item(System.Int32)", i)
+        if x and x:get_type_definition():get_full_name() == "chainsaw.PlayerBodyWeaponArmFitDriver" then d = x break end
+    end
+    local e, n, u, ask = a and a:get_field("_ControlDict"), 0, nil, 0
+    e = e and e:get_field("_entries")
+    for i = 0, e and min(40, e:read_dword(0x1C)) - 1 or -1 do
+        local x = cast.at(e, 0x20 + i * 24 + 16)
+        if x then
+            n = n + 1
+            if e:read_dword(0x20 + i * 24 + 8) == 4 then          -- chainsaw.animation.ControlKind.IkArmFit
+                local f = cast.at(x, 0x30)
+                u, ask = cast.at(x, 0x20), f and f:read_dword(0x10) or 0
+            end
+        end
+    end
+    say("arms of player %d: driver %s%s, %d solvers, the one of the arms %s, asked by %d", who, d and "there" or "missing",
+        d and string.format(" (its player %s, its hand %s, its solver %s)", d:read_qword(WHO) == addr(c) and "right" or d:read_qword(WHO) == 0 and "none" or "another", d:read_qword(HAND) ~= 0 and "right" or "none", d:read_qword(0xE8) == 0 and "none" or u and d:read_qword(0xE8) == addr(u) and "right" or "another") or "",
+        n, u and string.format("there, ready %d, skip %x, active %x", u:read_byte(0x40), u:read_dword(SKIP), u:read_dword(ACTIVE)) or "missing", ask)
+end
+function grip.known()                           -- once for each body
+    for who, c in pairs({ C.p1, C.p2 }) do
+        local b = who == 1 and C.body1 or C.body
+        if b and b ~= 0 and grip.seen["body " .. who] ~= b then
+            grip.seen["body " .. who] = b
+            try("arms of the players", parts, who, c)
+        end
+    end
+end
+function grip.report()
+    return string.format("put on the gun by the mod in %d frames%s; the game did it itself in %d; now %s, weapon %s, %s", grip.put, grip.shut and ", left out this time" or "", grip.driven or 0,
+        tostring(grip.two.how), tostring(grip.two.id), grip.two.held and "held" or "free")
+end
 end)()
 function cast.watch()                           -- once it is there: did the costume arrive?
     if cast.keep and os.clock() > cast.keep then cast.keep = nil C.keep() end      -- remembered once it has worked for a while
@@ -2228,7 +2299,7 @@ local function build(mgo, mcam)
     cam.ro = ro:add_ref()
     ro:call("set_RenderOutputID", 2)            -- output 1 is the main camera for the game: it has to stay with player 1
     ro:call("set_Region", rect(0.5, 0, 1, 1))
-    cam.same, cam.blur = {}, {}
+    cam.same, cam.blur, cam.dof = {}, {}, nil
     local all, names = mgo:call("get_Components"), {}
     for _, x in ipairs(all and all:get_elements() or {}) do
         local n = x:get_type_definition():get_full_name()
@@ -2239,6 +2310,7 @@ local function build(mgo, mcam)
                 local y = go:call("createComponent(System.Type)", sdk.typeof(n))
                 if y then log.info(string.format("camera 2: %s, %d settings, %d failed", s, copy(x, y))) end
                 if y and (s == "DepthOfField" or s == "MotionBlur") then cam.blur[#cam.blur + 1] = y:add_ref() end
+                if y and s == "DepthOfField" then cam.dof = { x:add_ref(), y:add_ref() } end
                 if y and s ~= "DepthOfField" and s ~= "MotionBlur" then cam.same[#cam.same + 1] = { x:add_ref(), y:add_ref() } end
                 if y and s == "VolumetricFogControl" then fog.added(cam.same[#cam.same][1], cam.same[#cam.same][2]) end
                 if y and s == "ToneMapping" then cam.tone = { x:add_ref(), y:add_ref() } end
@@ -2788,18 +2860,26 @@ local function good(p, x, z)                    -- a place next to p: the height
     end
     return h
 end
+local CLOSE = 1.2                               -- metres: the game makes a body vanish when its camera is less than one from it
 local function search(p, q)
     local x, z = q * Vector3f.new(1, 0, 0), q * Vector3f.new(0, 0, 1)
-    local no = {}
+    local c = C.framing.main()                  -- camera 1: next to it player 2 would not be seen by player 1, so any other place comes first
+    local cx, cz = c and c:read_float(0xF0), c and c:read_float(0xF8)
+    local no, spare, how = {}, nil, nil
     for _, far in ipairs(FAR) do
         for _, w in ipairs(WAYS) do
             local ex, ez = p.x + (x.x * w[1] + z.x * w[2]) * far, p.z + (x.z * w[1] + z.z * w[2]) * far
             local h, why = good(p, ex, ez)
-            if h then return Vector3f.new(ex, h + 0.05, ez), string.format("%s, %.1f m, its floor %.2f from the one of player 1", w[3], far, h - p.y), no end
+            if h then
+                local at, text = Vector3f.new(ex, h + 0.05, ez), string.format("%s, %.1f m, its floor %.2f from the one of player 1", w[3], far, h - p.y)
+                if not cx or (ex - cx) ^ 2 + (ez - cz) ^ 2 > CLOSE * CLOSE then return at, text, no end
+                if not spare then spare, how = at, text .. ", next to camera 1" end
+                why = "next to camera 1"
+            end
             no[#no + 1] = w[3] .. ": " .. why
         end
     end
-    return nil, nil, no
+    return spare, how, no
 end
 function spot.find()
     local p, q, now = C.p1:call("get_Position"), C.p1:call("get_Rotation"), C.p1:call("get_IsGround")
@@ -2849,8 +2929,10 @@ function spot.step()                            -- every 5 frames
                     if m:call("get_Enabled") == true and m:call("get_GameObject"):call("get_DrawSelf") == true then seen = seen + 1 end
                 end
             end
-            say(string.format("player 2 after 1.5 s: at %s, %.2f m from where it was placed, on the floor %s, body drawn %s, %d of %d pieces drawn", vec(q),
-                sqrt((q.x - spot.x) ^ 2 + (q.y - spot.y) ^ 2 + (q.z - spot.z) ^ 2), tostring(C.p2:call("get_IsGround")), tostring(go and go:call("get_DrawSelf")), seen, n))
+            local h = comp(go, "chainsaw.HideCameraNear")           -- its _IsHide says the opposite: true is to be seen
+            say(string.format("player 2 after 1.5 s: at %s, %.2f m from where it was placed, on the floor %s, body drawn %s, %d of %d pieces drawn%s%s", vec(q),
+                sqrt((q.x - spot.x) ^ 2 + (q.y - spot.y) ^ 2 + (q.z - spot.z) ^ 2), tostring(C.p2:call("get_IsGround")), tostring(go and go:call("get_DrawSelf")), seen, n,
+                h and string.format(", %s to a camera near it, %.1f of it seen", h:call("get_IsHide") == true and "not closed" or "closed", h:call("get_Alpha")) or "", C.lens.inside and ", left out of half 1" or ""))
         end)
     end
 end
@@ -3260,7 +3342,7 @@ local function situation()                      -- what player 2 is doing, as th
 end
 local function text(state, weapon) return string.format("situation %d, weapon %d", state, weapon) end
 local function line(...)
-    if framing.lines >= 60 then return end
+    if framing.lines >= 100 then return end
     framing.lines = framing.lines + 1
     log.info(string.format(...))
 end
@@ -3363,6 +3445,84 @@ function framing.place(p, q)                    -- p where player 2 stands, q th
     return w
 end
 
+---- what is in focus
+-- Everything that is not at a certain distance is blurred a little, more or less so in each situation: every frame the game
+-- works it out from how far its camera is from the head of player 1. Camera 2 went on with what there was in the moment it
+-- was made, which was right for nothing after that, and the glass of a scope, a foot away from it, was all a blot. Now it
+-- has the numbers of what player 2 is doing. With its eye at a glass nothing of it is blurred: what is seen there has a
+-- focus of its own.
+local BLURS = { { "set_MaxCocSize", 0xB8, 0.001, 100 }, { "set_NearBokehSmoothPower", 0xBC, 0.001, 100 }, { "set_FNumber", 0xC0, 0.05, 200 }, { "set_SensorSize", 0xC4, 1e-5, 5 } }        -- PlayerCameraParam, and between which values it makes sense
+local MOVED, CONTROL, QUARTER = 0xC8, 0xCC, 0x2000107C0        -- what that distance is moved by, and if what is near or far is left alone; the situations, as bits, with a quarter of it
+local blur = { FILE = "re4coop_focus.json", VERSION = 1, frames = 0, now = {} }
+framing.blur = blur
+do
+    local k = json.load_file(blur.FILE)
+    if k and k.version == blur.VERSION then
+        blur.fine = k.fine
+        if k.trying then
+            blur.off = true
+            log.info("@What camera 2 has in focus is left as it was this time: the game closed just after trying it.")
+            json.dump_file(blur.FILE, { version = blur.VERSION })
+        end
+    end
+end
+local function ahead(p, e)                      -- the distance that the game would have in focus: from how far the head is
+    local c = main()
+    local j = c and c:call("get_TargetHeadJoint")
+    local go = C.p2:call("get_BodyGameObject")
+    local h = j and go and go:call("get_Transform"):call("getJointByHash(System.UInt32)", j:call("get_NameHash"))
+    local at = h and h:call("get_Position") or C.p2:call("get_Position")
+    local up = h and 0 or 1.6
+    return 0.6 * sqrt((at.x - e.x) ^ 2 + (at.y + up - e.y) ^ 2 + (at.z - e.z) ^ 2) + p:read_float(MOVED) + 1, h ~= nil
+end
+function framing.focus()                        -- every frame, once camera 2 is in its place
+    local d, v, eye = cam.dof, framing.v, C.lens.on and C.lens.on ~= 7 and C.lens.n >= 6
+    local k = v and v.k
+    if framing.off or blur.off or not d or not k or not k.p or not C.p2 or not C.eye or C.model.clear then return end        -- with its case open the case sees to it
+    local x, y = d[1], d[2]
+    if x:call("get_Valid") ~= true or y:call("get_Valid") ~= true then return end
+    if not blur.fine and not blur.began then
+        blur.began = C.n
+        json.dump_file(blur.FILE, { version = blur.VERSION, trying = true })
+    elseif blur.began and C.n - blur.began > 600 then
+        blur.began, blur.fine = nil, true
+        json.dump_file(blur.FILE, { version = blur.VERSION, fine = true })
+        log.info("what camera 2 has in focus: ten seconds without trouble")
+    end
+    local on = x:call("get_Enabled") == true and not eye       -- it is one of the options of the game
+    if (y:call("get_Enabled") == true) ~= on then y:call("set_Enabled", on) end
+    blur.frames = blur.frames + 1
+    if blur.k ~= k then blur.k, blur.n = k, C.n end
+    if k.blurs == false then return end
+    if not k.blurs then                         -- the first time in this situation
+        k.blurs = {}
+        for i, b in ipairs(BLURS) do
+            local n = k.p:read_float(b[2])
+            if not (n >= b[3] and n <= b[4]) then k.blurs = false break end
+            k.blurs[i] = i == 4 and QUARTER >> (v.state & 63) & 1 ~= 0 and n / 4 or n
+        end
+        if not k.blurs then line("focus of camera 2, %s: those numbers make no sense", k.name) return end
+        k.kind = k.p:read_dword(CONTROL)
+        if k.kind > 2 then k.kind = 0 end
+    end
+    local far, head = ahead(k.p, C.eye)
+    if not (far > 0.05 and far < 1000) then return end
+    local kind = x:call("getDepthOfFieldType")
+    if y:call("getDepthOfFieldType") ~= kind then y:call("setDepthOfFieldType", kind) end
+    if blur.kind ~= k.kind then blur.kind = k.kind y:call("set_BokehControl", k.kind) end
+    for i, b in ipairs(BLURS) do                -- from one situation to the next in a third of a second
+        local was = blur.now[i] or k.blurs[i]
+        local n = abs(k.blurs[i] - was) < 1e-5 and k.blurs[i] or was + (k.blurs[i] - was) * 0.2
+        if n ~= blur.now[i] then blur.now[i] = n y:call(b[1], n) end
+    end
+    blur.far = (blur.far or far) + (far - (blur.far or far)) * 0.2
+    y:call("set_FocusDistance", blur.far)
+    if C.n - blur.n == 60 and not k.said then
+        k.said = true
+        line("focus of camera 2, %s: %.2f m%s, f %.2f, sensor %.4f, most %.2f, near %.2f, leaves alone %d, kind %s, %s", k.name, far, head and "" or " without its head", k.blurs[3], k.blurs[4], k.blurs[1], k.blurs[2], k.kind, tostring(kind), on and "on" or "off")
+    end
+end
+
 ---- for the report
 -- What says if the animations match the crosshair: the angle between where the gun points and what is under the crosshair,
 -- for both players, after holding it still for a moment.
@@ -3397,7 +3557,7 @@ function framing.measure(mt, lens)              -- camera 1 and its transform
         log.info("camera 2 like the one of the game: ten seconds without trouble")
     end
     if C.p2 and framing.v then pointing(2, framing.v.state) end
-    if C.n % 6 ~= 0 or not mt or framing.lines >= 60 and (framing.told[1] or 0) >= 12 then return end
+    if C.n % 6 ~= 0 or not mt or framing.lines >= 100 and (framing.told[1] or 0) >= 12 then return end
     local _, f = main()
     local s, i = f and node(f, STATE), f and node(f, PARAM)
     local o = i and node(i, NEXT_INFO)
@@ -3416,6 +3576,11 @@ function framing.measure(mt, lens)              -- camera 1 and its transform
     local side2, up2, back2 = seen(a, q, e)
     line("camera of player 1, %s: %s, %.2f to the right, %.2f up, %.2f behind, %.1f degrees, %.1f in its half; really at %.2f, %.2f and %.2f, %.1f degrees", text(state, weapon >= 0x80000000 and -1 or weapon),
         tostring(p:call("get_JointName")), side, up, back, p:read_float(FOV), half(p:read_float(FOV)), side2, up2, back2, lens and lens:call("get_FOV") or 0)
+    local d = cam.dof and cam.dof[1]
+    if d and d:call("get_Valid") == true then
+        line("focus of camera 1, %s: %.2f m, f %.2f, sensor %.4f, most %.2f, near %.2f, leaves alone %s, kind %s, %s", text(state, weapon >= 0x80000000 and -1 or weapon), d:call("get_FocusDistance") or 0, d:call("get_FNumber") or 0, d:call("get_SensorSize") or 0,
+            d:call("get_MaxCocSize") or 0, d:call("get_NearBokehSmoothPower") or 0, tostring(d:call("get_BokehControl")), tostring(d:call("getDepthOfFieldType")), d:call("get_Enabled") == true and "on" or "off")
+    end
 end
 function framing.report()
     if framing.off then return "left out this time" end
@@ -3429,12 +3594,10 @@ end)()
 ---------------------------------------------------------------- rifles: scopes and iron sights, for player 2
 -- With a rifle the game puts its camera behind the gun. What is seen through the glass of a scope is another picture: the
 -- gun carries a small camera of its own, which draws there while its owner aims. The gun of player 2 did all of that
--- already, with nobody looking through it. Now camera 2 goes where the one of the game would. That is inside the head of
--- whoever aims, and the game makes that body vanish, for everybody: here each one is only left out of its own half. The
--- picture on the glass may be one and the same for both guns: then player 1 comes first, and player 2 aims over its
--- shoulder meanwhile.
+-- already, with nobody looking through it. Now camera 2 goes where the one of the game would. The picture on the glass may
+-- be one and the same for both guns: then player 1 comes first, and player 2 aims over its shoulder meanwhile.
 ;(function()
-local lens = { FILE = "re4coop_scope.json", VERSION = 2, off = {}, fine = {}, bad = {}, out = {}, told = {}, calm = {}, own = {}, n = 0, uses = 0, shots = 0, waits = 0, kept = 0 }
+local lens = { FILE = "re4coop_scope.json", VERSION = 3, off = {}, fine = {}, bad = {}, told = {}, calm = {}, own = {}, n = 0, uses = 0, shots = 0, waits = 0, kept = 0, hidden = 0 }
 C.lens = lens
 local IRON, OPTICAL, SPECIAL, THERMAL, PUMP = 7, 8, 9, 10, 21           -- CameraDefine.PlayerCameraState
 local GEAR, SCOPE, MOUNTED = 0x328, 0x118, 0xC0 -- PlayerHeadUpdater: its equipment; Gun: its ScopeController and the parts on it
@@ -3443,7 +3606,6 @@ local FOCUS, CLEAR, AIMS, ZOOM = 0x148, 0x68, 0x6C, 0x70       -- its DepthOfFie
 local CLOSE, WIDE = 0x30, 0x34                  -- ScopeParam: how fast the stick is with the most and with the least zoom
 local AT_WALL, NO_AIM, ARMOUR = 0x2CD, 0x370, 0x372   -- PlayerBaseContext.IsGunWallHit; PlayerHeadUpdater: an ally is in the way, unless it is in armour
 local NOW = 0x178                               -- PlayerCameraController: what it is for now
-local SHAPE, RADIUS, HEIGHT = 0x64, 0x68, 0x6C  -- HideCameraNear: 0 is a capsule
 -- RenderOutputID is a set of five bits, and a camera draws what has any of its own. The game has 1 for its camera and 2 for
 -- the glass, so what it lets be seen through one carries a 2: the ground, the walls, whoever walks on them. With another
 -- number the glass is all but empty. It is also the one of camera 2, and what is only for half 2, its interface above all,
@@ -3451,23 +3613,28 @@ local SHAPE, RADIUS, HEIGHT = 0x64, 0x68, 0x6C  -- HideCameraNear: 0 is a capsul
 -- half has just that. The last two are for the glass of each player, when the body of the other is not for its own half.
 local SCENE, HALF2, OWN = 2, 8, { 4, 16 }
 C.out2 = SCENE                                  -- what is only for half 2 has this one
-local function save() json.dump_file(lens.FILE, { version = lens.VERSION, trying = lens.began and lens.began.who, one = lens.fine[1], two = lens.fine[2] }) end
+-- Each thing on its own: what is done for one is not to blame for another.
+local THINGS = { "scope of player 1", "scope of player 2", "body of player 2 next to camera 1", "rifle of player 2 for player 1" }
+local function save() json.dump_file(lens.FILE, { version = lens.VERSION, trying = lens.began and lens.began.who, one = lens.fine[1], two = lens.fine[2], body = lens.fine[3], rifle = lens.fine[4] }) end
 do
     local k = json.load_file(lens.FILE)
+    if k and k.version == 2 then lens.fine = { k.one, k.two } end               -- the last two are new
     if k and k.version == lens.VERSION then
-        lens.fine[1], lens.fine[2] = k.one, k.two
-        if k.trying then                        -- each player on its own: what is done for one is not to blame for the other
+        lens.fine = { k.one, k.two, k.body, k.rifle }
+        if k.trying and THINGS[k.trying] then
             lens.off[k.trying] = true
-            log.info(string.format("@The scope of player %d is left %s this time: the game closed just after trying it.", k.trying, k.trying == 1 and "as the game has it" or "out"))
+            log.info(string.format("@The %s is left %s this time: the game closed just after trying it.", THINGS[k.trying], k.trying == 2 and "out" or "as the game has it"))
             save()
         end
     end
 end
-local function trying(who, what)                -- if the game closes by itself soon after something new, it is left out the next time
-    if lens.fine[who] or lens.began then return end
+local function trying(who, what)                -- if the game closes by itself soon after something new, it is left out the next time. One thing after another: false if it has to wait
+    if lens.fine[who] then return true end
+    if lens.began then return lens.began.who == who end
     lens.began = { who = who, n = C.n }
     save()
-    log.info("player " .. who .. " looks along its gun for the first time, situation " .. what)
+    log.info(who < 3 and "player " .. who .. " looks along its gun for the first time, situation " .. what or THINGS[who] .. ": the first time")
+    return true
 end
 local function alive(o) return o and o:call("get_Valid") == true end
 local function gun_of(p)                        -- the equipment of a player, the gun in its hands, the scope on it and which gun it is
@@ -3583,107 +3750,139 @@ local function focus(o, c)                      -- the glass of player 2 stayed 
 end
 
 ---- bodies
-local function mine(p)                          -- the piece of a body that makes it vanish when a camera is in it
-    local near = comp(p:call("get_BodyGameObject"), "chainsaw.HideCameraNear")
-    return near and near:read_dword(SHAPE) == 0 and hold(near) or nil
-end
-local function inside(near, p, e, more)         -- is a camera in the space where the game makes it vanish? an upright capsule from its feet to its head
-    local r, h = near:read_float(RADIUS), near:read_float(HEIGHT)
-    if not (r > 0 and r < 1 and h > r and h < 3) then return false end
-    local a = p:call("get_Position")
-    local x, y, z = e.x - a.x, e.y - a.y, e.z - a.z
-    y = y - max(0, min(h - r, y))
-    return x * x + y * y + z * z < (r + (more or 0)) ^ 2
-end
-local function pieces(p, near)                  -- what the game makes vanish: meshes, and hair by strands. Never the gun
-    local out, seen = {}, {}
+-- The game makes a body vanish while the camera of player 1 is in it, so that it is not in the way; and it does that for
+-- everybody. Player 2 joined right next to that camera, and only its gun was to be seen in both halves. Now player 2 is
+-- only left out of half 1 meanwhile, with everything it carries.
+-- And whoever looks along its gun has the camera inside its own head: the game takes away the hair of player 1 for that.
+-- That of player 2 is left out of half 2, and nobody else misses it.
+local COPY = "re4coop_gun"                      -- what the copy of a gun is called, see below
+local function pieces(p)                        -- everything that is drawn of a character: its clothes, its hair and what it carries
+    local out, seen, left, n = {}, {}, {}, 0
+    local go, b, list = p:call("get_BodyGameObject"), p:call("get_BodyUpdater"), p:call("get_CostumeMeshList")
+    local hair = b and b:get_type_definition():is_a("chainsaw.PlayerBodyUpdater") and addr(b:call("get_HairMesh"))
+    local function add(x, of_hair)
+        if not x or seen[addr(x)] or not alive(x) then return end
+        seen[addr(x)] = true
+        out[#out + 1] = { x = x, hair = of_hair or hair == addr(x) }
+    end
+    local function look(o)
+        local name = tostring(o:call("get_Name")):lower()
+        if name == COPY then return end
+        add(comp(o, "via.render.Mesh"), name:find("hair", 1, true) ~= nil)
+        local s = comp(o, "chainsaw.StrandsController")
+        if s then add(s:call("get_RefStrands"), true) end
+    end
+    local e = list and list:get_field("_entries")
+    for i = 0, (e and min(20, e:read_dword(0x1C)) or 0) - 1 do
+        local m = cast.at(e, 0x20 + i * 24 + 16)
+        if m and alive(m) then look(m:call("get_GameObject")) end
+    end
+    left[1] = go and go:call("get_Transform")
     local _, w = gun_of(p)
-    local gun = w and addr(w:call("get_GameObject"):call("get_Transform"))
-    local function of_gun(x)
-        local t = x:call("get_GameObject")
-        t = t and t:call("get_Transform")
-        for _ = 1, 6 do
-            if not t then return false end
-            if addr(t) == gun then return true end
-            t = t:call("get_Parent")
-        end
+    if w then left[#left + 1] = w:call("get_GameObject"):call("get_Transform") end
+    while #left > 0 and n < 400 do
+        local t = table.remove(left)
+        n = n + 1
+        look(t:call("get_GameObject"))
+        local c = t:call("get_Child")
+        while c and #left < 400 do left[#left + 1] = c c = c:call("get_Next") end
     end
-    local function all(l, f)
-        for i = 0, min(200, l and l:call("get_Count") or 0) - 1 do
-            local x = l:call("get_Item(System.Int32)", i)
-            if x and f then x = x:call(f) end
-            if x and not seen[addr(x)] and alive(x) then
-                seen[addr(x)] = true
-                if not gun or not of_gun(x) then out[#out + 1] = x end
-            end
-        end
-    end
-    all(near:call("get_ChildrenMeshList"))
-    all(near:call("get_ChildrenStrandsList"), "get_RefStrands")
     return out
 end
-local function others(who)                      -- the numbers left to a body that is not for its own half: those of the other half, and of the glass of the other player
-    if who == 2 then return 1 | (lens.both and OWN[1] or 0) end
-    return lens.glass and HALF2 | (lens.both and OWN[2] or 0) or SCENE | (lens.parted and HALF2 or 0)
+local function number(m)                        -- the outputs that a piece of player 2 is left with; m.was: how the game has it
+    local n = m.was
+    if lens.inside then n = n & ~1 end
+    if m.hair and lens.behind then n = n & 1 end
+    return n == m.was and n or n | OWN[1]       -- the glass of player 1 sees it anyway, if that has a number of its own then
 end
-local function veil(who, p, near)               -- its body is left out of its half and of its glass; without p it is back
-    local v = lens.out[who]
-    if p and v then
-        local now = others(who)
-        if now == v.now then return end
-        v.now = now
-        for _, m in ipairs(v) do if alive(m.x) and m.x:call("get_RenderOutputID") == m.now then m.now = now m.x:call("set_RenderOutputID", now) end end
-    elseif p then
-        v = { now = others(who) }
-        lens.out[who] = v
-        for _, x in ipairs(pieces(p, near)) do
-            local was = x:call("get_RenderOutputID")
-            if was & 31 ~= 0 then
-                v[#v + 1] = { x = hold(x), was = was, now = v.now }
-                x:call("set_RenderOutputID", v.now)
-            end
-        end
-        if not lens.told[who] then
-            lens.told[who] = true
-            log.info(string.format("the camera is inside player %d: %d pieces of its body are left out of its half, output %s to %s; %.2f around it and %.2f high", who, #v, tostring(v[1] and v[1].was), tostring(v[1] and v[1].now),
-                near:read_float(RADIUS), near:read_float(HEIGHT)))
-        end
-    elseif not p and v then
-        lens.out[who] = nil
-        for _, m in ipairs(v) do if alive(m.x) and m.x:call("get_RenderOutputID") == m.now then m.x:call("set_RenderOutputID", m.was) end end
+local function give(m, now)                     -- if somebody else has changed it since, it is left alone
+    if now ~= m.now and alive(m.x) and m.x:call("get_RenderOutputID") == m.now then m.x:call("set_RenderOutputID", now) end
+    m.now = now
+end
+local function veil(no)
+    local v = lens.pieces
+    if no or not lens.inside and not lens.behind then
+        lens.pieces = nil
+        for _, m in ipairs(v or {}) do give(m, m.was) end
+        return
     end
+    if not v or C.n >= v.again then             -- it may have another gun in its hands since
+        local new, hairs = { again = C.n + 60, by = {} }, 0
+        for _, m in ipairs(pieces(C.p2)) do
+            local k = addr(m.x)
+            local o = v and v.by[k]
+            if not o then
+                local id = m.x:call("get_RenderOutputID")
+                o = id & 31 ~= 0 and { x = hold(m.x), hair = m.hair, was = id, now = id } or nil
+            end
+            if o then new[#new + 1], new.by[k] = o, o if o.hair then hairs = hairs + 1 end end
+        end
+        for _, m in ipairs(v or {}) do if not new.by[addr(m.x)] then give(m, m.was) end end
+        lens.pieces, v = new, new
+        local what = lens.inside and "inside" or "behind"
+        if not lens.told[what] then
+            lens.told[what] = true
+            log.info(string.format("%s: %d pieces, %d of hair, output %s to %s", lens.inside and "camera 1 is inside player 2, who is left out of half 1 only" or "player 2 looks along its gun, and its hair is left out of its half", #v, hairs,
+                tostring(v[1] and v[1].was), tostring(v[1] and number(v[1]))))
+        end
+    end
+    for _, m in ipairs(v) do give(m, number(m)) end
 end
-local function hide(who, p, near, yes)          -- at once, and back after a moment, so that it never flickers
-    lens.calm[who] = yes and 0 or (lens.calm[who] or 0) + 1
-    if yes then veil(who, p, near) elseif lens.calm[who] >= 4 then veil(who) end
-end
-local function first(e)                         -- the body of player 1, which player 2 has to go on seeing: it does not vanish while player 1 looks along its gun
+sdk.hook(sdk.find_type_definition("chainsaw.HideCameraNear"):get_method("checkNear"), function(args)
+    local st = thread.get_hook_storage()
+    st.body = nil
+    if lens.off[3] or not C.p2 or (C.body or 0) == 0 or not cam.on or cam.whole then return end
+    local o = sdk.to_managed_object(args[2])
+    st.body = o and o:read_qword(0x10) == C.body or nil
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if not st.body then return ret end
+    st.body = nil
+    if sdk.to_int64(ret) & 0xFF ~= 0 then lens.near = C.n end
+    return sdk.to_ptr(0)
+end)
+local function first()                          -- player 1 looks along its gun
     local _, k = C.framing.main()
     local s = k and node(k, NOW)
     local state = s and s:read_dword(0x10)
     lens.first = lens.close(state) and (lens.first or 0) + 1 or nil
     lens.glass = lens.first and state ~= IRON and not lens.off[1] or nil
-    if lens.off[1] then return end
-    if lens.first then trying(1, state) end
-    if lens.near and not alive(lens.near) then lens.near, lens.out[1] = nil, nil end       -- it has another body now
-    if lens.first and not lens.near and e then
-        local near = mine(C.p1)
-        if near and near:call("get_Enabled") == true and near:call("get_IsHide") ~= true and near:call("get_Alpha") > 0.999 then
-            lens.near = near
-            near:call("set_Enabled", false)
-        end
-    end
-    if not lens.near then return end
-    hide(1, C.p1, lens.near, e and inside(lens.near, C.p1, e, lens.out[1] and 0.05))
-    if not lens.first and not lens.out[1] and lens.calm[1] >= 10 then
-        lens.near:call("set_Enabled", true)
-        lens.near = nil
-    end
+    if lens.first and not lens.off[1] then trying(1, state) end
 end
-local function open(w)                          -- the body of the gun, which would be in front of the glass, is not drawn; without w it is back
-    local g = lens.gun
+-- The body of the gun would be in front of the glass, so it is not drawn. But the glass is a part of the same model, and a
+-- part is drawn for both halves or for none: player 1 saw player 2 aim with a scope and no rifle. Half 1 has a copy of that
+-- part meanwhile, that goes with the gun.
+local function copy(w)
+    local m = w:call("get_Mesh")
+    if not alive(m) then return end
+    local d = lens.copy
+    if d and d.of == addr(m) and alive(d.go) and alive(d.m) then return d end
+    if d and alive(d.go) then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, d.go) end
+    lens.copy = nil
+    local go = sdk.find_type_definition("via.GameObject"):get_method("create(System.String, via.Folder)"):call(nil, COPY, cam.go:call("get_Folder")):add_ref()
+    local t = go:call("get_Transform")
+    t:call("set_Parent", m:call("get_GameObject"):call("get_Transform"))
+    t:call("set_LocalPosition", Vector3f.new(0, 0, 0)) t:call("set_LocalRotation", Quaternion.new(1, 0, 0, 0))
+    local y = go:call("createComponent(System.Type)", sdk.typeof("via.render.Mesh")):add_ref()
+    y:call("set_RenderOutputID", 1 | OWN[1])
+    y:call("setMesh", m:call("getMesh")) y:call("set_Material", m:call("get_Material"))
+    local parts = min(64, m:call("getPartsEnableCount") or 0)
+    for i = 0, parts - 1 do y:call("setPartsEnable(System.UInt64, System.Boolean)", i, i == 0) end
+    lens.copy = { of = addr(m), go = go, m = y, shown = true }
+    log.info(string.format("the rifle of player 2 is left out of its half only: half 1 has a copy of its first part, of %d; ready %s", parts, tostring(y:call("get_MeshReady"))))
+    return lens.copy
+end
+local function open(w)                          -- without w it is back
+    local g, d = lens.gun, lens.copy
     if g and (not w or addr(g) ~= addr(w)) then lens.gun = nil if alive(g) then g:call("setScopeWeaponDisp(System.Boolean)", true) end end
-    if w then if not lens.gun then lens.gun = hold(w) end w:call("setScopeWeaponDisp(System.Boolean)", false) end
+    if w then
+        if not lens.gun then lens.gun = hold(w) end
+        w:call("setScopeWeaponDisp(System.Boolean)", false)
+        d = not lens.off[4] and trying(4) and try("rifle of player 2 for player 1", copy, w) or nil
+    end
+    if not d or not alive(d.m) then return end
+    local yes = w ~= nil and not lens.inside
+    if yes ~= d.shown then d.shown = yes d.go:call("set_DrawSelf", yes) end
 end
 
 ---- for the report: does it look like it should?
@@ -3714,17 +3913,21 @@ function lens.step(state, e, f)                 -- state: what it was put there 
     if b and C.n - b.n > 600 then
         lens.began, lens.fine[b.who] = nil, true
         save()
-        log.info("scope of player " .. b.who .. ": ten seconds without trouble")
+        log.info(THINGS[b.who] .. ": ten seconds without trouble")
     end
-    first(e)
+    first()
     part(lens.glass or k and k ~= IRON)
-    local both = lens.glass and (k and k ~= IRON or lens.out[2]) and true or nil
+    -- both at once, and gone only after a moment, so that nothing flickers
+    lens.behind = k and lens.n >= 4 or not k and lens.behind and lens.n > -4 or nil
+    local was = lens.inside
+    lens.inside = lens.near and C.n - lens.near < (was and 15 or 2) and trying(3) or nil
+    if lens.inside and not was then lens.hidden = lens.hidden + 1 end
+    local both = lens.glass and (k and k ~= IRON or lens.behind) and true or nil
     local new = both ~= lens.both
     lens.both = both
     if new and not both then same() end
-    if lens.of ~= C.body then lens.of, lens.mine, lens.out[2] = C.body, mine(C.p2), nil end
-    local near = lens.mine                      -- and the one of player 2 is not for its own half when its camera is in it: behind a glass, or pushed there by a wall
-    if near then hide(2, C.p2, near, k and k ~= IRON and lens.n >= 4 or (k or (C.free or 1) < 0.6) and inside(near, C.p2, C.eye, lens.out[2] and 0.05)) end
+    if lens.of ~= C.body then lens.of = C.body veil(true) end                 -- it has another body now
+    veil()
     if lens.glass and (new or lens.first % 15 == 1) then output(1) end
     if k and k ~= IRON and (new or lens.n % 15 == 1) then output(2) end
     if lens.first == 60 then
@@ -3736,14 +3939,10 @@ function lens.step(state, e, f)                 -- state: what it was put there 
         if lens.blur then focus() end
         return
     end
-    local _, _, seen = gun_of(C.p2)
-    focus(seen)
-    if lens.n % 10 == 4 then
-        local _, w = gun_of(C.p2)
-        if w then open(w) end
-    end
+    local _, w, o, id = gun_of(C.p2)
+    focus(o)
+    if w and (lens.n % 10 == 4 or lens.gun) then open(w) end
     if lens.n ~= 40 then return end
-    local _, _, o, id = gun_of(C.p2)
     local key = o and k << 32 | id
     if not key or lens.told[key] then return end
     lens.told[key] = true
@@ -3756,13 +3955,16 @@ end
 function lens.leave()                           -- the screen is not split any more, or player 2 leaves
     lens.on, lens.n = nil, 0
     if lens.gun then open() end
-    veil(1) veil(2)
-    if lens.near and alive(lens.near) then lens.near:call("set_Enabled", true) end
+    local d = lens.copy
+    lens.copy = nil
+    if d and alive(d.go) then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, d.go) end
+    lens.inside, lens.behind, lens.near = nil, nil, nil
+    veil(true)
     if lens.blur then focus() end
     same()
     if lens.parted and alive(cam.ro) then cam.ro:call("set_RenderOutputID", SCENE) end
     C.out2, lens.parted, lens.both, lens.glass = SCENE, nil, nil, nil
-    lens.near, lens.first = nil, nil
+    lens.first = nil
     if lens.began then lens.began = nil save() end
 end
 function lens.through() return lens.on ~= nil and lens.on ~= IRON and lens.n > 10 end       -- what it hits is what is in the middle of the glass
@@ -3784,7 +3986,10 @@ function lens.slow()                            -- how fast the stick is, next t
     return k
 end
 function lens.report()
-    return (lens.off[1] and "of player 1 left as the game has it this time; " or "") .. (lens.off[2] and "left out this time; " or "") .. string.format("%d times, now %s; shots through the glass %d; left to player 1 %d; its effect kept %d; the stick at %.2f", lens.uses, tostring(lens.on), lens.shots, lens.waits, lens.kept, lens.stick and lens.stick.k or 1)
+    local off = {}
+    for i, n in ipairs(THINGS) do if lens.off[i] then off[#off + 1] = n .. " left out this time" end end
+    return string.format("%s%d times, now %s; shots through the glass %d; left to player 1 %d; its effect kept %d; the stick at %.2f; left out of half 1 %d times, now %s; its rifle for player 1 %s", #off > 0 and table.concat(off, ", ") .. "; " or "",
+        lens.uses, tostring(lens.on), lens.shots, lens.waits, lens.kept, lens.stick and lens.stick.k or 1, lens.hidden, lens.inside and "out" or "in", lens.copy and (lens.copy.shown and "shown" or "ready") or "none")
 end
 end)()
 
@@ -4210,6 +4415,7 @@ local function aim_camera()
     try("camera lent to player 2", C.framing.stand, turn, mcam)
     try("aim of both", C.framing.measure, mt, mcam)
     try("scope of player 2", C.lens.step, w and w.state, mt and mt:call("get_Position"), z and { x = -z.x, y = -z.y, z = -z.z })
+    try("focus of camera 2", C.framing.focus)
 end
 
 ---------------------------------------------------------------- doors for player 2
@@ -4848,7 +5054,7 @@ end)()
 -- list of the game: the command it has for selling, which its case does nothing with, and one of the two whose amount is
 -- chosen with left and right. Here it has a name of its own, another picture, and its place is right after Examine.
 ;(function()
-local gift = { FILE = "re4coop_gift.json", VERSION = 1, COMMAND = 12, KINDS = { [1] = true, [2] = true, [4] = true, [7] = true }, off = {}, fine = {}, news = {}, n = 0 }
+local gift = { FILE = "re4coop_gift.json", VERSION = 2, COMMAND = 12, KINDS = { [1] = true, [2] = true, [4] = true, [7] = true }, off = {}, fine = {}, news = {}, wide = {}, n = 0 }
 C.gift = gift
 local PICTURE, LOOK, DISCARD = 14, 8, 10        -- of the ones there are for commands, a box and an arrow; ItemCommandType
 local OPTIONS = sdk.find_type_definition("chainsaw.InventoryManager")
@@ -4916,21 +5122,77 @@ end
 local function place(o)                         -- where something is on the panel, for the report
     local ok, s = pcall(function()
         local p = o:call("get_Position")
-        local z = o:get_type_definition():get_full_name() == "via.gui.Text" and o:call("get_DisplaySize")
-        return string.format("%.0f %.0f", p.x, p.y) .. (z and string.format(", %.0f wide", z.w) or "")
+        return string.format("%.0f %.0f", p.x, p.y)
     end)
     return ok and s or "?"
 end
+-- That line was made for a shorter word: the arrow at the left of the amount was on top of the end of a name. There is some
+-- room at the other side, so the amount goes that way as far as it needs to, and a name that is still too long is made
+-- narrower. The lines are used for any option, so each one is put back before the next list.
+local ROOM, SPACE, HALF = 13, 5, 4.5            -- in the units of the panel, as measured on the console: how far the amount can go, between the name and the arrow, and half an arrow
+local rows = {}                                 -- by line, how it was
+local function sized(o, m) local z = o:call(m) if z then return z:get_field("w"), z:get_field("h") end end
+local function letters(r, k)                    -- the name, narrower
+    if not r.w or k == r.k then return end
+    r.k = k
+    local z = ValueType.new(sdk.find_type_definition("via.Size"))
+    z:set_field("w", r.w * k + 0.0) z:set_field("h", r.h + 0.0)
+    r.text:call("set_FontSize(via.Size)", z)
+end
+local function amount_at(r, x) r.at = x r.panel:call("set_Position", Vector3f.new(x, r.y, r.z)) end
+local function fit(r, wide)                     -- wide: what the name takes with its own letters
+    local free = r.x - r.arrow - HALF - SPACE - r.from
+    if not (free > 50 and free < 200) then free = 97 end        -- they do not hang from the same thing
+    local move = max(0, min(ROOM, wide - free))
+    r.move = move
+    amount_at(r, r.x + move)
+    letters(r, min(1, (free + move) / wide))
+end
+local function back(b)                          -- every line as it was
+    if not next(rows) then return end
+    local g = b:get_field("_ItemCommandMenuGui")
+    local all = g and g:get_field("_CommandGuis")
+    if not all then return end
+    each(all, function(o)
+        local r = rows[addr(o)]
+        rows[addr(o)] = nil
+        if r and addr(o:get_field("_CommandText")) == addr(r.text) then letters(r, 1) amount_at(r, r.x) end
+    end)
+end
 local function named(b, to)
     local o = gift.line(b)
-    if not o then return log.info("giving: its line is not in the list") end
-    local text = o:get_field("_CommandText")
-    text:call("set_Message(System.String)", gift.called(to))
+    if not o then return end
+    local text, n, name = o:get_field("_CommandText"), o:get_field("_ItemCommandNumGui"), gift.called(to)
+    text:call("set_Message(System.String)", name)
     o:get_field("_IconTexture"):call("set_UVPatternNo", PICTURE)
     if not gift["told" .. to] then
         gift["told" .. to] = true
-        local n = o:get_field("_ItemCommandNumGui")
-        log.info(string.format("giving: %s, its text at %s; how many at %s, between %s and %s", gift.called(to), place(text), place(n:get_field("_NumText")), place(n:get_field("_CursorLeftTex")), place(n:get_field("_CursorRightTex"))))
+        log.info(string.format("giving: %s, its text at %s; how many at %s, between %s and %s", name, place(text), place(n:get_field("_RootPanel")), place(n:get_field("_CursorLeftTex")), place(n:get_field("_CursorRightTex"))))
+    end
+    local panel = n:get_field("_RootPanel")
+    local p, q, a = panel:call("get_Position"), text:call("get_Position"), n:get_field("_CursorLeftTex"):call("get_Position")
+    local w, h = sized(text, "get_FontSize")
+    local r = { to = to, name = name, text = hold(text), panel = hold(panel), x = p.x, y = p.y, z = p.z, from = q.x, arrow = max(10, min(60, -a.x)), k = 1, n = C.n }
+    if w and w > 4 and w < 200 and h and h > 4 and h < 200 then r.w, r.h = w, h end
+    rows[addr(o)] = r
+    r.guess = 8.2 * #name:gsub("[\128-\191]", "")
+    fit(r, gift.wide[name] or r.guess)
+end
+local function measure()                        -- how wide it really is, which is known once it has been drawn
+    for _, r in pairs(rows) do
+        local age = C.n - r.n
+        if age == 3 or age == 12 or age == 40 then
+            local p, w = r.panel:call("get_Position"), sized(r.text, "get_DisplaySize")
+            local moved = abs(p.x - r.at) > 0.5                 -- one of its animations has put it where it was
+            w = w and w / r.k
+            local fine = w and w > r.guess * 0.6 and w < r.guess * 1.6
+            if fine then gift.wide[r.name] = w end
+            if moved or fine then fit(r, gift.wide[r.name] or r.guess) end
+            if age == 12 and not gift["fits" .. r.name] then
+                gift["fits" .. r.name] = true
+                log.info(string.format("giving: %s is %s wide, %.0f was thought of; the amount goes from %.0f to %.0f%s, its letters are %.2f as wide", r.name, w and string.format("%.0f", w) or "?", r.guess, r.x, r.at, moved and " again" or "", r.k))
+            end
+        end
     end
 end
 sdk.hook(CHOOSING:get_method("onEnter"), function(args)
@@ -4960,7 +5222,8 @@ end)
 sdk.hook(MENU:get_method("drawMenu"), function(args)
     local st, t = thread.get_hook_storage(), sdk.to_int64(args[1])
     local list, one = node(sdk.to_managed_object(args[3]), OF), making[t]
-    st.to = list and (one and one.list == addr(list) and 2 or gift.list == addr(list) and 1) or nil
+    try("giving", back, sdk.to_managed_object(args[2]))
+    st.to = list and (one and one.list == addr(list) and 2 or gift.list == addr(list) and list:call("ContainsKey(chainsaw.ItemCommandType)", gift.COMMAND) == true and 1) or nil
     if st.to then st.t, st.b, sorting[t] = t, sdk.to_managed_object(args[2]), true end
     if st.to == 1 then trying("list 1") end
 end, function(ret)
@@ -5004,8 +5267,42 @@ local function give(state)
     sound(0x536a8a26)
 end
 sdk.hook(CHOOSING:get_method("decide"), function(args) try("giving", give, sdk.to_managed_object(args[2])) end, nil)        -- after this it goes back to the case by itself
+-- The line of help below: the game has none for that command there, and left the one of the option before. It asks for
+-- an empty one now, and that is given its words when the panel takes it.
+sdk.hook(CHOOSING:get_method("onUpdateGuide"), function(args) thread.get_hook_storage().state = sdk.to_managed_object(args[2]) end, function(ret)
+    local st = thread.get_hook_storage()
+    local s = st.state
+    st.state, gift.help = nil, nil
+    if s and C.p2 then
+        try("giving", function()
+            local o = list_of(s):call("get__CurrSelectedCommandGui()")
+            if not o or o:read_dword(KIND) ~= gift.COMMAND then return end
+            local g, n = ValueType.new(sdk.find_type_definition("System.Guid")), C.p2 and name_of(2) or nil
+            g:write_qword(0, 0) g:write_qword(8, 0)
+            if not n or n == name_of(1) then n = C.tr("Player 2", "jugador 2") end
+            gift.help = { text = C.tr("Give item to " .. n .. ".", "Dar el objeto " .. (n == "jugador 2" and "al " or "a ") .. n .. "."), n = C.n }
+            s:call("updateGuide(chainsaw.gui.GuideButtonType, System.Guid, System.Single, System.Int32)", 0x14, g, -1.0, 0)
+        end)
+    end
+    return ret
+end)
+sdk.hook(sdk.find_type_definition("chainsaw.GeneralGuideGuiBehavior"):get_method("setup"), function(args)
+    local st = thread.get_hook_storage()
+    st.help = gift.help and C.n - gift.help.n < 30 and gift.help or nil
+    if not st.help then return end
+    st.o = sdk.to_managed_object(args[2])
+    local p = sdk.to_managed_object(args[3])
+    if p:read_qword(0x18) ~= 0 or p:read_qword(0x20) ~= 0 then st.help = nil end           -- its GuideMsgId
+end, function(ret)
+    local st = thread.get_hook_storage()
+    local h = st.help
+    st.help = nil
+    if h then try("giving", function() st.o:get_field("_GuideText"):call("set_Message(System.String)", h.text) end) end
+    return ret
+end)
 function gift.step()                            -- every frame
     if gift.began and C.n - gift.began.at > 300 then gift.fine[gift.began.what], gift.began = true, nil save() end
+    if next(rows) then try("giving", measure) end
     if not C.p2 then gift.news = {} return end
     if C.play and not C.menu and gift.news[1] then C.both.announce(table.unpack(table.remove(gift.news, 1))) end       -- on the half of who got it, once it can be seen
 end
@@ -11130,6 +11427,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on and C.n % 30 == 0 then try("stray", stray) if not C.two.down then try("rearm", rearm) end end
     if C.p1 and C.play and C.n % 30 == 0 then try("endless ammunition", C.endless_step) end
     if C.p1 then try("what is for both", C.both.step) try("giving", C.gift.step) end
+    if C.n % 120 == 0 and C.p1 and C.p2 and S.stage == "ready" and C.play then try("arms of the players", C.grip.known) end
     if (C.n % 600 == 0 or C.noted ~= (C.bag.closed or 0) + loot.taken) and C.n % 30 == 0 and C.p2 and C.armed and S.stage == "ready" and C.play and not C.bag.on then
         C.noted = (C.bag.closed or 0) + loot.taken      -- now and then, and after something changed
         try("its case", C.remember)
@@ -11145,6 +11443,7 @@ re.on_pre_application_entry("BeginRendering", function() try("panels of the case
 re.on_application_entry("LateUpdateBehavior", function()
     try("left hand on the gun", C.grip.step)
     try("bones of the look", cast.fit.step)
+    try("left hand on the gun", C.grip.last)
     try("hip of the look", cast.hip.step)
     if C.n % 2 == 0 and ready >= 16 then
         C.menu = try("menus", menu_open)

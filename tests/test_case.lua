@@ -195,7 +195,7 @@ local function instance(t)
         elseif t:find("ItemCombineKey") or t == "chainsaw.Item" then o.ids = { a, b } end
     end, Add = function(_, x, y)
         if y ~= nil then o.options = o.options or {} o.options[x] = y else o.list[#o.list + 1] = x end       -- a dictionary, or a list
-    end }, t)
+    end, ContainsKey = function(_, x) return o.options ~= nil and o.options[x] ~= nil end }, t)
     o.list, made[#made + 1] = {}, t
     return o
 end
@@ -547,6 +547,7 @@ do
     local find = e.sdk.find_type_definition
     e.sdk.find_type_definition = function(t) local d = find(t) return { get_method = function(_, m) local o = d:get_method(m) o.name = t .. "." .. m return o end } end
     e.sdk.hook, e.sdk.to_ptr, e.sdk.to_int64, e.sdk.to_managed_object = function(m, a, b) hooks[m.name] = { a, b } end, function(v) return v end, function(v) return v end, function(v) return type(v) == "table" and v or mem[v] end
+    e.hold, e.Vector3f = e.hold or function(o) return o end, e.Vector3f or { new = function(x, y, z) return { x = x, y = y, z = z } end }
     local a = src:find("-- Giving: one more option", 1, true)
     assert(load(src:sub(a, src:find("-- Healing: holding the button", a, true) - 1), "gift", "t", e))()
     e.sdk.find_type_definition = find
@@ -561,8 +562,9 @@ do
         for _, l in ipairs(lines) do
             l.m[0x18], l.states, l.drawn = p.f.Item.n, "", 0
             l.calls.refreshNumPanel = function(q) q.drawn = q.drawn + 1 end
-            l.f._CommandText = obj { set_Message = function(_, v) l.word = v end } l.f._IconTexture = obj { set_UVPatternNo = function(_, n) l.picture = n end }
-            l.f._ItemCommandNumGui = obj { setState = function(_, n) l.states = l.states .. n .. " " end }
+            local function at(x) local o = obj { get_Position = function(q) return { x = q.x, y = 0, z = 0 } end, set_Position = function(q, v) q.x = v.x end } o.x = x return o end        -- where it goes is in tests/test_gift.lua
+            l.f._CommandText = at(50) l.f._CommandText.calls.set_Message = function(_, v) l.word = v end l.f._CommandText.calls.get_FontSize, l.f._CommandText.calls.get_DisplaySize = false, false l.f._IconTexture = obj { set_UVPatternNo = function(_, n) l.picture = n end }
+            l.f._ItemCommandNumGui = obj { setState = function(_, n) l.states = l.states .. n .. " " end } l.f._ItemCommandNumGui.f = { _RootPanel = at(180), _CursorLeftTex = at(-24), _CursorRightTex = at(24) }
         end
         stack[1] = st hooks[to[1]][2]() stack[1] = nil
     end
