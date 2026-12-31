@@ -109,13 +109,14 @@ local env = setmetatable({ max = math.max, min = math.min, abs = math.abs, sqrt 
     single = function(n) assert(n == "chainsaw.CameraSystem") return obj("chainsaw.CameraSystem", 0x100, { get_MainCameraController = real }) end,
     addr = function(o) return o and o:get_address() or 0 end, hold = function(o) return o end,
     node = function(o, i) return objects[o:read_qword(i)] end,
+    try = function(_, f, ...) return f(...) end,
     sdk = { find_type_definition = function(n) return { get_method = function(_, m) return n .. "." .. m end } end,
         hook = function(m, pre, post) hooks[m] = { pre, post } end, to_managed_object = function(a) return type(a) == "table" and a or objects[a] end, to_ptr = function(a) return a end,
         create_managed_string = function(s) return obj("System.String", 0x14 + #s * 2) end, create_instance = function(n) return obj(n, 0x80) end },
 }, { __index = _G })
 local function fresh()
     out, hooks = {}, {}
-    env.C = { n = 100, p2 = p2, head = head.a, head1 = 1, gear = gear.a, body = body.a, reach = { up = 1.4, down = 1.4 },
+    env.C = { lens = { state = function() end, close = function() return false end }, n = 100, p2 = p2, head = head.a, head1 = 1, gear = gear.a, body = body.a, reach = { up = 1.4, down = 1.4 },
         kick = { angles = function(x, y, z) return math.atan(x, z), math.asin(math.max(-1, math.min(1, y))) end } }
     env.cam = { go = obj("via.GameObject"), c = obj("via.Camera"), fov = 26 }
     p2:write_qword(0x190, 0) p2:write_qword(0x270, 0) p2:write_dword(0x320, 0)

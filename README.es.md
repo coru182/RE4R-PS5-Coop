@@ -53,7 +53,7 @@ El estado de cada parte está en la [tabla en inglés](README.md#status).
 
 Los pasos 2 a 5 se repiten cada vez que se abre el juego. Mientras hay dos jugadores se apaga el trazado de rayos del juego, porque dos cámaras no lo pueden usar a la vez.
 
-`re4coop_test.elf` es lo mismo, con una escopeta, una ametralladora y balas infinitas para el jugador 2, para probar cosas rápido. Con ese no se guarda lo que lleva el jugador 2.
+`re4coop_test.elf` es lo mismo, con un rifle con mira telescópica, una escopeta, una ametralladora y balas infinitas para el jugador 2, para probar cosas rápido. Con ese no se guarda lo que lleva el jugador 2.
 
 ## Controles
 

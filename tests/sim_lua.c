@@ -513,11 +513,15 @@ static uint64_t f_weapon(void *c, uint64_t x, uint64_t id, uint64_t n, uint64_t 
     (void)c; if (n != 1 || (uint32_t)ammo != 0xFFFFFFFF) { puts("WRONG WEAPON MADE"); bad++; }
     *(uint32_t *)(uintptr_t)(x + 0x28) = (uint32_t)id; *(uint64_t *)(uintptr_t)(x + 0x18) = 0x1111000000000000 | id; *(uint64_t *)(uintptr_t)(x + 0x20) = 0x2222000000000000 | id; return 0;
 }
+static int scoped;                              /* the scope of the rifle: the shop makes it, it goes in the case and then on the gun, in this order */
+static uint64_t f_shopitem(void *c, uint64_t id, uint64_t n) { (void)c; if (n != 1) { puts("WRONG NUMBER ASKED FOR"); bad++; } uint64_t o = obj(T_WEAPON, 0x80); *(uint32_t *)(uintptr_t)(o + 0x28) = (uint32_t)id; w64(o + 0x18, 0x3333000000000000 | (uint32_t)id); w64(o + 0x20, 0x4444000000000000 | (uint32_t)id); return o; }
+static uint64_t f_mount(void *c, uint64_t x, const uint64_t *part, const uint64_t *gun) { (void)c; (void)x; if (part[0] != (0x3333000000000000 | 116000000) || part[1] != (0x4444000000000000 | 116000000) || gun[0] != (0x1111000000000000 | 275475456)) { printf("WRONG PART: %llx on %llx\n", (unsigned long long)part[0], (unsigned long long)gun[0]); bad++; } return scoped = 1; }
+static uint64_t f_mounted(void) { return (uint64_t)scoped; }
 static void arms(void) {                        /* asked for a weapon of player 2 and for another one */
     static uint64_t other; if (!other) other = obj(T_WEAPON, 0x80);
-    if (bagged < 2 || endless > 0) return;
+    if (bagged < 4 || endless > 0) return;
     uint64_t (*full)(void *, uint64_t) = (uint64_t (*)(void *, uint64_t))(void *)(g + 0x3bc1070);
-    endless = (int)(full(ctx, bag[1]) & 0xFF);
+    endless = (int)(full(ctx, bag[0]) & full(ctx, bag[3]) & 0xFF);
     if (full(ctx, other) & 0xFF) { puts("WRONG: ENDLESS FOR ALL"); bad++; }
 }
 /* an animation for two ends after the other one is gone, the knife stops an attack on player 2, and an enemy at its side */
@@ -813,7 +817,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof, f_clone, f_change, f_contacts, f_padcount, f_padkind}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof, f_clone, f_change, f_contacts, f_padcount, f_padkind, f_shopitem, f_mount, f_mounted}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }

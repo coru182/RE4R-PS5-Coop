@@ -19,7 +19,7 @@ function O:call(n, ...)
     return f
 end
 local storage = {}
-local C = { n = 100, set = {}, two = {}, board = {}, bag = { close = function(why) order[#order + 1] = "case" end }, twin = { drop = function() order[#order + 1] = "interface" end } }
+local C = { n = 100, set = {}, two = {}, board = {}, bag = { close = function(why) order[#order + 1] = "case" end }, lens = { leave = function() order[#order + 1] = "scope" end }, twin = { drop = function() order[#order + 1] = "interface" end } }
 local errors = {}
 local env = setmetatable({ C = C, min = math.min, max = math.max, abs = math.abs, log = { info = function(s) logs[#logs + 1] = s end }, addr = function(o) return o and o.a or 0 end, hold = function(o) return o and o:add_ref() end,
     managed = function(a) return a and a ~= 0 and mem[a] or nil end, thread = { get_hook_storage = function() return storage end },
@@ -41,7 +41,7 @@ local c2, h2, u2 = player()
 C.p2, C.head, C.armed = c2, h2.a, true
 check(ASK({ 7, u2.a }) == "skip" and twin.asks == 1 and ASK({ 7, u1.a }) == nil and twin.asks == 1, "the one of player 2 is noted and shown by its own interface")
 remove("another character")
-check(table.concat(order, " ") == "case things interface triggers bones", "it leaves in order: " .. table.concat(order, ", "))
+check(table.concat(order, " ") == "case things scope interface triggers bones", "it leaves in order: " .. table.concat(order, ", "))
 check(C.p2 == nil and C.head == nil and C.past.head == h2.a and h2.held, "what is left of it is remembered")
 check(ASK({ 7, u2.a }) == "skip" and twin.asks == 1, "its body goes on asking for a few frames: nobody is told")
 check(ASK({ 7, u1.a }) == nil, "and player 1 is not bothered")
