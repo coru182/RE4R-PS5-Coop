@@ -1,4 +1,4 @@
-build 7, commit 35c8d4a
+build 8, commit 1e6ac88
 17	info @Co-op #.# alpha is ready. Load your game. Player # joins with its touchpad held and Options.
 1	info @Co-op #.# alpha with test weapons is ready. Load your game. Player # joins with its touchpad held and Options.
 1	info D-pad of player #, direction #: allowed false, case of its own, weapon item #

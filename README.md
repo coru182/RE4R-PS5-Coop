@@ -75,6 +75,8 @@ The list behind this table, with the checks that watch over each thing before a 
 | Area | State |
 |---|---|
 | Second character, split screen, cameras | Works on console |
+| Player 2 joining next to walls, edges and stairs, and coming back if it falls | New in 0.1.0-alpha, not yet tested on console |
+| Blood of low health on the half of whoever has it | New in 0.1.0-alpha, not yet tested on console |
 | Moving, aiming, shooting, recoil, reticle | Works on console |
 | Gun, arms, head and camera of player 2 following its crosshair, with the numbers the game has for each weapon | Works on console |
 | Opening, pushing and bursting doors | Works on console |
@@ -93,7 +95,7 @@ The list behind this table, with the checks that watch over each thing before a 
 | Joining and leaving with the second controller at any moment, co-op menu | Works on console |
 | Original panels around the case of player 2: name and description, buttons, options, D-pad | Works on console |
 | Speaker of controller 2 | New in 0.1.0-alpha, not confirmed on console |
-| Player 2 looks like Ada, Ashley or Luis, each with their own proportions | Works on console, with the characters that are loaded in that part of the game |
+| Player 2 looks like Ada, Ashley or Luis, each with their own proportions | Works on console, with the characters that are loaded in that part of the game. Changing it without leaving is new, not yet tested on console |
 | Friendly fire | Works on console from player 2 to player 1; the other way round is not confirmed |
 | What player 2 carries and how it is arranged, kept after scenes and for each save slot | New in 0.1.0-alpha, not yet tested on console |
 | Healing by holding the button, stopping attacks with the knife, breaking free of a grab | Not confirmed on console |
@@ -167,6 +169,7 @@ In the case of player 2:
 | | Infinite ammo: off, for player 2 or for both | Off |
 | | Damage taken: normal, half or none | Normal |
 | | Copy player 1's case: everything they are carrying, new weapons included | |
+| | Supplies for both: materials, ammunition and herbs, as much as fits. What player 1 gets is saved with the game | |
 | | Join automatically when a save is loaded | Off |
 | Controls | Camera speed, aiming speed, invert vertical axis | 100 %, 100 %, off |
 | | Vibration, trigger effect and speaker of the second controller | On |
@@ -176,7 +179,7 @@ The options are kept in `/data/re4core/data/coop_settings.json`.
 
 ## Troubleshooting
 
-Every run writes a log to `/data/re4core/re4coop.txt`. Start there, and attach it if you open an issue.
+Every run writes a log to `/data/re4core/re4coop.txt`, and the one of the last session is kept next to it as `re4coop_prev.txt`. Start there, and attach it if you open an issue.
 
 | Message | What to do |
 |---|---|

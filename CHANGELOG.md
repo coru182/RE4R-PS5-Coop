@@ -7,7 +7,7 @@
 The first version meant for everybody.
 
 - Player 2 joins and leaves when it wants: hold the touchpad and press Options on the second controller. Until then the game is left as it is, with one player and the whole screen. Ray tracing comes back when player 2 leaves
-- Co-op menu: hold both sticks for a second, on either controller. It has joining and leaving, bringing player 2 back, friendly fire, its look, infinite ammo for player 2 or for both, how much damage it takes, copying the case of player 1 again, joining automatically, the speed of its camera, and the vibration, triggers and speaker of the second controller. It is in English or Spanish, like the game, and what is chosen is kept
+- Co-op menu: hold both sticks for a second, on either controller. It has joining and leaving, bringing player 2 back, friendly fire, its look, infinite ammo for player 2 or for both, how much damage it takes, copying the case of player 1 again, supplies for both, joining automatically, the speed of its camera, and the vibration, triggers and speaker of the second controller. It is in English or Spanish, like the game, and what is chosen is kept
 - The panel of the D-pad of player 2 no longer stays on the screen. The one of player 1 was asked to close in its place. Health, ammunition and D-pad of player 2 go away while its case is open
 - Choosing a place of the D-pad in the case of player 2 is done with the panel of the game, with its animation. The menu of each thing, the lists of what can be made with it and of the parts that go with it, its name and description, and the line of buttons, are the ones of the game as well. R3 in the case goes back to the drawn ones
 - Holding to craft has the bar and the sound of the game, and the text tells about what would be made. When it is done the cursor goes to it, and the list of parts closes once the change has been seen, both as in the case of player 1
@@ -41,6 +41,12 @@ The first version meant for everybody.
 - The look of Luis is Luis. The numbers of Ada and Luis as companions were changed over, so Ada came instead
 - Friendly fire, in the co-op menu: the shots and blows of one player also hurt the other one. It is off until it is chosen
 - A look that lacks a body, a head or hair of its own gets another of its pieces in their place: the game counts on the three of them, for instance to look through a scope
+- Player 2 comes in where there is floor, at about the height of player 1, and with no wall between the two. It always came in at the right of player 1: next to a wall the game pushed it out to either side of it, and where there was nothing to stand on it fell for good. The places around player 1 are looked at in order, the floor under it and the way to it, and if none is good it comes in where player 1 stands. After that it is watched, and if it falls it is back in less than a second, somewhere else
+- The blood around the screen is on the half of the player who is hurt. The panels of low health, of a hit and of being held of player 2 opened among those of player 1, and the flash that goes with them was always the one of its camera
+- The look of player 2 changes in a moment, without leaving, also with the menu open. The game can change the clothes of somebody who is there, as it does in its menu of costumes, and that is what is used now. It left and came back before, which took more than five seconds. Leaving and coming back is still what it does if the other way fails, and it waits for what the game takes to let go of the last one, not a fixed time
+- Supplies for both, in the co-op menu: each case gets what the recipes of the game take, a stack of ammunition for each gun in it, and herbs, as much as fits leaving some room to make things. Player 2 also gets parts that go with its gun. What player 1 gets is saved with the game
+- What player 2 picks up joins the stacks it already has, as for player 1. It took a new place every time
+- The report of the last session is kept as `re4coop_prev.txt`, and sending the payload twice no longer erases the one that is being written
 - Each frame takes less time. What wrote down, every few frames, how the interfaces of the game are made has done its job and is gone. The report now tells which parts of the mod take the longest, which is what is needed to go on making it lighter
 - Texts that were there for testing are gone
 

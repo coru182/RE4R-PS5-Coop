@@ -61,6 +61,9 @@ test: re4host re4dump_pc re4hook_pc run_lua
 	./run_lua tests/test_panels.lua
 	./run_lua tests/test_twin.lua
 	./run_lua tests/test_aim.lua
+	./run_lua tests/test_place.lua
+	./run_lua tests/test_look.lua
+	./run_lua tests/test_supply.lua
 	python3 tests/test_core.py
 	python3 tests/test_hook.py
 

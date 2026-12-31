@@ -684,7 +684,9 @@ local function spawn_step()
     if not C.wanted then return end
     if C.recast and S.stage == "ready" and not cast.since then      -- the last change first
         C.recast, S.tries = nil, 0
-        if try("quick change", cast.swap, S) == true then return log.info("player 2 changes without leaving") end
+        local on = try("quick change", cast.swap, S)
+        if on == true then return log.info("player 2 changes without leaving") end
+        if on == nil then cast.slow = true json.dump_file(cast.FILE, { version = cast.VERSION, shut = cast.shut }) end     -- it could not even be asked for: not again this time
         return remove("another character")
     end
     if S.stage == "idle" then return request() end
@@ -3114,6 +3116,14 @@ loot.KIND = sdk.find_type_definition("chainsaw.ItemIDDefine"):get_method("getIte
 function loot.case() local h = C.p2 and C.p2:call("get_HeadUpdater") return h and h:call("get_InventoryController") end
 function loot.name(id) return loot.OWN[loot.KIND:call(nil, id)] end
 function loot.note(t) loot.notes[#loot.notes + 1] = { t = t, till = os.clock() + 2.5 } if #loot.notes > 4 then table.remove(loot.notes, 1) end end
+function loot.into(case, id, item)              -- how many went in: joining the stacks there are, as for player 1; the short way of the game only looks for an empty place
+    local had = case:call("getItemCountSum(chainsaw.ItemID)", id) or 0
+    case:call("add(chainsaw.Item, chainsaw.InventorySlotType)", item, 0)
+    local n = (case:call("getItemCountSum(chainsaw.ItemID)", id) or 0) - had
+    if n > 0 then return n end
+    case:call("pickupItem(chainsaw.Item)", item)
+    return (case:call("getItemCountSum(chainsaw.ItemID)", id) or 0) - had
+end
 function loot.take(drop, id)                    -- true if it was settled here
     local name, case = loot.name(id), loot.case()
     if not name or not case or not C.armed then return false end
@@ -3121,8 +3131,7 @@ function loot.take(drop, id)                    -- true if it was settled here
     local left = drop:call("getCount") or 0
     if not item or left <= 0 then return true end
     local had = case:call("getItemCountSum(chainsaw.ItemID)", id) or 0
-    case:call("pickupItem(chainsaw.Item)", item)
-    local n = min(left, (case:call("getItemCountSum(chainsaw.ItemID)", id) or 0) - had)
+    local n = min(left, loot.into(case, id, item))
     if n > 0 then
         drop:call("addCount", -n, true)         -- only what fitted; the rest stays there
         loot.taken = loot.taken + 1
@@ -3214,7 +3223,7 @@ function C.remember()                           -- every few seconds, and when p
 end
 function C.forget()                             -- and the next time it gets what player 1 has
     if S.kind then loot.now[tostring(S.kind)] = nil end
-    loot.fresh, C.found, C.bag.gone = nil, nil, {}
+    loot.fresh, loot.parts, C.found, C.bag.gone = nil, nil, nil, {}
 end
 function loot.same(l, case, loaded)             -- is this of the game being played? a weapon keeps its identifier for good
     local have, all, known = {}, 0, 0
@@ -3243,6 +3252,92 @@ function loot.give(case, id, n)
         n = n - k
     end
     return 0
+end
+-- Supplies: what it takes to make things, ammunition for the guns they carry and, for player 2, parts that go with them. What
+-- is needed comes from the recipes of the game; each thing is made as the one that is bought in the shop, and some cells stay
+-- free, because what is made has to go somewhere.
+loot.SPARE, loot.SHOP = 12, sdk.find_type_definition("chainsaw.gui.shop.InGameShopGuiUtil"):get_method("constructPurchaseItem(chainsaw.ItemID, System.Int32)")
+function loot.needs()                           -- what recipes take that is not made with another one, and how many at once; what most of them take goes first
+    local e, need, made, out, n = single("chainsaw.CraftManager"):get_field("_RecipeTable"):get_field("_entries"), {}, {}, {}, 0
+    for i = 0, min(200, e:read_dword(0x1C)) - 1 do
+        local r, all = cast.at(e, 0x20 + i * 24 + 16), {}           -- hash, next, key, value
+        for _, m in ipairs(r and r:call("get_RequiredItems"):get_elements() or {}) do
+            local id = m:call("get_ItemID")
+            all[id] = (all[id] or 0) + max(1, m:call("get_RequiredNum") or 1)
+        end
+        for id, k in pairs(all) do
+            local x = need[id] or { id = id, n = 0, uses = 0 }
+            need[id], x.n, x.uses = x, max(x.n, k), x.uses + 1
+        end
+        for _, s in ipairs(r and r:call("get_ResultSettings"):get_elements() or {}) do
+            local o = s:call("get_Result")
+            if o then made[o:call("get_ItemID")] = true end
+        end
+        n = n + (r and 1 or 0)
+    end
+    for id, x in pairs(need) do if not made[id] and loot.name(id) then out[#out + 1] = x end end
+    table.sort(out, function(a, b) if a.uses ~= b.uses then return a.uses > b.uses end return a.id < b.id end)
+    local t = {}
+    for i, x in ipairs(out) do t[i] = x.id .. " x " .. x.n end
+    log.info("supplies: " .. n .. " recipes, they take " .. table.concat(t, ", "))
+    return out
+end
+function loot.supply(case, who, list)           -- how many things went in, and how many cells are left
+    local got, order, guns = {}, {}, {}
+    local function free() local l = contents(case):call("getEmptySlotIndexList(chainsaw.InventorySlotType)", 0) return l and l:call("get_Count") or 0 end
+    local function up_to(id, f)                 -- until it has as many as f says, which is told how many go in a stack
+        local item = loot.SHOP:call(nil, id, 1)
+        local top = item and max(1, item:call("get_StackMax") or 1)
+        for _ = 1, 8 do
+            local left = item and f(top) - (case:call("getItemCountSum(chainsaw.ItemID)", id) or 0) or 0
+            if left <= 0 or free() <= loot.SPARE then return end
+            item:call("setItemCount", min(left, top))
+            local n = loot.into(case, id, item)
+            if n <= 0 then return end
+            if not got[id] then order[#order + 1] = id end
+            got[id] = (got[id] or 0) + n
+            item = loot.SHOP:call(nil, id, 1)
+        end
+    end
+    for _, x in ipairs(list) do up_to(x.id, function() return x.n end) end            -- once each
+    for _, s in ipairs(C.slots(contents(case))) do
+        local g = node(s, 0x10)
+        if g and loot.KIND:call(nil, g:call("get_ItemId")) == 5 then guns[#guns + 1] = g end
+    end
+    for _, g in ipairs(guns) do
+        local a = g:call("get_CurrentAmmo")
+        if a and a & 0xFFFFFFFF ~= 0xFFFFFFFF then up_to(a, function(top) return top end) end
+    end
+    if who == 2 then
+        local m = single("chainsaw.ItemManager"):call("get_WeaponPartsCustomManager")
+        if not loot.parts or loot.parts.who ~= addr(C.p2) then loot.parts = { who = addr(C.p2) } end
+        for _, g in ipairs(guns) do
+            local l = m:call("getEquippablePartsList(chainsaw.ItemID)", g:call("get_ItemId"))
+            local a = l and node(l, 0x10)
+            for i = 0, a and min(l:read_dword(0x18), a:read_dword(0x1C), 2) - 1 or -1 do
+                local id = a:read_dword(0x20 + i * 4)
+                if not loot.parts[id] then loot.parts[id] = true up_to(id, function() return 1 end) end          -- once: it may be on the gun by the next time
+            end
+        end
+    end
+    for _, x in ipairs(list) do up_to(x.id, function(top) return top > 1 and min(x.n * 3, top * 2) or min(x.n + 1, 3) end) end
+    for i, id in ipairs(order) do order[i] = got[id] .. " of " .. id end
+    log.info(string.format("supplies for player %d, %d guns: %s; %d cells free", who, #guns, #order > 0 and table.concat(order, ", ") or "nothing", free()))
+    return #order, free()
+end
+function C.supply()
+    local h = C.p1:call("get_HeadUpdater")
+    local one, two = h and h:call("get_InventoryController"), loot.case()
+    if not C.armed or not one or not two or addr(one) == addr(two) or not contents(one) or not contents(two) then return end
+    try("case", C.bag.close, "supplies")
+    local list, n, full = try("what recipes take", loot.needs) or {}, 0, false
+    for i, case in ipairs({ one, two }) do
+        local k, left = try("supplies", loot.supply, case, i, list)
+        n, full = n + (k or 0), full or left ~= nil and left <= loot.SPARE
+    end
+    C.found, loot.supplied = true, (loot.supplied or 0) + 1
+    if n > 0 then return C.board.say({ en = "Both cases have supplies now", es = "Los dos maletines ya tienen provisiones" }, 4, nil) end
+    C.board.say(full and { en = "There is no room for more", es = "No queda lugar para más" } or { en = "Both have enough already", es = "Los dos ya tienen suficiente" }, 4, nil)
 end
 function C.restore(case, from)                  -- after its case was filled with a copy of from, the one of player 1. Tells how it was arranged
     local loaded, kind, more = loot.fresh, tostring(S.kind), C.topped      -- topped: only so that it has a weapon, so nothing is taken out
@@ -6619,7 +6714,7 @@ local function early(bag)                       -- is there anything to do for i
     end
     if r.done then                              -- something was picked up, or used, or its model is known now
         if C.n % 30 ~= 0 then return false end
-        local sign = (loot and loot.taken or 0) .. " " .. (bag.closed or 0) .. " " .. (model.learned or 0)
+        local sign = (loot and loot.taken + (loot.supplied or 0) or 0) .. " " .. (bag.closed or 0) .. " " .. (model.learned or 0)
         if r.sign == sign then return false end
         r.sign = sign
         if not bag.read() then return false end
@@ -8216,6 +8311,9 @@ C.board = coop_menu({
             { label = { en = "Copy player 1's case", es = "Copiar el maletín del jugador 1" }, enabled = function() return here() and C.armed ~= nil, ALONE end, close = true,
                 help = { en = "Player 2 gets a copy of everything player 1 is carrying, new weapons included, and loses what they had.", es = "El jugador 2 recibe una copia de todo lo que lleva ahora el jugador 1, también las armas nuevas, y pierde lo que tenía." },
                 action = function() C.refill() end },
+            { label = { en = "Supplies for both", es = "Provisiones para los dos" }, enabled = function() return here() and C.armed ~= nil, ALONE end, close = true,
+                help = { en = "Materials, ammunition and herbs, as much as fits. What player 1 gets is saved with the game.", es = "Materiales, balas y hierbas, lo que entre. Lo que recibe el jugador 1 queda guardado en la partida." },
+                action = function() if not C.menu then C.supply() end end },
             kept("auto", { en = "Join automatically", es = "Entrar automáticamente" }, { en = "Player 2 joins as soon as a save is loaded, without pressing anything.", es = "El jugador 2 entra apenas carga la partida, sin apretar nada." }, { values = "switch" }) },
         { title = { en = "CONTROLS", es = "CONTROLES" },
             { head = { en = "PLAYER 2'S CAMERA", es = "CÁMARA DEL JUGADOR 2" } },

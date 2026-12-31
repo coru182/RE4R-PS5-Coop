@@ -29,7 +29,7 @@ local refs, since, applying, asked = {}, {}, {}, 0
 local PRESET = 0x178                            -- CharacterContext.CostumePresetID
 local costumes = obj("chainsaw.CostumeManager", {
     addRef = function(_, k, c) if c == OTHER and k == LEON then other = (other or 0) + 1 return end if c ~= COSTUME or not NAMES[k] then return end refs[k] = (refs[k] or 0) + 1 if refs[k] == 1 then since[k] = frame end end,
-    release = function(_, k, c) if c == OTHER and k == LEON then other = other - 1 check(other >= 0, "nothing is given back twice") return end if c ~= COSTUME or not NAMES[k] then return end refs[k] = (refs[k] or 0) - 1 check(refs[k] >= 0, "nothing is given back twice") end,
+    release = function(_, k, c) if c == OTHER and k == LEON then other = other - 1 if other < 0 then check(false, "nothing is given back twice") end return end if c ~= COSTUME or not NAMES[k] then return end refs[k] = (refs[k] or 0) - 1 if refs[k] < 0 then check(false, "nothing is given back twice") end end,
 })
 local function change(go, kind, costume, done) -- CostumeManager.requestCostumeChange, with its hook
     local a = { 7, costumes.a, go.a, kind, costume }
@@ -151,6 +151,7 @@ frames(60 * 4) check(said("could not be loaded"), "after a while it gives up, an
 me.fails, errors, logs = true, {}, {} cast.pick("Ada") local t = time n = frames(900, function() return C.p2 ~= me and looks(ADA) end)
 check(#errors == 1 and said("removing player 2: another character") and n < 120, "it cannot change there: it leaves and comes back, " .. n .. " frames in all") check(said("nothing is left of the last player 2"), "as soon as the last one is gone") frames(60)
 check(held { [LEON] = 1, [ADA] = 1 } and fits[#fits] == "bones of Ada", "with what it wears, and nothing else") errors = {}
+check(cast.slow and store and not store.trying, "and it is not tried again this time, but nobody will think that the game closed") cast.slow = nil
 ---- the game closed in the middle of one: the next time the slow way, then the quick one again, and twice is enough
 store = { version = cast.VERSION, trying = true } cast = start() check(cast.slow and store.shut == 1 and not store.trying, "the game closed while it changed: this time it is not done like that")
 cast.look() cast.shown, cast.name, cast.now = "Ada", "Ada", cast.list[1] me = C.p2 menu = true cast.pick("Luis") frames(60) check(C.p2 == me and looks(ADA), "with the menu open it stays") menu = nil frames(300) check(C.p2 ~= me and looks(LUIS), "it leaves and comes back when the menu closes")

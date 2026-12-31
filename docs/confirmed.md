@@ -5,10 +5,11 @@ the checks that watch over it. `make regression` runs all the tests, goes throug
 what the script does in every test with what the last version played on a console did, call by call. A new version is not
 published if a line is lost, or if something is done differently that was not meant to be.
 
-Last version played on a console: build 7, commit 35c8d4a
+Last version played on a console: build 8, commit 1e6ac88
 
-What was found broken in it, so what is done differently there is meant to be: the options of a thing in the case of player 2
-could not be seen; one of the lists of the same panel had been corrected, and the correction reached the options too.
+What was found broken in it, so what is done differently there is meant to be: player 2 always came in at the right of
+player 1, also when there was a wall or no floor there, and fell; the blood of low health of player 2 was drawn on the half
+of player 1; and to change its look player 2 left and came back, which took more than five seconds.
 
 | What | Seen in | Checked by |
 |---|---|---|
@@ -36,7 +37,7 @@ could not be seen; one of the lists of the same panel had been corrected, and th
 | Things are moved and put somewhere else | build 2 | case: and it goes where it fits; case: they change places: the other one is in the hand; case: it does not go over two |
 | Weapons are equipped and put away from the case | build 2 | case: back in the hand, asking again if it has to; case: and out of the hand; coop: weapon handed over: 1 |
 | Ammunition dropped on its gun loads it | build 3 | case: goes in, and nothing is left of the box; case: only what fits: the rest is left where it was; case: told to the game as when it is reloaded |
-| The options of each thing, whole and beside it | builds 1 to 5, lost in 6 and 7 | panels: the options to the right of it: whole, and nothing of them is touched; panels: the options to its left: whole, and nothing of them is touched; panels: back in the options, the mask of the panel is the one of the game; case: the options are the ones of the game |
+| The options of each thing, whole and beside it | builds 1 to 5 and 8, lost in 6 and 7 | panels: the options to the right of it: whole, and nothing of them is touched; panels: the options to its left: whole, and nothing of them is touched; panels: back in the options, the mask of the panel is the one of the game; case: the options are the ones of the game |
 | Register Shortcut with the panel of the game | build 4 | panels: by its eight places; panels: what darkens the screen behind it is found among the rest, and reaches the edges; case: registered, and it is seen there before it closes |
 | Name, description and buttons under the case | build 3 | panels: seen working; panels: also if the game puts it as it was; case: what is under the cursor is what the panel of the game tells about |
 | A thing is examined, and nothing of the case is seen through it | build 7 | models: as big as there is room for; models: and it turns around itself; case: but not over what is examined |
@@ -56,6 +57,12 @@ These have tests too, but nobody has told how they go in the real game.
 
 | What | Checked by |
 |---|---|
+| Player 2 comes in where there is floor, with no wall in between | place: a wall at that side:; place: no floor at that side:; place: a bridge with nothing at the sides:; place: stairs:; coop: player 2 is here: 1 |
+| If it falls, it is back at once | place: it falls: it is brought back to another place; place: it jumps down four metres on purpose; place: both go down together in a lift |
+| The blood of low health on the half of whoever has it | twin: player 2 has little health: the blood is on its half; twin: a hit to player 2 is noted; twin: a hit to player 1 shows at once, on the other half |
+| Its look changes at once, without leaving | look: with the menu closed it looks like Ada in; look: it changes with the menu open; look: several in a row: the last one stays; look: it cannot change there: it leaves and comes back; coop: player 2 changes without leaving |
+| Supplies for both | supply: both get things, and are told; supply: with room left to make them; supply: with little room it stops while there is still some; supply: asking again does not give more |
+| What player 2 picks up joins the piles it has | supply: what player 2 picks up joins what it had |
 | The list of recipes, whole | panels: the recipes, from the first frame: every line whole, also what shows for how long the button is held; panels: with more recipes than what fits |
 | The list of parts of a gun | panels: the parts too; case: put on, and it is seen there |
 | Making things with player 2 | case: held: takes the materials and gives the result; case: with what it takes |

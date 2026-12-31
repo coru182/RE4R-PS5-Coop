@@ -112,7 +112,7 @@ static void objects(void) {
     uint64_t tr = obj(T_TR, 0x400), go = obj(T_GO, 0x100);
     float pos[4] = {1.25f, -2.5f, 33.75f, 0}; memcpy((void *)(uintptr_t)(tr + 0x30), pos, 16); (void)tr;
     the_go = go; w64(go + 0x20, 1); w64(go + 0x30, name);
-    cond = obj(T_COND, 0x1000); memcpy((void *)(uintptr_t)(cond + 0x60), pos, 12); w64(cond + 0x148, hpc);
+    cond = obj(T_COND, 0x1000); memcpy((void *)(uintptr_t)(cond + 0x60), pos, 12); *(float *)(uintptr_t)(cond + 0x7C) = 1; w64(cond + 0x148, hpc);
     uint64_t up = A(calloc(1, 64)); w64(up + 0x10, go); w64(cond + 0x258, up);
     if (!strcmp(mode, "swap")) { *(uint32_t *)(uintptr_t)(cond + 0x38) = 100000; *(uint32_t *)(uintptr_t)(cond + 0x178) = 160198385; }      /* who player 1 is, and what it wears: otherwise nobody knows, and the clothes of somebody who is there cannot change */
     uint64_t cm = obj(T_CM, 0x400), list = obj(T_LIST, 0x40), arr = obj(T_ARR, 0x40), slots = obj(T_ARR, 0x40);
@@ -124,7 +124,8 @@ static void objects(void) {
     uint64_t app = A(calloc(1, 0x40000)), sm = A(calloc(1, 0x1000)), scene = obj(T_SCENE, 0x181000);
     w64(sm + 0x90, scene);
     motor(app);
-    w64(A(g) + 0x10f239d8, obj(T_FILTER, 0x40));             /* the filter of the game's camera */
+    w64(A(g) + 0x10f239d8, obj(T_FILTER, 0x40));             /* the filter of the game's camera, and those of walls and floor */
+    w64(A(g) + 0x10f239c0, obj(T_FILTER, 0x40)); w64(A(g) + 0x10f239c8, obj(T_FILTER, 0x40));
     w64(A(g) + 0x10f1e640, app); w64(A(g) + 0x10f1e648, sm);
 }
 /* Another character keeps getting hit from another thread while Lua works. */
@@ -344,10 +345,17 @@ static void door(void) {
     if (opened > 20 && opened > idle / 4) { puts("DOOR OPENED TOO OFTEN"); bad++; }
     ((uint64_t (*)(void *, uint64_t, uint64_t))(void *)(g + 0x289ee90))(ctx, work, 0);
 }
-/* the wall behind player 2: half a metre from the start of the ray */
+/* the wall behind player 2, half a metre from the start of the ray; the floor, a metre below it; and a wall at the right of player 1 */
 static uint64_t f_cast(void) { return obj(T_RAY, 0x80); }
-static float ray_at[3];
-static uint64_t f_ray(void *c, uint64_t q, float *a, float *b) { (void)c; (void)q; float d[3], l = 0; for (int i = 0; i < 3; i++) { d[i] = b[i] - a[i]; l += d[i] * d[i]; } l = __builtin_sqrtf(l); for (int i = 0; i < 3; i++) ray_at[i] = a[i] + d[i] / l * .5f; if (!(l > 1 && l < 4)) { puts("WRONG RAY"); bad++; } return 0; }
+static float ray_at[3]; static bool free_way;
+static uint64_t f_ray(void *c, uint64_t q, float *a, float *b) { (void)c; (void)q; float d[3], l = 0; for (int i = 0; i < 3; i++) { d[i] = b[i] - a[i]; l += d[i] * d[i]; } l = __builtin_sqrtf(l);
+    float up = a[1] - ((float *)(uintptr_t)(cond + 0x60))[1], flat = d[0] * d[0] + d[2] * d[2], at = flat < 1e-6f ? 1 : .5f;
+    bool beside = flat > 1e-6f && (up * up - .2025f) * (up * up - .2025f) < 1e-5f; beside |= flat > 1e-6f && ((up - 1) * (up - 1) < 1e-6f || (up - 1.5f) * (up - 1.5f) < 1e-6f); free_way = beside && d[0] < .1f;
+    for (int i = 0; i < 3; i++) ray_at[i] = a[i] + d[i] / l * at;
+    if (!(l > .9f && l < 4)) { printf("WRONG RAY %g from %g %g %g to %g %g %g\n", (double)l, (double)a[0], (double)a[1], (double)a[2], (double)b[0], (double)b[1], (double)b[2]); bad++; }
+    return 0;
+}
+static uint64_t f_contacts(void) { return !free_way; }
 static int no_wall;
 static uint64_t f_hit(float *o, void *c, uint64_t r, uint64_t i) { (void)c; (void)r; (void)i; memset(o, 0, 64); memcpy(o, ray_at, 12); if (no_wall) o[0] += 100; return A(o); }
 static void shapes(void) {                                   /* both states must be exact, and both must be reached */
@@ -733,7 +741,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof, f_clone, f_change}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof, f_clone, f_change, f_contacts}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }

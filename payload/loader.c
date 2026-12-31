@@ -259,12 +259,25 @@ static uint32_t drain(uint64_t mem, uint32_t from, uint32_t to) {
     return to;
 }
 
+/* The report starts with another name. If a session is open, its own goes on as it was; if not, the one of the last session
+   is kept as NAME_prev.txt, unless that one did not get to start. */
+static char fresh[256];
+static void report_opens(void) {
+    snprintf(fresh, sizeof fresh, "%s/" NAME "_new.txt", plat_dir());
+    flog = fopen(fresh, "w");
+}
+static void report_stays(void) {
+    char path[256], last[256]; struct stat st;
+    snprintf(path, sizeof path, "%s/" NAME ".txt", plat_dir());
+    snprintf(last, sizeof last, "%s/" NAME "_prev.txt", plat_dir());
+    if (!stat(path, &st) && st.st_size > 8192) rename(path, last);
+    if (rename(fresh, path)) { if (flog) fclose(flog); flog = fopen(path, "w"); }
+}
 int main(void) {
-    char path[256], msg[400];
+    char msg[400];
     plat_notify(NAME " " VERSION ": starting. Stay in the menu until the next message.");
     mkdir(plat_dir(), 0777);
-    snprintf(path, sizeof path, "%s/" NAME ".txt", plat_dir());
-    flog = fopen(path, "w");
+    report_opens();
     say(NAME " " VERSION ", firmware 0x%08x", plat_firmware());
 
     /* 1. checks: nothing is written before step 3 */
@@ -274,12 +287,13 @@ int main(void) {
         uint64_t b = plat_mapbase(ps[i].pid);
         if (b && same_game(ps[i].pid, b)) { pid = ps[i].pid; base = b; }
     }
-    if (!pid) return end(1, "supported version of RE4 not found. Nothing was modified.");
-    say("RE4 pid %d, base 0x%llx", pid, (unsigned long long)base);
     slot = base + SLOT_AT;
     uint64_t v = 0, fn = base + UPDATE_AT, cave = base + CAVE_AT;
     uint8_t head[8];
-    if (!rd64(pid, slot, &v) || v) return end(1, "the core is already loaded. Close RE4, open it again and retry.");
+    if (pid && (!rd64(pid, slot, &v) || v)) { unlink(fresh); return end(1, "the core is already loaded. Close RE4, open it again and retry."); }
+    report_stays();
+    if (!pid) return end(1, "supported version of RE4 not found. Nothing was modified.");
+    say("RE4 pid %d, base 0x%llx", pid, (unsigned long long)base);
     if (!plat_peek(pid, fn, head, 8) || memcmp(head, UPDATE_HEAD, 8)) return end(1, "the function is not as expected. Restart the console before retrying.");
     int pc = plat_protection(pid, cave);
     if (pc < 0 || !(pc & 4)) return end(1, "the free space is not executable. Nothing was modified.");
