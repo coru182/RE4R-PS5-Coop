@@ -28,6 +28,7 @@ The first version meant for everybody.
 - Coming back from a menu to the split screen no longer takes up to 34 ms in one frame: the interfaces that have to be put in their half are looked for a few at a time, the ones on the screen first
 - The shots of player 2 also come out of the speaker of its own controller
 - The picture, the name and the amount of what player 2 has at hand are beside its button, as for player 1. The game asks for that panel for both players, but player 2 had none of its own, so it came up on the half of player 1
+- What enemies leave behind has its light on the half of player 2 as well, turned to its camera and as strong as its distance says. The game makes it for the camera of player 1 only
 - Player 2 keeps what is its own. After a scene, a load, or leaving and joining again, its case has the same things in the same places, and with them the D-pad, the parts of its guns, what they had loaded and what it had in hand. Before, only the amounts came back. It is kept for each save slot, and for each character that the story makes player 1 be. After a death it goes back to what it had in the last save, like player 1. The weapons are still the ones of player 1, so a new one shows up in both cases
 - What player 2 throws away does not come back with the next copy of the case of player 1
 - Putting a part on a gun in the case of player 2 works. The game was given the gun and the part the other way round, and did nothing

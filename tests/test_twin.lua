@@ -124,7 +124,7 @@ local env = setmetatable({ C = C, cam = cam, min = math.min, max = math.max, abs
 local loot = { case = function() return case end, OWN = {}, ITEM = 0x190, ID = 0x28, WHO = 0x10, name = function() return "Ammunition" end }
 env.loot = loot
 assert(load(part("loot.lent = {}", "-- What player 2 carries is not in the saves of the game"), "case", "t", env))()
-assert(load(part(";(function()\nlocal twin = { list = {}", "twin.INPUT_HEAD, twin.STATE =", " twin.STATE = 0x270 twin.reticle, twin.tell, twin.open_shortcuts, twin.after_shortcuts = function() end, function() end, function() end, function() end end)()"), "twin", "t", env))()
+assert(load(part(";(function()\nlocal twin = { list = {}", "twin.INPUT_HEAD, twin.STATE =", " twin.lights = { step = function() end } twin.STATE = 0x270 twin.reticle, twin.tell, twin.open_shortcuts, twin.after_shortcuts = function() end, function() end, function() end, function() end end)()"), "twin", "t", env))()
 local twin = C.twin
 env.twin, env.pane, env.PHASE, env.say = twin, {}, 0x8C, function() end
 assert(load(part("pane.own, pane.kept_out = {}, 0", "local function count(k)"), "count", "t", env))()

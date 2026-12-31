@@ -4510,7 +4510,7 @@ local twin = { list = {}, bodies = {}, controllers = {}, seen = {}, depth = 0, l
 C.twin = twin
 twin.TABLE = 0x70                               -- GuiManager._GuiControllerTableList
 twin.KINDS = { 93, 77, 103, 98, 44, 63, 64, 20, 101, 102, 100, 87, 80, 21, 35, 36, 37 }
-twin.NAMES = { [93] = "health", [77] = "ammunition", [103] = "knife", [98] = "weapon shortcuts", [44] = "icon", [63] = "item preview", [64] = "item notice", [20] = "action guide", [101] = "large warning", [102] = "grapple warning",
+twin.NAMES = { [93] = "health", [77] = "ammunition", [103] = "knife", [98] = "weapon shortcuts", [44] = "icon", [63] = "item preview", [64] = "lights over things", [20] = "action guide", [101] = "large warning", [102] = "grapple warning",
     [100] = "small warning", [87] = "melee", [80] = "reticle", [21] = "log", [35] = "blood, low health", [36] = "blood, held", [37] = "blood, hit" }
 twin.SELDOM = { [35] = true, [36] = true, [37] = true, [63] = true }                          -- they come and go all the time: only the first times for the report
 twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x50, 0x8C
@@ -4753,6 +4753,25 @@ local function panels(t, f)                     -- the panels a controller has m
 end
 twin.panels = panels
 local function attend(t)                        -- finds the new panels and keeps them all on the output of camera 2
+    local function look(b)
+        local phase = b.b:read_dword(twin.PHASE)
+        if phase == 6 and b.phase == 6 or b.g:call("get_Valid") ~= true then return end          -- put away
+        if b.g:call("get_RenderOutputID") ~= 2 then b.g:call("set_RenderOutputID", 2) end
+        if phase ~= b.phase then
+            b.phase = phase
+            if t.k == 80 and phase == 5 then twin.gone = (twin.gone or 0) + 1 end
+            t.said = (t.said or 0) + 1
+            if t.k ~= 64 and (not twin.SELDOM[t.k] or t.said <= 8) then say(string.format("%s: phase %d, drawn %s", twin.NAMES[t.k], phase, tostring(b.go:call("get_DrawSelf")))) end
+        end
+        if phase == 2 and b.g:call("get_Ready") == true and not twin.seen[t.k] then twin.seen[t.k] = true say(twin.NAMES[t.k] .. " of the game in use for player 2") end
+    end
+    local l = node(t.c, twin.POOL)
+    local n = l and l:read_dword(0x18)
+    if n == t.size and C.n % 30 ~= 0 then       -- the same ones as before: some kinds have thirty, and all but a few are put away
+        for _, b in pairs(t.bodies or {}) do look(b) end
+        return
+    end
+    t.size = n
     panels(t, function(go)
         local a = addr(go)
         t.bodies = t.bodies or {}
@@ -4762,20 +4781,12 @@ local function attend(t)                        -- finds the new panels and keep
             for _, x in ipairs(all and all:get_elements() or {}) do if x:get_type_definition():is_a("chainsaw.GuiBehaviorBase") then found = x end end
             local g = comp(go, "via.gui.GUI")
             if not found or not g then return end
-            b = { b = hold(found), g = hold(g), k = t.k, name = found:get_type_definition():get_full_name() }
+            b = { b = hold(found), g = hold(g), go = hold(go), k = t.k, name = found:get_type_definition():get_full_name() }
             t.bodies[a], twin.bodies[addr(found)] = b, b
             t.n = (t.n or 0) + 1
             if t.n == 1 then say(string.format("%s: panel %s, ready %s", twin.NAMES[t.k], b.name, tostring(g:call("get_Ready")))) end
         end
-        if b.g:call("get_RenderOutputID") ~= 2 then b.g:call("set_RenderOutputID", 2) end
-        local phase = b.b:read_dword(twin.PHASE)
-        if phase ~= b.phase then
-            b.phase = phase
-            if t.k == 80 and phase == 5 then twin.gone = (twin.gone or 0) + 1 end
-            t.said = (t.said or 0) + 1
-            if t.k ~= 64 and (not twin.SELDOM[t.k] or t.said <= 8) then say(string.format("%s: phase %d, drawn %s", twin.NAMES[t.k], phase, tostring(go:call("get_DrawSelf")))) end
-        end
-        if phase == 2 and b.g:call("get_Ready") == true and not twin.seen[t.k] then twin.seen[t.k] = true say(twin.NAMES[t.k] .. " of the game in use for player 2") end
+        look(b)
     end)
 end
 ---- the parts of the game that watch a player and open its panels
@@ -4907,6 +4918,7 @@ function twin.step()                            -- every frame, before the camer
     try("interface under the case", twin.dim)
     try("weapon shortcuts", twin.overdue)
     if alive() then twin.reticle() twin.tell() try("weapon shortcuts", twin.open_shortcuts) try("weapon shortcuts", twin.after_shortcuts) else twin.told, twin.flick = {}, nil end
+    try("lights", twin.lights.step)
     try("put off", twin.catch_up)
     twin.with("updating", function()            -- the manager only updates the controllers of its own table
         for _, t in pairs(twin.list) do if t.ready then try("updating", t.c.call, t.c, "updateProcess()") end end
@@ -5149,6 +5161,67 @@ for _, w in ipairs({ { "chainsaw.LargeActionSignGuiBase3Behavior", "findInventor
             return ret
         end)
     end
+end
+---- the light over what enemies leave behind
+-- So that it is seen from afar, the game puts a light over each thing that falls to the floor: a panel in the world, which it
+-- opens once, when the thing comes to rest, and closes when somebody takes it. It is made for camera 1 only. The ones that
+-- are open there are looked at, and each thing is asked to open another one for camera 2, as it does by itself.
+local lights = { FILE = "re4coop_lights.json", VERSION = 1, asked = {}, n = 0 }
+twin.lights = lights
+lights.TABLE, lights.HANDLE, lights.CANCEL, lights.CONTEXT = 0x90, 0x18, 0x20, 0x20         -- GuiControllerBehavior._ManagedInfoTable; ManagedInfo.Handle and Cancel; GuiHandle._Context
+lights.FORCED, lights.OWNER = 0x88, "chainsaw.DropItem"                                     -- its _ForceLightEffect: it does not look at what kind of thing it is, nor whether it is still there
+do                                              -- if the game closed by itself soon after the first one, they are left out the next time
+    local k = json.load_file(lights.FILE)
+    if k and k.version == lights.VERSION and k.trying then
+        lights.off = true
+        log.info("@The lights over things are left out for player 2 this time: the game closed just after the first one.")
+        json.dump_file(lights.FILE, { version = lights.VERSION })
+    end
+    lights.sure = k ~= nil and k.version == lights.VERSION and k.sure == true
+end
+local function lit(c, asked)                    -- what has its light on, in the table of a controller: by address
+    local d, all = node(c, lights.TABLE), {}
+    local n = d and min(d:read_dword(0x20), 64) or 0
+    local e = n > 0 and node(d, 0x18)
+    for i = 0, e and n - 1 or -1 do
+        local at = 0x20 + i * 24                -- hash, next, key, value
+        local key = node(e, at + 8)
+        local x = key and node(e, at + 16)
+        local h = x and node(x, lights.HANDLE)
+        local c = h and node(h, lights.CONTEXT)
+        local b = c and node(c, 0x10)
+        local on
+        if b then on = b:read_dword(twin.PHASE) < 3 else on = asked and h ~= nil and x:read_byte(lights.CANCEL) == 0 end       -- it has no panel yet
+        if on then all[addr(key)] = key end
+    end
+    return all
+end
+local function light(o, on)
+    lights.asked[addr(o)] = C.n
+    local was = o:read_byte(lights.FORCED)
+    o:write_byte(lights.FORCED, 1)
+    twin.with("light", o.call, o, "setLightEffect(System.Boolean)", on)
+    o:write_byte(lights.FORCED, was)
+end
+function lights.step()
+    if lights.risk and C.n - lights.risk > 300 then
+        lights.risk, lights.sure = nil, true
+        json.dump_file(lights.FILE, { version = lights.VERSION, sure = true })
+    end
+    if lights.off or C.n % 3 ~= 0 or not twin.usable(64) then return end
+    local t = twin.list[64]
+    local his, mine = lit(t.from), lit(t.c, true)
+    local function rest(a) return C.n - (lights.asked[a] or -99) < 20 end
+    for a, o in pairs(his) do
+        if not mine[a] and not rest(a) and o:get_type_definition():get_full_name() == lights.OWNER then
+            if not lights.sure and not lights.risk then lights.risk = C.n json.dump_file(lights.FILE, { version = lights.VERSION, trying = true }) end
+            lights.n = lights.n + 1
+            if lights.n <= 5 then say("a light over " .. tostring(o:call("get_GameObject"):call("get_Name")) .. " for player 2 too") end
+            light(o, true)
+        end
+    end
+    for a, o in pairs(mine) do if not his[a] and not rest(a) then light(o, false) end end
+    if C.n % 900 == 0 then for a, n in pairs(lights.asked) do if C.n - n > 900 then lights.asked[a] = nil end end end
 end
 ---- panels that hang from something in the world
 local function turn(q, x, y, z, back)           -- a vector turned by a rotation, or turned back

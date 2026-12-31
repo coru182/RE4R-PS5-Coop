@@ -1,6 +1,7 @@
 -- The preview of an item (its picture, its name and how many) beside its button, on its own, with a made-up game of two players
 -- and two cameras: each half shows the thing that its player has at hand, over the place where its camera sees it, and nothing
 -- of player 2 comes up on the half of player 1. The panels are placed with the formula of the game, which only knows camera 1.
+-- And the light over what enemies leave behind: one for each camera, turned to it and as strong as its distance says.
 local src = io.open("ingame/coop.lua"):read("a")
 local function part(a, b, tail) local i = assert(src:find(a, 1, true), a) local j = assert(src:find(b, i, true), b) return src:sub(i, j - 1) .. (tail or "") end
 local function check(ok, what) if not ok then print("FAIL " .. what) print(debug.traceback()) os.exit(1) end print("ok   " .. what) end
@@ -59,11 +60,65 @@ local function camera(x, y, z, yaw, pitch, fov)
 end
 local one, two = camera(0, 1.6, 4, 0, 5, 60), camera(3, 1.7, 9, 40, 12, 48)
 ---- the interface of the game: a table with a controller for each kind of panel
-local ICON, PICTURE = 44, 63
-local NAMES = { [ICON] = "chainsaw.FloatIconGuiBehavior", [PICTURE] = "chainsaw.ItemIconGuiBehavior" }
+local ICON, PICTURE, LIGHT = 44, 63, 64
+local NAMES = { [ICON] = "chainsaw.FloatIconGuiBehavior", [PICTURE] = "chainsaw.ItemIconGuiBehavior", [LIGHT] = "chainsaw.ItemNoticeGuiBehavior" }
 local manager = obj("chainsaw.GuiManager", { get_IsHudOff = false })
 local broken = {}                               -- the kinds that cannot be made a second time
+local files = {}
+local function light_panel()                    -- the one of a light: it hangs in the world
+    local gui = obj("via.gui.GUI", { get_Ready = true, get_Valid = true, get_View = false, get_RenderOutputID = function(o) return o.out or 1 end, set_RenderOutputID = function(o, v) o.out = v end })
+    local tr = obj("via.Transform", { get_Position = function(o) return o.p end, set_Position = function(o, v) o.p = v end }) tr.p = V.new(50, 50, 50)
+    local b = obj(NAMES[LIGHT]) b.k, b.gui, b.tr, b.m[0x8C], b.m[0x208], b.m[0x20C] = LIGHT, gui, tr, 6, 20, 2
+    local go = obj("via.GameObject", { get_Components = { get_elements = function() return { gui, b } end }, get_DrawSelf = true, get_Transform = tr }) go.parts = { ["via.gui.GUI"] = gui }
+    b.does.get_GameObject, b.go = go, go
+    return b
+end
+local POOL, MOST = 4, 6                         -- the panels it has at first, and how many it can get to have
+local function lights_controller()              -- what is open is written down by the thing that asked for it, from the moment it asks until its panel is away
+    local items, list, book, entries = obj("array"), obj("list"), obj("dictionary"), obj("entries")
+    local c = obj("chainsaw.64GuiControlBehavior", { get_GameObject = obj("via.GameObject", { get_Folder = false }) })
+    c.all, c.list, c.free, c.m[0x88], c.m[0x90], c.m[0x50], list.m[0x10], book.m[0x18], book.m[0x20] = {}, {}, {}, list.a, book.a, 1, items.a, entries.a, 0
+    c.f._Prefab = obj("mould", { get_Path = "Gui.pfb" })
+    local function one_more()
+        local b, e, i = light_panel(), obj("entry"), #c.all
+        c.all[i + 1], items.m[0x20 + i * 8], e.f["<PoolObjectRef>k__BackingField"], list.m[0x18] = b, e.a, obj("ref", { get_Target = b.go }), i + 1
+        return b
+    end
+    for _ = 1, POOL do one_more() end
+    local function find(key) for i = 0, book.m[0x20] - 1 do if entries.m[0x28 + i * 24] == key.a then return i end end end
+    local function drop(i) entries.m[0x20 + i * 24], entries.m[0x28 + i * 24], entries.m[0x30 + i * 24] = 0xFFFFFFFF, 0, 0 c.free[#c.free + 1] = i end
+    function c.asks(on, key)                    -- open and close of the controller
+        local i = find(key)
+        if on and not i then
+            i = table.remove(c.free) or book.m[0x20]
+            if i == book.m[0x20] then book.m[0x20] = i + 1 end
+            local info, handle = obj("info"), obj("handle") info.m[0x18] = handle.a
+            entries.m[0x20 + i * 24], entries.m[0x28 + i * 24], entries.m[0x30 + i * 24] = 77, key.a, info.a
+        end
+        c.list[#c.list + 1] = { on = on, key = key }
+    end
+    c.does.updateProcess = function()
+        local l = c.list c.list = {}
+        for _, x in ipairs(l) do
+            local i = find(x.key)
+            local handle = i and mem[mem[entries.m[0x30 + i * 24]].m[0x18]]
+            if x.on and handle and not handle.m[0x20] then
+                local b for _, y in ipairs(c.all) do if y.m[0x8C] == 6 then b = y break end end
+                if not b and #c.all < MOST then b = one_more() end
+                if not b then drop(i) else
+                    local ctx = obj("context") ctx.m[0x10], handle.m[0x20] = b.a, ctx.a
+                    b.m[0x8C], b.key, b.opens = 0, x.key, (b.opens or 0) + 1
+                end
+            elseif not x.on and handle then local b = handle.m[0x20] and mem[mem[handle.m[0x20]].m[0x10]] if b then b.m[0x8C], b.ends = 5, 3 else drop(i) end end
+        end
+        for _, b in ipairs(c.all) do
+            if b.m[0x8C] == 0 then b.m[0x8C] = 2 elseif b.m[0x8C] == 5 then b.ends = b.ends - 1 if b.ends == 0 then b.m[0x8C] = 6 drop(find(b.key)) end end
+        end
+    end
+    return c
+end
 local function controller(k, second)
+    if k == LIGHT then return lights_controller() end
     local control = obj("via.gui.Control", { get_Position = function(o) return o.p end, get_GlobalPosition = function(o) return V.new(o.p.x + 30, o.p.y - 12, 0) end, set_Position = function(o, v) o.p = v end })
     control.p = V.new(0, 0, 0)
     local view = obj("via.gui.View", { get_Child = false }) view.m[0x1D8], view.m[0x1DC] = 1920, 1080
@@ -88,7 +143,7 @@ local function controller(k, second)
     return c
 end
 local table1 = obj("table") table1.of = {} manager.m[0x70] = table1.a
-for _, k in ipairs { 93, 77, ICON, PICTURE } do table1.of[k] = controller(k) end
+for _, k in ipairs { 93, 77, ICON, PICTURE, LIGHT } do table1.of[k] = controller(k) end
 table1.does = { get_Count = 4, ContainsKey = function(t, k) return t.of[k] ~= nil end, get_Item = function(t, k) return t.of[k] end, set_Item = function(t, k, c) t.of[k] = c end, Remove = function(t, k) local was = t.of[k] t.of[k] = nil return was ~= nil end,
     [".ctor"] = function(t, from) t.of = {} for k, c in pairs(from.of) do t.of[k] = c end end }
 local function open(k, p) local c = mem[manager.m[0x70]].of[k] if c then c.asked = p end end               -- GuiManager.open: where the table in place says, and nothing if it is not there
@@ -103,6 +158,27 @@ local function placed(b)                        -- lateUpdate of both panels: wh
         return 1
     end)
 end
+local function lights_placed(c)                 -- lateUpdate of the ones of the lights: where the thing says, turned to the camera, stronger the nearer it is
+    for _, b in ipairs(c.all) do if b.m[0x8C] < 6 then run(b.type .. ".lateUpdate", { 1, b.a }, function()
+        b.tr.p = b.key.at
+        local args = { 1, b.go.a, one.go.a }
+        run("chainsaw.GuiUtil.GuiLookAt", args, function(a) b.faces = a[3] == two.go.a and 2 or a[3] == one.go.a and 1 return 1 end)
+        local p, d = b.tr.p, one.p
+        local far = math.sqrt((p.x - d.x) ^ 2 + (p.y - d.y) ^ 2 + (p.z - d.z) ^ 2)
+        b.strength = 1 - math.min(1, math.max(0, (far - b.m[0x20C]) / (b.m[0x208] - b.m[0x20C])))
+        return 1
+    end) end end
+end
+local function thing(name, x, z, kind)          -- something on the floor: what an enemy left, or something that was always there
+    local o = obj("chainsaw.DropItem", { get_GameObject = obj("via.GameObject", { get_Name = name }) }) o.at, o.name, o.left, o.there = V.new(x, 0.2, z), name, kind ~= "placed", true
+    o.does.setLightEffect = function(o, on)
+        if o:read_byte(0x88) == 0 and not (o.there and o.left) then return end          -- with that written, it does not look at anything else
+        mem[manager.m[0x70]].of[LIGHT].asks(on, o)
+    end
+    o:call("setLightEffect", true)
+    return o
+end
+local function taken(o) o:call("setLightEffect", false) o.there = false end
 ---- what a player has at hand: the game draws its button, and those with something to show open the preview from there
 local works = {}
 local function work(name) local w = obj("chainsaw.InteractTriggerKey.WorkKey") works[name], w.name = w, name
@@ -122,7 +198,7 @@ local p2, p1 = obj("player 2", { get_HeadUpdater = head, get_ID = false }), obj(
 local C = { n = 1000, set = {}, two = {}, bag = {}, p2 = p2, armed = true, play = true, body = 0x55, head = head.a, tr = function(s) return s end }
 local function see() local x, y, z = turned(two.q, 0, 0, -1) C.eye, C.fwd = two.p, { x = x, y = y, z = z } end
 local env = setmetatable({ C = C, cam = cam, min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, PLAIN = {}, VIEW_SIZE = 0x1D8, Vector3f = V, use = {}, WORK = { get_method = function(_, m) return "WorkKey." .. m end },
-    log = { info = function(s) logs[#logs + 1] = s end }, json = { load_file = function() return nil end, dump_file = function() end },
+    log = { info = function(s) logs[#logs + 1] = s end }, json = { load_file = function(n) return files[n] end, dump_file = function(n, t) files[n] = t end },
     addr = function(o) return o and o.a or 0 end, hold = function(o) return o end, node = function(o, i) return mem[o:read_qword(i)] end, comp = function(go, n) return go.parts[n] end,
     single = function(n) return n == "chainsaw.GuiManager" and manager or nil end, thread = { get_hook_storage = function() return storage end },
     of_p2 = function(a) return a == w2.a and w2 or nil end, near = function() return true end,
@@ -136,7 +212,8 @@ local env = setmetatable({ C = C, cam = cam, min = math.min, max = math.max, abs
         end } end, hook = function(m, a, b) hooks[m] = { a, b } end } }, { __index = _G })
 env.loot = { case = function() return case end, lent = {} }
 env.project = assert(load(part("local function project(p)", "local function door_icon()", " return project"), "project", "t", env))()
-assert(load(part(";(function()\nlocal twin = { list = {}", "---- the line on the side that says what was picked up", " end)()"), "interface", "t", env))()
+local interface = part(";(function()\nlocal twin = { list = {}", "---- the line on the side that says what was picked up", " end)()")
+assert(load(interface, "interface", "t", env))()
 local hooked = part('for _, m in ipairs({ "requestDrawKeyIcon", "requestDrawNoticeIcon" }) do', 'sdk.hook(sdk.find_type_definition("chainsaw.GmDoorBase")')
 assert(load(hooked, "buttons", "t", env))()
 local twin = C.twin
@@ -145,8 +222,8 @@ local function frame()
     C.n = C.n + 1
     for _, w in ipairs { w1, w2 } do run("WorkKey.requestDrawKeyIcon", { 1, w.a, 0 }, function() w.does.requestDrawKeyIcon(w) return 1 end) end    -- by the game, for each character
     for _, c in pairs(table1.of) do c:call("updateProcess") end
-    for _, c in pairs(table1.of) do placed(c.b) end
-    for _, t in pairs(twin.list) do if t.c then placed(t.c.b) end end
+    for k, c in pairs(table1.of) do if k == LIGHT then lights_placed(c) else placed(c.b) end end
+    for k, t in pairs(twin.list) do if t.c and k == LIGHT then lights_placed(t.c) elseif t.c then placed(t.c.b) end end
     twin.step() see() twin.settle()
 end
 local function frames(n) for _ = 1, n do frame() end end
@@ -181,6 +258,7 @@ check(far < 1, string.format("camera 2 moves and turns: it stays over the item, 
 local b = twin.list[PICTURE].c.b
 check(b.tr.p.x == ammo.x and b.tr.p.y == ammo.y and b.tr.p.z == ammo.z and over(1, PICTURE, one, herb) < 1, "the panel stays where the game put it, and the one of player 1 is not touched")
 two.look(40, 12) w2.thing = powder frames(2) check(on(2, PICTURE) == "Gunpowder x5" and over(2, PICTURE, two, powder) < 1, "from one item to another")
+w2.thing = nil frame() frame() check(on(2, PICTURE) == "Gunpowder x5" and b.tr.p.x == powder.x and b.tr.p.z == powder.z and over(2, PICTURE, two, powder) < 1, "while it goes away it is where it was") w2.thing = powder frames(2)
 two.look(75, 12) frames(2) local _, x = on(2, PICTURE) check(x and x > 960 and x < 1920 and on(1, PICTURE) == "Green Herb", string.format("if its camera looks to another side it does not get out of its half: %.0f", x or 0)) two.look(40, 12)
 w2.thing = door frames(8) check(on(2, ICON) == "button" and not on(2, PICTURE) and on(1, PICTURE) == "Green Herb", "a door has a button and no preview")
 w2.thing = nil frames(8) check(not on(2, ICON) and not on(2, PICTURE) and on(1, PICTURE) == "Green Herb", "it goes away: only the one of player 1 is left")
@@ -193,4 +271,39 @@ broken[PICTURE], C.p2 = true, p2 frames(200)
 check(twin.state == "on" and on(2, ICON) == "button" and #errors == 0, "without a panel for the preview the rest is there: " .. tostring(errors[1]))
 check(not on(1, PICTURE) and not on(2, PICTURE), "and what is of player 2 does not come up on the half of player 1")
 w1.thing = herb frames(4) check(on(1, PICTURE) == "Green Herb", "player 1 keeps its own")
+---- the light over what enemies leave behind
+broken[PICTURE], C.p2, w1.thing, w2.thing = nil, nil, nil, nil frames(5)
+local function lit(half)                        -- the names of what has its light on, on a half
+    local c, t = half == 1 and table1.of[LIGHT] or twin.list[LIGHT] and twin.list[LIGHT].c, {}
+    for _, b in ipairs(c and c.all or {}) do
+        if b.m[0x8C] < 3 then
+            assert(half == 1 and b.gui.out ~= 2 or half == 2 and b.gui.out == 2, "it is on the output of the other camera")
+            t[#t + 1] = b.key.name
+        end
+    end
+    table.sort(t) return table.concat(t, " ")
+end
+local function of(half, name) for _, b in ipairs((half == 1 and table1.of[LIGHT] or twin.list[LIGHT].c).all) do if b.m[0x8C] < 3 and b.key.name == name then return b end end end
+local function near(half, name, c) local b = of(half, name) local p = b.key.at return b.faces == half and math.abs(b.strength - (1 - math.min(1, math.max(0, (math.sqrt((p.x - c.p.x) ^ 2 + (p.y - c.p.y) ^ 2 + (p.z - c.p.z) ^ 2) - 2) / 18)))) < 1e-6 end
+local coins, shells, crate = thing("coins", -1, 2), thing("shells", 5, 1), thing("crate", 0, 0, "placed") frames(6)
+check(lit(1) == "coins shells" and lit(2) == "", "two enemies left something before player 2 came: it has a light, and what was always there has none")
+C.p2 = p2 frames(200)
+check(lit(2) == "coins shells" and lit(1) == "coins shells" and #errors == 0, "player 2 comes in: it sees them too: " .. lit(2) .. " " .. tostring(errors[1]))
+check(near(1, "coins", one) and near(1, "shells", one), "the ones of player 1 are turned to its camera, and as strong as before")
+check(near(2, "coins", two) and near(2, "shells", two) and math.abs(of(1, "shells").strength - of(2, "shells").strength) > 0.05, "the ones of player 2 are turned to its own, and as strong as its distance says")
+check(of(2, "coins").m[0x208] == 20 and of(2, "coins").m[0x20C] == 2 and coins.m[0x88] == 0, "and nothing stays changed")
+local herbs = thing("herbs", 2, 5) frames(8) check(lit(1) == "coins herbs shells" and lit(2) == "coins herbs shells", "another one falls")
+taken(shells) frames(12) check(lit(1) == "coins herbs" and lit(2) == "coins herbs", "somebody takes one and it is not there any more: none of the two is left") check(shells.m[0x88] == 0, "without a trace in it")
+local opened = of(2, "coins").opens frames(300) check(of(2, "coins").opens == opened and lit(2) == "coins herbs", "they are asked for once")
+for _, b in ipairs(table1.of[LIGHT].all) do if b.m[0x8C] == 2 then b.m[0x8C] = 4 end end frames(12) check(lit(2) == "", "the game puts them away for a scene: the ones of player 2 too")
+for _, b in ipairs(table1.of[LIGHT].all) do if b.m[0x8C] == 4 then b.m[0x8C] = 2 end end frames(30) check(lit(2) == "coins herbs", "and back")
+local more = {} for i = 1, 4 do more[i] = thing("bullets" .. i, i, 3) end frames(30) check(#errors == 0 and select(2, lit(2):gsub("%S+", "")) == MOST and lit(1) == lit(2), "more than panels: the game makes others, and they are found: " .. lit(2))
+for i = 5, 8 do more[i] = thing("bullets" .. i, i, 3) end frames(30) check(#errors == 0 and select(2, lit(2):gsub("%S+", "")) == MOST, "more than it can have: the ones there are")
+for i = 1, 8 do taken(more[i]) end frames(60) check(lit(1) == lit(2), "and they go away: " .. lit(2))
+check(files["re4coop_lights.json"].sure == true and not files["re4coop_lights.json"].trying, "it went well, and it is written down")
+C.p2 = nil frames(5) check(lit(2) == "" and lit(1) == "coins herbs", "player 2 leaves: player 1 keeps the ones it had")
+files["re4coop_lights.json"] = { version = 1, trying = true } assert(load(interface, "interface", "t", env))() twin = C.twin twin.main = true
+C.p2, w2.thing = p2, ammo frames(200)
+check(lit(2) == "" and lit(1) == "coins herbs" and on(2, PICTURE) == "Handgun Ammo x10" and #errors == 0, "the game closed just after the first one: the next time player 2 goes without them, and only without them")
+check(not files["re4coop_lights.json"].trying, "and the one after that it has them again")
 print("RESULT: each half shows the item of its player")
