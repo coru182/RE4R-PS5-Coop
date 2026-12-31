@@ -3539,8 +3539,8 @@ function loot.give(case, id, n)
     end
     return 0
 end
--- Supplies: what it takes to make things, ammunition for the guns they carry and, for player 2, parts that go with them. What
--- is needed comes from the recipes of the game; each thing is made as the one that is bought in the shop, and some cells stay
+-- Supplies: what it takes to make things, ammunition for the guns they carry and parts that go with them. What is needed
+-- comes from the recipes of the game; each thing is made as the one that is bought in the shop, and some cells stay
 -- free, because what is made has to go somewhere.
 loot.SPARE, loot.SHOP = 12, sdk.find_type_definition("chainsaw.gui.shop.InGameShopGuiUtil"):get_method("constructPurchaseItem(chainsaw.ItemID, System.Int32)")
 function loot.needs()                           -- what recipes take that is not made with another one, and how many at once; what most of them take goes first
@@ -3594,16 +3594,16 @@ function loot.supply(case, who, list)           -- how many things went in, and 
         local a = g:call("get_CurrentAmmo")
         if a and a & 0xFFFFFFFF ~= 0xFFFFFFFF then up_to(a, function(top) return top end) end
     end
-    if who == 2 then
-        local m = single("chainsaw.ItemManager"):call("get_WeaponPartsCustomManager")
-        if not loot.parts or loot.parts.who ~= addr(C.p2) then loot.parts = { who = addr(C.p2) } end
-        for _, g in ipairs(guns) do
-            local l = m:call("getEquippablePartsList(chainsaw.ItemID)", g:call("get_ItemId"))
-            local a = l and node(l, 0x10)
-            for i = 0, a and min(l:read_dword(0x18), a:read_dword(0x1C), 2) - 1 or -1 do
-                local id = a:read_dword(0x20 + i * 4)
-                if not loot.parts[id] then loot.parts[id] = true up_to(id, function() return 1 end) end          -- once: it may be on the gun by the next time
-            end
+    local m, body = single("chainsaw.ItemManager"):call("get_WeaponPartsCustomManager"), addr(who == 1 and C.p1 or C.p2)
+    loot.parts = loot.parts or {}
+    if not loot.parts[who] or loot.parts[who].who ~= body then loot.parts[who] = { who = body } end
+    local given = loot.parts[who]
+    for _, g in ipairs(guns) do
+        local l = m:call("getEquippablePartsList(chainsaw.ItemID)", g:call("get_ItemId"))
+        local a = l and node(l, 0x10)
+        for i = 0, a and min(l:read_dword(0x18), a:read_dword(0x1C), 2) - 1 or -1 do
+            local id = a:read_dword(0x20 + i * 4)
+            if not given[id] then given[id] = true up_to(id, function() return 1 end) end       -- once: whoever throws it away does not want it
         end
     end
     for _, x in ipairs(list) do up_to(x.id, function(top) return top > 1 and min(x.n * 3, top * 2) or min(x.n + 1, 3) end) end

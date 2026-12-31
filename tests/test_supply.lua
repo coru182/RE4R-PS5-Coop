@@ -89,9 +89,10 @@ for i, c in ipairs { one, two } do
     check(c.sum(HANDGUN) == 50 and c.piles(HANDGUN) == 1 and c.piles(POWDER) == 2 and not c.short, "player " .. i .. ": a pile of ammunition for its gun, and they join the ones it had")
     check(c.free() > 12 and c.sum(KEY) == 0 and c.sum(MIXED) == 0, "player " .. i .. ": with room left to make them, " .. c.free() .. " cells")
 end
-check(two.sum(LASER) == 1 and two.sum(STOCK) == 1 and two.sum(FLASH) == 0 and one.sum(LASER) == 0, "two parts that go with the gun of player 2; player 1 buys its own")
+for i, c in ipairs { one, two } do check(c.sum(LASER) == 1 and c.sum(STOCK) == 1 and c.sum(FLASH) == 0, "player " .. i .. ": two parts that go with its gun") end
 local n1, n2 = #one.slots, #two.slots C.supply() check(told[2] == "Both have enough already" and #one.slots == n1 and #two.slots == n2, "asking again does not give more")
-for i, s in ipairs(two.slots) do if s.id == LASER then table.remove(two.slots, i) break end end C.supply() check(two.sum(LASER) == 0, "nor another part, which may be on the gun")
+for _, c in ipairs { one, two } do for i, s in ipairs(c.slots) do if s.id == LASER then table.remove(c.slots, i) break end end end C.supply() check(two.sum(LASER) == 0 and one.sum(LASER) == 0, "nor another part to whoever throws it away")
+start(case(70, { GUN, 1 }, { LASER, 1 }), case(70, usual())) C.supply() check(#errors == 0 and one.sum(LASER) == 1 and two.sum(LASER) == 1, "one that already has it, from the last time, does not get another")
 ---- with little room
 start(case(30, usual()), case(26, usual())) C.supply()
 check(one.free() >= 11 and two.free() >= 11 and told[1] == "Both cases have supplies now", "with little room it stops while there is still some: " .. one.free() .. " and " .. two.free() .. " cells left")
