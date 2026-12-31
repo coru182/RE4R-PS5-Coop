@@ -16,7 +16,7 @@
 #include "game_version.h"
 static uint8_t *g;
 static const char *mode = "ok";
-static int casting(void) { return !strcmp(mode, "cast") || !strcmp(mode, "fetch"); }
+static int casting(void) { return !strcmp(mode, "cast") || !strcmp(mode, "fetch") || !strcmp(mode, "swap"); }
 static volatile unsigned long calls, bad, blows;
 static void *m_mmap(void *a, size_t n, int p, int f, int fd, long o) {
     if (f != 0x1002 || fd != -1 || p != 3 || a) bad++;
@@ -114,6 +114,7 @@ static void objects(void) {
     the_go = go; w64(go + 0x20, 1); w64(go + 0x30, name);
     cond = obj(T_COND, 0x1000); memcpy((void *)(uintptr_t)(cond + 0x60), pos, 12); w64(cond + 0x148, hpc);
     uint64_t up = A(calloc(1, 64)); w64(up + 0x10, go); w64(cond + 0x258, up);
+    if (!strcmp(mode, "swap")) { *(uint32_t *)(uintptr_t)(cond + 0x38) = 100000; *(uint32_t *)(uintptr_t)(cond + 0x178) = 160198385; }      /* who player 1 is, and what it wears: otherwise nobody knows, and the clothes of somebody who is there cannot change */
     uint64_t cm = obj(T_CM, 0x400), list = obj(T_LIST, 0x40), arr = obj(T_ARR, 0x40), slots = obj(T_ARR, 0x40);
     w64(arr + 0x10, A(types_at) + T_COND * 0x48ull); w64(arr + 0x18, 2ull << 32); cond_slot = arr + 0x20;
     w64(slots + 0x10, A(types_at) + T_COND * 0x48ull); w64(slots + 0x18, 3ull << 32);
@@ -171,15 +172,30 @@ static uint64_t same[N_TYPES], comps[N_TYPES], act;
 static int asked; static uint64_t equipped;
 static uint64_t hpp2;
 static uint64_t shared(uint32_t t) {                         /* always the same object for a type */
-    if (!same[t]) { same[t] = obj(t, 0x1000); if (t == T_P2) memcpy((void *)(uintptr_t)(same[t] + 0x10), (void *)(uintptr_t)(cond + 0x10), 0xff0); if (t == T_P2) { hpp2 = obj(T_HPC, 0x200); *(int *)(uintptr_t)(hpp2 + 0x10) = 1000; *(int *)(uintptr_t)(hpp2 + 0x14) = 1000; w64(same[t] + 0x148, hpp2); } }
+    if (!same[t]) { same[t] = obj(t, 0x1000); if (t == T_P2) memcpy((void *)(uintptr_t)(same[t] + 0x10), (void *)(uintptr_t)(cond + 0x10), 0xff0); if (t == T_P2) { hpp2 = obj(T_HPC, 0x200); *(int *)(uintptr_t)(hpp2 + 0x10) = 1000; *(int *)(uintptr_t)(hpp2 + 0x14) = 1000; w64(same[t] + 0x148, hpp2);
+        if (!strcmp(mode, "swap")) { uint64_t own = obj(T_GO, 0x100), up = A(calloc(1, 64)); w64(own + 0x20, 1); w64(own + 0x30, *(uint64_t *)(uintptr_t)(the_go + 0x30)); w64(up + 0x10, own); w64(same[t] + 0x258, up); } } }
     return same[t];
 }
 static uint64_t given_to[2]; static unsigned long in_since;
 static uint64_t f_ask(void) {
     if (!given_to[1] || (!strcmp(mode, "join") && in_since && calls - in_since > 510 && calls - in_since <= 900)) { puts("WRONG: NOBODY ASKED FOR PLAYER 2"); bad++; }
-    asked = 1; if (casting()) ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))(void *)(g + 0x2e5e7e0))(ctx, f_costumes(), obj(T_GO, 0x100), 0, 0, 0);      /* the body asks for its costume */
+    asked = 1; if (casting()) ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))(void *)(g + 0x2e5e7e0))(ctx, f_costumes(), obj(T_GO, 0x100), *(uint32_t *)(uintptr_t)(cond + 0x38), *(uint32_t *)(uintptr_t)(cond + 0x178), 0);      /* the body asks for its costume */
     uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10);
     w64(arr + 0x20, shared(T_P2)); w64(arr + 0x28, cond); *cm_count = 2; return 0;
+}
+/* the game changes the clothes of somebody who is there: nothing if they are the ones it has; if not, its body asks for them, and they take some frames */
+static unsigned long changing; static uint32_t change_to;
+static uint64_t f_change(void *c, uint64_t m, uint64_t who, uint64_t costume, uint64_t tell) {
+    uint32_t *has = (uint32_t *)(uintptr_t)(who + 0x178);
+    if (!m || who != shared(T_P2) || tell || (uint32_t)costume != *(uint32_t *)(uintptr_t)(cond + 0x178)) { puts("WRONG CHANGE OF COSTUME"); bad++; return 0; }
+    if (*has == (uint32_t)costume) { puts("WRONG CHANGE: IT IS THE ONE IT HAS"); bad++; return 0; }
+    *(uint8_t *)(uintptr_t)(who + 0x17C) = 1; changing = calls; change_to = (uint32_t)costume;
+    uint64_t body = *(uint64_t *)(uintptr_t)(*(uint64_t *)(uintptr_t)(who + 0x258) + 0x10);
+    ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))(void *)(g + 0x2e5e7e0))(c, f_costumes(), body, *(uint32_t *)(uintptr_t)(who + 0x38), costume, 0); return 0;
+}
+static void clothes(void) {
+    if (!changing || calls - changing < 20) return;
+    changing = 0; *(uint32_t *)(uintptr_t)(shared(T_P2) + 0x178) = change_to; *(uint8_t *)(uintptr_t)(shared(T_P2) + 0x17C) = 0; puts("the clothes of player 2 have changed");
 }
 static uint64_t f_drop(void) {
     equipped = 0;
@@ -717,7 +733,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof, f_clone}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof, f_clone, f_change}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
@@ -770,11 +786,11 @@ static void *loop(void *x) {
         if (hp && i == 2400 && !strcmp(mode, "blow")) ((void (*)(void *, uint64_t, int))(void *)(g + 0x8170a0))(ctx, A(hp) - 0x10, 350);
         coop();
         if (update_at) camera();
-        if (update_at) door();
+        if (update_at && strcmp(mode, "swap")) door();        /* the made-up door takes both players for the same body */
         for (int k = 0; entries && k < 6; k++) { uint8_t *e = entries + (40 + k * 7) * 0xD0; uint64_t f, o, adj; memcpy(&f, e + 8, 8); memcpy(&o, e, 8); memcpy(&adj, e + 0x10, 8); o += adj;
             if (f & 1) memcpy(&f, (void *)(uintptr_t)(*(uint64_t *)(uintptr_t)o + f - 1), 8);       /* the engine calls it this way */
             ((void (*)(void *))(uintptr_t)f)((void *)(uintptr_t)o); }
-        calls++;
+        calls++; clothes();
         usleep(4000);
     }
     return NULL;

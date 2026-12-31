@@ -22,7 +22,7 @@ L=[o('chainsaw.MainCameraController::get_CameraTargetObject()','via.GameObject')
  f"{M['via.gui.TransformObject::addChild(via.gui.PlayObject)']}:h0",f"{M['via.gui.PlayObject::set_Priority(System.UInt16)']}:p0",
  f"{M['via.Scene::findComponents(System.Type)']}:a{t('via.gui.GUI')}"]
 C='chainsaw.CharacterContext::';H='chainsaw.HitPoint::';K='chainsaw.CharacterManager::'
-R=['chainsaw.CharacterManager::get_InstanceCoordinator()','chainsaw.ContextID::get_Category()','chainsaw.ContextID::get_Kind()','chainsaw.ContextID::get_Group()','chainsaw.ContextID::get_Index()','chainsaw.CharacterInstanceCoordinator::get_HeadCatalog()','chainsaw.CharacterInstanceCoordinator::get_BodyCatalog()',H+'get_DefaultHitPoint()',H+'get_CurrentHitPoint()',H+'get_NoDamage()',H+'addDamage(System.Int32)',C+'get_HitPoint()',C+'get_BodyGameObject()',C+'get_Position()',C+'get_KindID()',
+R=['chainsaw.CharacterManager::get_InstanceCoordinator()','chainsaw.ContextID::get_Category()','chainsaw.ContextID::get_Kind()','chainsaw.ContextID::get_Group()','chainsaw.ContextID::get_Index()','chainsaw.CharacterInstanceCoordinator::get_HeadCatalog()','chainsaw.CharacterInstanceCoordinator::get_BodyCatalog()',H+'get_DefaultHitPoint()',H+'get_CurrentHitPoint()',H+'get_NoDamage()',H+'addDamage(System.Int32)',C+'get_HitPoint()',C+'get_BodyGameObject()',C+'get_Position()',C+'get_KindID()',C+'get_CostumePresetID()',C+'get_IsCostumeChanging()',
  K+'getPlayerContextRef()',K+'getPartnerContextRef()',K+'getControlTarget(chainsaw.CharacterControlIndex)',K+'get_ControlTargets()',K+'get_PlayerManager()',K+'get_PlayerContextList()',K+'get_PartnerContextList()',
  'AppSingleton`1<chainsaw.CharacterManager>::get_Instance()','System.Collections.Generic.List`1<chainsaw.CharacterContext>::get_Count()','System.Collections.Generic.List`1<chainsaw.CharacterContext>::get_Item(System.Int32)','System.Object::GetType()','chainsaw.PlayerLookAt::requestCameraLookAt()','via.GameObject::get_Name()','System.Array::get_Length()']
 B=0x6a10250
@@ -70,7 +70,7 @@ X=[c(GO+'create(System.String, via.Folder)','d'),c(GO+'createComponent(System.Ty
  o('chainsaw.EquipmentManager::getCameraRecoilParam(chainsaw.WeaponID, chainsaw.CharacterKindID)','chainsaw.CameraRecoilParam'),o('chainsaw.EquipmentManager::getCameraShakeParam(chainsaw.WeaponID, chainsaw.CharacterKindID)','chainsaw.CameraShakeParam'),
  o('chainsaw.CameraRecoilParam::get_Curve()','via.AnimationCurve'),o('chainsaw.PlayerCameraController::get_RecoilParam()','chainsaw.CameraRecoilParam'),c('via.AnimationCurve::evaluate(System.Single)','l',58),
  o('chainsaw.CameraShakeController::get_WorkList()','System.Collections.Generic.List`1<chainsaw.CameraShakeWork>'),c('chainsaw.CameraShakeController::apply(via.vec3, via.Quaternion, via.Camera, System.Single, System.Single)','l',59),
- c('chainsaw.CameraStatus::Clone()','l',62),
+ c('chainsaw.CameraStatus::Clone()','l',62),c(K+'requestCostumeChange(chainsaw.CharacterContext, System.UInt32, System.Action`1<chainsaw.CostumeManager.Results>)','l',63),
  v('chainsaw.OptionManager::getCurrentOptionValue(chainsaw.option.OptionID)',0)]
 print('COOP='+','.join(L+X))
 
