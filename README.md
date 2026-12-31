@@ -47,6 +47,7 @@ A runtime that loads into the running game, embeds Lua 5.4 and offers a scriptin
 - **A full second player:** walk, run, quick turn, aim, shoot with recoil, reload, kick, finish enemies on the ground, open and burst doors, pick things up
 - **Leon, Ada, Ashley or Luis** for player 2, each with their own proportions, while that character is loaded in that part of the game
 - **Their own attaché case**, with the models and panels of the original, on their half of the screen and without stopping the game: move, turn, sort, equip, combine, craft, examine, put parts on, set the D-pad
+- **Sharing what you carry:** ammunition, herbs, resources and grenades can be given to the other player, all of them or some, from either case
 - **Their own interface**, made of the game's own elements: health, ammunition, D-pad, reticle, buttons over doors and items, the preview of what is at hand
 - **Their own DualSense:** adaptive triggers, vibration and speaker for what player 2 does, and only that, and the light bar with their health
 - **Down, not dead:** a player without health falls and the other one lifts them. The game ends when both are down
@@ -82,13 +83,13 @@ Each thing that has been seen working on a console has checks that look after it
 | Joining and leaving, split screen, cameras | At any moment, also next to walls and in narrow places |
 | Moving, aiming, shooting | With recoil and reticle, and the gun follows the crosshair with the game's own numbers for each weapon |
 | Doors | Opened, pushed and burst by player 2 |
-| Fights | Kicks, finishing moves, damage, falling and lifting each other |
+| Fights | Stunning enemies, kicks and finishing moves with the button of the game, damage, falling and lifting each other |
 | Picking things up | Ammunition, herbs, materials, grenades and knives are for whoever takes them. Weapons, treasures, keys and money go to player 1 |
 | Case of player 2 | Moving, turning, sorting, equipping, loading guns, combining, crafting, herbs, parts, laser sight, D-pad |
 | Interface of player 2 | Health, ammunition, D-pad, buttons over things, with its own numbers |
 | Second controller | Vibration, and the light with the health of player 2. The feel of the triggers is not confirmed. The controllers of PlayStation VR2 can be on |
-| Ada, Ashley and Luis | With their own proportions, and changed in a moment without leaving |
-| What is at hand | The preview of the game, on the half of player 2 |
+| Ada, Ashley and Luis | With their own proportions, holding their pistol well, and changed in a moment without leaving |
+| What is at hand | The preview of the game and the light over what enemies leave, on the half of player 2 |
 | Co-op menu | Its five pages |
 | Frame rate | 60 per second with two players on a PS5 Pro, measured in the first chapters |
 
@@ -97,12 +98,14 @@ Each thing that has been seen working on a console has checks that look after it
 | Area | |
 |---|---|
 | Rides | The boat, the mine cart and the water scooter: whole screen, both controllers count, and player 2 is back afterwards |
-| Scopes and iron sights | Player 2 looks along the gun, with its own picture in the glass |
+| Long guns | The left hand of player 2 is on the shotgun, the rifle and the rest of them, lowered, walking and aiming, as it is with player 1 |
+| Scopes and iron sights | Player 2 looks along the gun, with its own picture in the glass: the whole place and the other player |
+| Giving things | Ammunition, herbs, resources and grenades, from either case to the other one |
 | Dark places | Each player with their own lamp and their own soft light |
-| Enemies | The ones close to player 2 and far from player 1 are as lively as the rest: they can be stunned, kicked and parried by player 2, with the timing of player 1 |
-| Items | Steady light over what enemies leave, button and mark over enemies to kick, original list of parts, question before throwing something away |
+| Enemies | Parrying with player 2, with the timing of player 1, and breaking free with the sign of the game |
+| Items | Original list of parts, question before throwing something away, and the ammunition of player 2 on its own half when it reloads |
 | Case of player 2 | There from the first time on any console, without player 1 opening theirs first |
-| Ada and Ashley | The gun in the palm of the hand, and no second pistol at the hip of Ada |
+| Ada | No second pistol at her hip while she has one in her hands |
 | Options | Items and new weapons for both, tougher enemies, aim assist for player 2, getting up alone, stopping the game with either controller |
 | Second controller | Its speaker |
 | Player 2 | Quick turn, coming back after falling off the map, keeping what they carry in each save slot |
@@ -166,12 +169,13 @@ In the case of player 2:
 
 | Buttons | |
 |---|---|
-| **Cross** | What can be done with the thing: use, equip, D-pad, craft, parts, examine, discard |
+| **Cross** | What can be done with the thing: use, equip, D-pad, craft, parts, examine, give, discard |
 | **Square** | Move it. Dropped on another one, it is combined, stacked or exchanged with it. Ammunition dropped on its gun loads it, and a part is put on |
 | **L1 / R1** | Turn what is being moved |
 | **L3** | Sort everything |
-| **R3** | Change between the panels of the game and simpler ones, in case something looks wrong |
 | **Circle** | Back, or close |
+
+To share ammunition, herbs, resources or grenades, either player opens their case, chooses the thing and then **Give to...**, with the name of the other one. **Left / right** on the D-pad change how many.
 
 ## Co-op menu
 

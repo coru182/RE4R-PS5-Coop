@@ -45,6 +45,7 @@ Un programa que se carga dentro del juego abierto, trae Lua 5.4 y ofrece funcion
 - **Un segundo jugador completo:** camina, corre, da media vuelta, apunta, dispara con retroceso, recarga, patea, remata en el piso, abre y revienta puertas, junta cosas
 - **Leon, Ada, Ashley o Luis** para el jugador 2, cada uno con sus proporciones, mientras ese personaje esté cargado en esa parte del juego
 - **Su propio maletín**, con los modelos y paneles originales, en su mitad y sin frenar el juego: mover, girar, ordenar, equipar, combinar, fabricar, examinar, poner piezas, elegir la cruceta
+- **Compartir lo que llevás:** balas, hierbas, materiales y granadas se le pueden dar al otro jugador, todo o una parte, desde cualquiera de los dos maletines
 - **Su propia interfaz**, hecha con los elementos del juego: vida, balas, cruceta, mira, botones sobre puertas y objetos, vista previa de lo que tiene cerca
 - **Su propio DualSense:** gatillos, vibración y parlante para lo que hace el jugador 2, y nada más que eso, y la luz con su vida
 - **Caído, no muerto:** el que se queda sin vida cae y el otro lo levanta. La partida termina si caen los dos
@@ -71,17 +72,19 @@ Un programa que se carga dentro del juego abierto, trae Lua 5.4 y ofrece funcion
 
 ## Estado
 
-**Jugado en una consola:** entrar y salir, pantalla dividida y cámaras; moverse, apuntar y disparar; puertas; patadas, remates, daño, caer y levantarse; juntar cosas (las armas, los tesoros, las llaves y la plata van para el jugador 1); el maletín del jugador 2 entero; su interfaz; vibración y luz del segundo control; Ada, Ashley y Luis, y cambiar entre ellos sin salir; la vista previa de lo que el jugador 2 tiene cerca; el menú del co-op. En una PS5 Pro son 60 cuadros por segundo con dos jugadores, medidos en los primeros capítulos.
+**Jugado en una consola:** entrar y salir, pantalla dividida y cámaras; moverse, apuntar y disparar; puertas; aturdir enemigos, patadas y remates con el botón del juego, daño, caer y levantarse; juntar cosas (las armas, los tesoros, las llaves y la plata van para el jugador 1); el maletín del jugador 2 entero; su interfaz; vibración y luz del segundo control; Ada, Ashley y Luis, bien agarrados a su pistola, y cambiar entre ellos sin salir; la vista previa de lo que el jugador 2 tiene cerca y el brillo sobre lo que dejan los enemigos; el menú del co-op. En una PS5 Pro son 60 cuadros por segundo con dos jugadores, medidos en los primeros capítulos.
 
 **Nuevo en esta versión, probado solo en un simulador.** Los reportes sobre esto son los que más valen, también los que digan que anda:
 
 - La lancha, el carrito y la moto de agua
-- Miras telescópicas y de hierro del jugador 2
+- La mano izquierda del jugador 2 en la escopeta, el rifle y las demás armas largas: con el arma baja, caminando y apuntando, igual que el jugador 1
+- Miras telescópicas y de hierro del jugador 2, con todo el lugar y el otro jugador en el vidrio
+- Dar balas, hierbas, materiales y granadas, de un maletín al otro
 - La linterna y la luz suave de cada uno en lugares oscuros
-- Los enemigos que están cerca del jugador 2 y lejos del 1 reaccionan como los demás: el jugador 2 los puede aturdir, patear y frenar con el cuchillo, con los tiempos del jugador 1
-- Brillo fijo sobre lo que dejan los enemigos, botón y marca de la patada, lista de piezas original, pregunta antes de tirar algo
+- Frenar golpes con el cuchillo con el jugador 2, con los tiempos del jugador 1, y zafarse de un agarre con el cartel del juego
+- Lista de piezas original, pregunta antes de tirar algo, y las balas del jugador 2 en su propia mitad cuando recarga
 - El maletín del jugador 2 desde la primera vez en cualquier consola, sin que el jugador 1 abra antes el suyo
-- Ada y Ashley con el arma en la palma de la mano, y sin una segunda pistola en la cadera de Ada
+- Ada sin una segunda pistola en la cadera mientras tiene una en la mano
 - Objetos y armas nuevas para los dos, enemigos más resistentes, ayuda para apuntar para el jugador 2, levantarse solo, frenar el juego con cualquiera de los dos controles
 - El parlante del segundo control
 - Media vuelta, volver después de caerse del mapa, y que lo que lleva quede guardado en cada partida
@@ -136,12 +139,13 @@ En el maletín del jugador 2:
 
 | Botones | |
 |---|---|
-| **X** | Lo que se puede hacer con el objeto: usar, equipar, cruceta, fabricar, piezas, examinar, tirar |
+| **X** | Lo que se puede hacer con el objeto: usar, equipar, cruceta, fabricar, piezas, examinar, dar, tirar |
 | **Cuadrado** | Moverlo. Si se suelta sobre otro, los combina, los junta o los intercambia. Las balas sobre su arma la cargan, y una pieza se coloca |
 | **L1 / R1** | Girar lo que se mueve |
 | **L3** | Ordenar todo |
-| **R3** | Cambiar entre los paneles del juego y otros más simples, por si algo se ve mal |
 | **Círculo** | Volver o cerrar |
+
+Para compartir balas, hierbas, materiales o granadas, cualquiera de los dos abre su maletín, elige el objeto y después **Dar a...**, con el nombre del otro. Con **izquierda / derecha** en la cruceta se cambia cuántas.
 
 ## Menú del co-op
 

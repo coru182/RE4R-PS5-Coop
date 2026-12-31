@@ -102,6 +102,11 @@ local function player(name, stood)
         local r = obj("via.render.RenderOutput", { get_Valid = true, get_RenderOutputID = function(x) return x.id end, set_RenderOutputID = function(x, v) x.id = v end })
         r.id = 2
         o:write_qword(0x118, r)
+        w.lens = obj("via.render.DepthOfField", { get_Valid = true, get_Enabled = function(x) return x.on end, set_Enabled = function(x, v) x.on = v x.turned = (x.turned or 0) + 1 end, getDepthOfFieldType = 2, get_FocusDistance = 0.5,
+            get_FNumber = 2.8, get_SensorSize = 0.036, get_SnappedCenterDepth = 12, })
+        w.lens.on = true
+        r.calls.get_ImageQuality = 0.9
+        o:write_qword(0x148, w.lens)
         o.calls["requestScopeLayerEnable(System.Boolean)"] = function(_, v) weapons.layer = v end
         w.scope, w.output = o, r
         p.guns[id] = w
@@ -144,7 +149,9 @@ local HIDDEN = V(0, 0, 0)
 local function fresh()
     if L then L.leave() end
     out, hooks, files["re4coop_camera.json"] = {}, {}, nil
-    local cam = { on = true, fov = 26, go = obj("via.GameObject"), c = obj("via.Camera", { set_FOV = function(o, v) o.fov = v end }) }
+    local ro = obj("via.render.RenderOutput", { get_Valid = true, get_RenderOutputID = function(x) return x.id end, set_RenderOutputID = function(x, v) x.id = v x.set = (x.set or 0) + 1 end })
+    ro.id = 2
+    local cam = { on = true, fov = 26, ro = ro, go = obj("via.GameObject"), c = obj("via.Camera", { set_FOV = function(o, v) o.fov = v end }) }
     cam.tr = obj("via.Transform", { set_Position = function(o, v) o.at = v end, set_Rotation = function(o, q) o.q = q end })
     C = { n = 100, p1 = one.c, p2 = two.c, head = two.head.a, head1 = one.head.a, gear = two.gear.a, body = two.body.a, reach = { up = 1.4, down = 1.4 }, yaw = 0, pitch = 0, shots = 0, two = {}, bag = {}, armed = true }
     C.kick = { angles = function(x, y, z) return math.atan(x, z), math.asin(max(-1, min(1, y))) end, ready = function() end, measure = function() end, shake = function() return true end,
@@ -195,7 +202,8 @@ local function place(state)                     -- where the camera of the game 
 end
 local function there(state) return far(C.eye, place(state)) < 2e-3 end
 local function masks(p) local t = {} for _, m in ipairs(p.meshes) do t[#t + 1] = m.id end t[#t + 1] = p.strands[1].calls.get_RefStrands.id return table.concat(t, " ") end
-local ALL, NOT1, NOT2 = "31 31 31 31 31 31", "26 26 26 26 26 26", "21 21 21 21 21 21"
+local function six(n) return string.rep(n .. " ", 5) .. n end
+local ALL, NOT1, NOT2 = six(31), six(2), six(1)         -- what is left to a body that is only for the other half
 fresh()
 ---- a pistol
 one.gun(4000, 0x900) two.gun(4000, 0x900)
@@ -213,7 +221,7 @@ frames(80, 0) before = C.eye
 for i = 1, 40 do frame(PLAIN) step = max(step, far(C.eye, before)) before = C.eye if i == 16 then check(far(C.eye, place(IRON)) < 0.05, "in a quarter of a second it is behind the rifle") end end
 check(there(IRON) and step < 0.3, "with the sights of the gun it goes where the game would put it, without jumping: " .. string.format("%.2f m in a frame at most", step))
 check(near(env.cam.c.fov, F.half(40), 1e-3), "and sees as much as the game would")
-check(masks(two) == NOT2 and told("the camera is inside player 2: 6 pieces of its body are left out of its half, output 31 to 21"), "its own body, with its hair, is left out of its half only")
+check(masks(two) == NOT2 and told("the camera is inside player 2: 6 pieces of its body are left out of its half, output 31 to 1"), "its own body, with its hair, is left out of its half only")
 check(rifle.shown and L.slow() == 1 and not L.through(), "the rifle is there, and the stick is as fast as always")
 local back = 0
 before = C.eye
@@ -225,7 +233,8 @@ two.sight = "optical"
 frames(40, PLAIN)
 check(there(SCOPE) and L.on == SCOPE, "with a scope it goes behind the glass")
 check(not rifle.shown and rifle.scope:read_byte(0x180) == 1, "the body of the rifle is not in front of the glass, which is on")
-check(rifle.output.id == 8 and told("the glass of player 2 was drawn by output 2, now by 8"), "the glass has a number of its own, so that nothing of half 2 is drawn on it")
+check(rifle.output.id == 2 and told("the glass of player 2 is drawn by output 2"), "the glass is drawn as in the game")
+check(env.cam.ro.id == 10 and C.out2 == 8 and told("half 2 is drawn by outputs 2 and 8"), "and what is only for half 2 has another number meanwhile")
 check(told("scope of player 2, situation 8, weapon 4400: its small camera is 0.14 m ahead"), "the report says where the small camera of the gun is: " .. tostring(told("scope of player 2, situation 8")))
 frames(8, PLAIN) check(near(L.slow(), 0.6), "without zoom the stick is as fast as the game has it for that scope")
 two.zoom = 1 frames(8, PLAIN) check(near(L.slow(), 0.2), "and slower with all of it") two.zoom = 0
@@ -258,15 +267,17 @@ check(rifle.scope:read_byte(0x180) == 0 and rifle1.scope:read_byte(0x180) == 1 a
 frames(60, PLAIN)
 check(there(HOLD) and rifle.shown and masks(two) == ALL and L.blind == C.n and L.waits == 1, "player 2 aims over its shoulder meanwhile, with a crosshair of ours")
 check(rifle.scope:read_byte(0x180) == 0, "and its glass stays off")
-check(rifle1.output.id == 4 and masks(one) == NOT1 and one.near.on == false, "the body of player 1 is only left out of its own half: player 2 sees all of it")
+check(rifle1.output.id == 2 and masks(one) == six(8) and one.near.on == false, "the body of player 1 is only left out of its own half: player 2 sees all of it")
 check(told("scope of player 1, weapon 4400"), "the report has what the glass of player 1 is like, to compare")
+check(env.cam.ro.id == 10 and C.out2 == 8, "the interface of player 2 is not for the glass of player 1 either")
 two.sight, L.waits = nil, 0
 weapons.layer = nil frames(3, 0) check(weapons.layer == true, "a rifle in the hands of player 2 does not take the effect of the glass from player 1")
 two.sight = "optical"
 rifle.scope:read_qword(0x80) objects[rifle.scope:read_qword(0x80)]:write_qword(0x10, 0x701)
 frames(60, PLAIN) check(there(SCOPE) and rifle1.scope:read_byte(0x180) == 1 and rifle.scope:read_byte(0x180) == 1, "with a picture for each both look at once")
+check(rifle1.output.id == 6 and rifle.output.id == 18 and masks(one) == six(24) and masks(two) == six(5), "each glass has a number more then, and each body the one of the other glass")
 objects[rifle.scope:read_qword(0x80)]:write_qword(0x10, 0x700)
-frames(60, PLAIN) check(there(HOLD), "one picture again")
+frames(60, PLAIN) check(there(HOLD) and rifle1.output.id == 2 and masks(one) == six(8), "one picture again")
 one.aiming = false now1:write_dword(0x10, 6)
 frames(3, PLAIN) check(L.on == SCOPE, "player 1 lowers its rifle and player 2 has the glass")
 eye1_at = V(20, 3.6, 28)
@@ -292,10 +303,56 @@ two.armed, two.sight = 4400, "optical"
 walls = 0.3 frames(60, PLAIN) check(there(SCOPE), "behind the glass walls do not matter") walls = nil
 ---- leaving
 one.aiming = true two.sight = "iron" now1:write_dword(0x10, 8) eye1_at = add(one.stood, V(0.05, 1.62, 0.18)) frames(40, PLAIN)
-check(masks(one) == NOT1 and masks(two) == NOT2, "both look along their guns")
+check(masks(one) == six(24) and masks(two) == six(5) and rifle1.output.id == 6, "both look along their guns, player 1 through a glass")
 L.leave()
-check(masks(one) == ALL and masks(two) == ALL and one.near.on and rifle1.output.id == 2 and L.on == nil, "when the screen is not split any more everything is as it was")
+check(env.cam.ro.id == 2 and C.out2 == 2 and masks(one) == ALL and masks(two) == ALL and one.near.on and rifle1.output.id == 2 and L.on == nil, "when the screen is not split any more everything is as it was")
 one.aiming = false now1:write_dword(0x10, 6) eye1_at = V(20, 3.6, 28)
+---- what each picture shows. In a photo of the console the glass of player 2 had the sky, a barrel and a chest, and nothing of
+---- the ground, the walls and player 1: the game does not let those be drawn by any output but its two
+local world = { ground = 3, wall = 3, barrel = 31, chest = 31, ["health of player 1"] = 1, ["health of player 2"] = 2 }
+local function sees(id)
+    world["player 1"], world["player 2"] = one.meshes[1].id, two.meshes[1].id
+    local l = {}
+    for n, m in pairs(world) do if m & id ~= 0 then l[#l + 1] = n end end
+    table.sort(l)
+    return table.concat(l, ", ")
+end
+local function dressed(id) for _, p in ipairs({ one, two }) do for _, m in ipairs(p.meshes) do m.id = id end p.strands[1].calls.get_RefStrands.id = id end end
+local function played(n, bits) for _ = 1, n do world["health of player 2"] = C.out2 or 2 frame(bits) end end        -- its panels are looked at every frame, before the camera
+local BOTH = "barrel, chest, ground, "
+dressed(3) fresh() two.sight, one.sight = "optical", "optical"
+rifle.output.id, rifle1.output.id = 2, 2
+played(60, 0)
+check(sees(1) == BOTH .. "health of player 1, player 1, player 2, wall" and sees(env.cam.ro.id) == BOTH .. "health of player 2, player 1, player 2, wall" and env.cam.ro.id == 2, "on foot each half has the world, both players and its own interface")
+local odd
+for i = 1, 90 do played(1, PLAIN) if not sees(env.cam.ro.id):find("health of player 2", 1, true) or sees(1):find("health of player 2", 1, true) then odd = odd or i end end
+check(sees(rifle.output.id) == BOTH .. "player 1, wall", "through the glass player 2 sees the world and player 1, and nothing of its interface nor of itself: " .. sees(rifle.output.id))
+check(sees(env.cam.ro.id) == BOTH .. "health of player 2, player 1, wall", "around the glass there is all of it but its own body: " .. sees(env.cam.ro.id))
+check(sees(1) == BOTH .. "health of player 1, player 1, player 2, wall", "half 1 is as always")
+for i = 1, 30 do played(1, 0) if not sees(env.cam.ro.id):find("health of player 2", 1, true) or sees(1):find("health of player 2", 1, true) then odd = odd or 100 + i end end
+check(not odd and env.cam.ro.id == 2 and world["health of player 2"] == 2 and masks(two) == six(3), "then all of it goes back to its number, and the interface was not missing for a single frame: " .. tostring(odd))
+one.aiming = true now1:write_dword(0x10, 8) eye1_at = add(one.stood, V(0.05, 1.62, 0.18)) two.sight = nil
+played(60, 0)
+check(sees(rifle1.output.id) == BOTH .. "player 2, wall" and sees(env.cam.ro.id) == BOTH .. "health of player 2, player 1, player 2, wall", "the glass of player 1 has the world and player 2, and half 2 goes on as always: " .. sees(rifle1.output.id))
+two.sight = "iron" played(60, PLAIN)
+check(sees(rifle1.output.id) == BOTH .. "player 2, wall" and not sees(env.cam.ro.id):find("player 2$") and sees(env.cam.ro.id) == BOTH .. "health of player 2, player 1, wall", "also when the body of player 2 is not for its own half: " .. sees(env.cam.ro.id))
+two.sight = "optical" objects[rifle.scope:read_qword(0x80)]:write_qword(0x10, 0x701) played(60, PLAIN)
+check(sees(rifle1.output.id) == BOTH .. "player 2, wall" and sees(rifle.output.id) == BOTH .. "player 1, wall", "with both at it each one sees the other: " .. sees(rifle1.output.id) .. "; " .. sees(rifle.output.id))
+objects[rifle.scope:read_qword(0x80)]:write_qword(0x10, 0x700)
+one.sight, two.sight = "iron", "optical" now1:write_dword(0x10, 7) played(60, PLAIN)
+check(sees(rifle.output.id) == BOTH .. "player 1, wall" and sees(1) == BOTH .. "health of player 1, player 2, wall", "player 1 with the sights of its gun is seen through the glass of player 2: " .. sees(rifle.output.id))
+one.aiming, one.sight = false, "optical" now1:write_dword(0x10, 6) eye1_at = V(20, 3.6, 28)
+played(60, 0) check(masks(one) == six(3) and masks(two) == six(3) and env.cam.ro.id == 2 and rifle.output.id == 2 and rifle1.output.id == 2, "and everything is as it was")
+dressed(31)
+---- the picture on the glass, in focus. In the photos it was all as blurred, near and far
+rifle.scope:write_float(0x70, 0.5) rifle.scope:write_float(0x6C, 0.5) rifle.lens.on = true
+frames(30, PLAIN) check(rifle.lens.on and rifle1.lens.on, "it comes into focus as the game does it")
+frames(40, PLAIN) check(not rifle.lens.on and rifle1.lens.on and told("focus of the glass of player 2: 0.00 of the way, at 0.50 m, zoom 0.00 of 0.00, blurs true, kind 2"), "and then it is sharp: " .. tostring(told("focus of the glass")))
+rifle.scope:write_float(0x6C, 1) frames(3, PLAIN) check(rifle.lens.on, "with another zoom it does it again") rifle.scope:write_float(0x70, 1)
+frames(45, PLAIN) check(not rifle.lens.on, "and is sharp again")
+rifle.lens.on = true frames(2, PLAIN) check(not rifle.lens.on, "also if somebody turns the blur on")
+frames(20, 0) check(rifle.lens.on, "the gun gets it back as it was")
+frames(60, PLAIN) L.leave() check(rifle.lens.on, "also when player 2 leaves")
 ---- the brakes
 L.leave() files["re4coop_scope.json"] = nil fresh() two.sight = "optical"
 frames(60, 0) check(files["re4coop_scope.json"] == nil, "nothing is noted while nobody uses it")
@@ -304,10 +361,10 @@ frames(620, PLAIN) check(files["re4coop_scope.json"].trying == nil and files["re
 one.aiming = true now1:write_dword(0x10, 8) frames(20, 0) check(files["re4coop_scope.json"].trying == 1 and files["re4coop_scope.json"].two == true, "what is done for player 1 is noted apart")
 L.leave() check(files["re4coop_scope.json"].trying == nil, "leaving is not closing by itself")
 one.aiming = false now1:write_dword(0x10, 6)
-files["re4coop_scope.json"] = { version = 1, trying = 2 } fresh()
+files["re4coop_scope.json"] = { version = 2, trying = 2 } fresh()
 check(told("@The scope of player 2 is left out this time") and files["re4coop_scope.json"].trying == nil, "if the game closed while trying, it is said and left out, once")
 rifle.shown = true frames(60, PLAIN) check(there(HOLD) and L.blind == C.n and rifle.shown and rifle.scope:read_byte(0x180) == 0, "then a rifle is aimed over the shoulder with a crosshair of ours, and its glass is not even turned on")
-files["re4coop_scope.json"] = { version = 1, trying = 1, two = true } fresh()
+files["re4coop_scope.json"] = { version = 2, trying = 1, two = true } fresh()
 one.aiming = true two.sight = "iron" now1:write_dword(0x10, 8) eye1_at = add(one.stood, V(0.05, 1.62, 0.18)) rifle1.output.id = 2 frames(60, PLAIN)
 check(there(IRON) and masks(one) == ALL and one.near.on and rifle1.output.id == 2, "and if it was with player 1, only its half is left as the game has it")
 print("RESULT: player 2 looks along its gun as in the game (" .. n_ok .. ")")

@@ -96,9 +96,10 @@ local function observer(who)                    -- what watches a player: its am
             assert(not s.dead)
             if not s.started then s.started = true work.m[0x58], knife.m[0x48] = find(s.t or thread), find(s.t or thread) end
             local b = panel(77)
-            if count(80) > 0 then opens(b) b.shows = gun(work.m[0x58]) else closes(b) end
+            s.left = math.max(0, (s.left or 0) - 1)
+            if count(80) > 0 or s.left > 0 then opens(b) b.shows = gun(work.m[0x58]) else closes(b) end
             blood.late(s.of or who)
-        end })
+        end, onNotify = function(s, x) assert(x.type == "chainsaw.gui.GuiObserverNotify_OnReload") s.left = 60 end })
     o.m[0x38], o.work, o.knife, o.blood = list.a, work, knife, blood
     return o
 end
@@ -141,6 +142,11 @@ end end
 frames(60)
 check(twin.state == "on" and #errors == 0 and manager.m[0x70] == table1.a, "it is set up, and the table of the game is where it was: " .. tostring(errors[1]))
 local one, two = table1.of[77].b, twin.list[77].c.b
+local notice = obj("chainsaw.gui.GuiObserverNotify_OnReload")
+local function loads(what, m, who, t)           -- an action of the game: it tells the interface of player 1, the only one there is for it, from any thread
+    local a = obj("chainsaw.PlayerBehaviorTreeAction_" .. what) a.m[0x20] = who
+    run(a.type .. "." .. m, { t, a.a }, function() run("chainsaw.gui.HudGuiObserver.onNotify(chainsaw.gui.GuiObserverNotifyBase)", { t, eyes1.a, notice.a }, function() eyes1:call("onNotify", notice) return 1 end) return 1 end)
+end
 local eye = twin.eyes[1]
 check(eye.work.m[0x58] == case2.a and eye.knife.m[0x48] == case2.a and eyes1.work.m[0x58] == case1.a, "each display has the case of its player, whichever thread it runs on")
 ---- who aims
@@ -151,6 +157,15 @@ check(count(80) == 0 and count(77) == 0, "the count of the game has only what is
 aims1 = true frames(3) check(one.shows == "one" and two.shows == "two" and count(80) == 1 and count(77) == 1, "both at once, each with its own")
 aims2 = false frames(3) check(one.m[0x8C] == 0 and two.m[0x8C] == 6 and count(80) == 1, "one of them stops")
 aims1 = false frames(3) check(count(80) == 0 and count(77) == 0 and twin.open[80] == 0 and twin.open[77] == 0, "and nothing is left counted")
+---- who loads its gun
+for i, x in ipairs { { "MFSM_Reload", "onUpdate" }, { "MFSM_ReloadImmediate", "onUpdate" }, { "MFSM_Wp6102Reload", "onUpdate" }, { "RequestReloadGui", "onStart" } } do
+    loads(x[1], x[2], head.a, 20 + i) frames(3)
+    check(two.m[0x8C] == 0 and two.shows == "two" and one.m[0x8C] == 6, "player 2 presses the button to load, " .. x[1] .. ": its own ammunition comes up, and not the one of player 1") frames(70)
+    check(two.m[0x8C] == 6, "and goes away")
+    loads(x[1], x[2], 0x4321, 30 + i) frames(3)
+    check(one.m[0x8C] == 0 and one.shows == "one" and two.m[0x8C] == 6, "player 1 does: only the one of player 1") frames(70)
+end
+check(#errors == 0 and twin.loads == 4 and one.m[0x8C] == 6, "without a mistake: " .. tostring(errors[1]))
 ---- the blood around the screen
 local function red(k, who)                      -- whose half has it, and with what is of that player
     local o, m = table1.of[k].b, twin.list[k] and twin.list[k].c.b

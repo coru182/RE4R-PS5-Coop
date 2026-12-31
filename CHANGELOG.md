@@ -12,6 +12,7 @@ The first public version. What has been played on a console and what has only be
 - A camera, an interface, a case and a controller for each player, with the game's own pieces
 - Player 2 as Leon, Ada, Ashley or Luis
 - Falling and lifting each other, instead of dying at once
+- Giving ammunition, herbs, resources and grenades to the other player, from either case
 - The boat, the mine cart and the water scooter with one screen and both controllers
 - Scopes, iron sights, lamps, item previews and quick turn for player 2 as well
 

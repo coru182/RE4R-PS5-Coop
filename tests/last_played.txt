@@ -1,6 +1,7 @@
-build 14, commit 317262a
-20	info @Co-op #.# alpha is ready. Load your game. Player # joins with its touchpad held and Options.
+build 16, commit 771ffe1
+19	info @Co-op #.# alpha is ready. Load your game. Player # joins with its touchpad held and Options.
 1	info @Co-op #.# alpha with test weapons is ready. Load your game. Player # joins with its touchpad held and Options.
+1	info Co-op #.# alpha is ready. Load your game. Player # joins with its touchpad held and Options.
 1	info D-pad of player #, direction #: allowed false, case of its own, weapon item #
 20	info P# # # #; P# chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #; list #, swapped #; moves #, looks #, came
 4	info P# # # #; P# gone; list #, swapped #; moves #, looks #, camera kept #, early looks #; commands #; stick # #, device # #; 
@@ -102,6 +103,7 @@ build 14, commit 317262a
 17	info door icon of player # at # #, # m away
 20	info doors: player # reached # areas, used #
 1	info endless ammunition: the game asks, and is told so
+20	info enemies of player #: # now, camera # sees #, camera # #, after player # #; seen only by camera # # times; told of player # #, drawn better for camera # #, 
 1	info enemies take more to fall: # of # for chainsaw.Ch#d#z#HeadUpdater
 19	info first shot of player #: kick true, shake true, its own numbers false, as the game says it
 20	info floor for player #: walls on layer #, mask #
@@ -111,7 +113,7 @@ build 14, commit 317262a
 20	info frames per second: not measured
 2	info frames per second: with one player #, in the worst second # (# s)
 2	info frames per second: with one player #, in the worst second # (# s); with two players #, in the worst second # (# s)
-14	info frames per second: with two players #, in the worst second # (# s)
+19	info frames per second: with two players #, in the worst second # (# s)
 7	info full screen
 1	info grab ended: the player is down
 1	info grab of player # over after # frames, taken back # m in total
@@ -122,7 +124,7 @@ build 14, commit 317262a
 5	info hit between players left out: # to player #
 20	info interface # was already open
 19	info interface plñ😀#: output #, own texture false, screen # x #, scales # # | # #, size kept #; nil:none@#,#
-20	info interfaces of the case: plates, numbers and cursor not copied, shown # times, # things, told # times, failed #
+20	info interfaces of the case: plates, numbers and cursor off, shown # times, # things, told # times, failed #
 19	info interfaces on output #: #
 19	info interfaces outside output #: 
 16	info inventory asked for: full screen before it appears, fov # to #
@@ -147,12 +149,26 @@ build 14, commit 317262a
 3	info menu of the co-op opened by player #
 20	info menu open: #
 20	info menus closed
+1	info models of the case: could not be loaded: _Chainsaw/Environment/sm/sm#X/sm#/sm#_#/sm#_#_#.mdf#
+1	info models of the case: could not be loaded: _Chainsaw/Environment/sm/sm#X/sm#/sm#_#/sm#_#_#.mesh
+1	info models of the case: could not be loaded: _Chainsaw/UI/ui#/model/cs_sm#_#_grid.mdf#
+1	info models of the case: could not be loaded: _Chainsaw/UI/ui#/model/cs_sm#_#_grid.mesh
+1	info models of the case: could not be loaded: systems/rendering/NullWhite.tex
 1	info models of the case: known from before: # pieces
-20	info models of the case: off, copied not yet, # things known, # without model, asked #, shown # times, failed #
-19	info options of the co-op: aim #, alone #, assist #, auto false, camera #, damage #, endless #, enemies #, friendly false, guns true, invert false, share false,
-1	info options of the co-op: aim #, alone #, assist #, auto false, camera #, damage #, endless #, enemies #, friendly false, guns true, invert false, share true, 
+20	info models of the case: known from the start: # pieces
+20	info models of the case: off, copied # pieces, # things known, # without model, asked #, shown # times, failed #
+1	info models of the case: off, copied # pieces, # things known, # without model, asked #, shown # times, failed #; # did not get their files
+1	info models of the case: put away: a menu
+1	info models of the case: the files of DispModel do not come: _Chainsaw/Environment/sm/sm#X/sm#/sm#_#/sm#_#_#.mesh
+1	info models of the case: the files of Grid do not come: _Chainsaw/UI/ui#/model/cs_sm#_#_grid.mesh
+20	info options of the co-op: aim #, alone #, assist #, auto false, camera #, damage #, endless #, enemies #, friendly false, guns true, invert false, messages tru
 20	info options of the game: priority #, speed mode #, high frame rate #, ray tracing #, HDR #, field of view #, buttons #, aiming #, running #, crouching #, quick
+1	info panels of the case: buttons: it does not wake up
 1	info panels of the case: name and description not made, opened # times; buttons not made, opened # times; options not made, opened # times; register shortcut no
+1	info panels of the case: name and description: it does not wake up
+1	info panels of the case: options: it does not wake up
+1	info panels of the case: question: it does not wake up
+1	info panels of the case: register shortcut: it does not wake up
 19	info pending weapons cleared: #
 20	info place # for player #: left, # m, its floor # from the one of player #; not good: right: a wall
 20	info places for player #: walls on layer #, mask #
@@ -194,7 +210,7 @@ build 14, commit 317262a
 15	info player # uses the door or object plñ😀#: stick, running false
 3	info player # will look like Ada
 20	info player #: chainsaw.ChCommonPlContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
-21	info pulse: frame #, co-op # ms (max #), hooks #, waits #, memory # KB
+21	info pulse: frame #, co-op # ms (max #), hooks #, waits #, memory # KB; run by # threads of the game, two at the same moment # times
 1	info ray tracing does not go off
 20	info ray tracing option: #
 1	info removing player #: a deadly attack does not let it go
@@ -234,6 +250,7 @@ build 14, commit 317262a
 1	info second interface: blood, low health: panel chainsaw.FloatIconGuiBehavior, ready true
 1	info second interface: blood, low health: phase #, drawn false
 1	info second interface: blood, low health: set up true, panels #
+1	info second interface: buttons: chainsaw.VitalGuiControlBehavior, mould none, # panels, single #
 1	info second interface: grapple warning of the game in use for player #
 1	info second interface: grapple warning: chainsaw.VitalGuiControlBehavior, mould none, # panels, single #
 1	info second interface: grapple warning: panel chainsaw.FloatIconGuiBehavior, ready true
@@ -279,15 +296,18 @@ build 14, commit 317262a
 1	info second interface: log: panel chainsaw.FloatIconGuiBehavior, ready true
 1	info second interface: log: phase #, drawn false
 1	info second interface: log: set up true, panels #
-1	info second interface: making; in use: ; not seen yet: health, ammunition, knife, weapon shortcuts, icon, item preview, lights over things, action guide, large 
 1	info second interface: melee with the knife of the game in use for player #
 1	info second interface: melee with the knife: chainsaw.VitalGuiControlBehavior, mould none, # panels, single #
 1	info second interface: melee with the knife: panel chainsaw.FloatIconGuiBehavior, ready true
 1	info second interface: melee with the knife: phase #, drawn false
 1	info second interface: melee with the knife: set up true, panels #
+1	info second interface: name and description: chainsaw.ItemNoticeGuiControlBehavior, mould none, # panels, single #
 20	info second interface: off; in use: ; not seen yet: health, ammunition, knife, weapon shortcuts, icon, item preview, lights over things, action guide, large war
 1	info second interface: on; in use: health, ammunition, knife, weapon shortcuts, icon, item preview, lights over things, action guide, large warning, grapple war
+1	info second interface: options: chainsaw.FloatIconControlBehavior, mould none, # panels, single #
 1	info second interface: panel put together: chainsaw.FloatIconGuiBehavior
+1	info second interface: question: chainsaw.VitalGuiControlBehavior, mould none, # panels, single #
+1	info second interface: register shortcut: chainsaw.VitalGuiControlBehavior, mould none, # panels, single #
 1	info second interface: reticle of the game in use for player #
 1	info second interface: reticle: chainsaw.ItemNoticeGuiControlBehavior, mould none, # panels, single #
 1	info second interface: reticle: panel chainsaw.FloatIconGuiBehavior, ready true

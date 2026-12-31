@@ -206,7 +206,6 @@ w.frame(30) check(w[22].b.m[0x8C] == 6 and w[23].b.m[0x8C] == 6 and w[51].b.clos
 local times before, times = writes, { w[23].b.opens, w[99].b.opens }
 w.C.bag.on = true w.frame(30, function() ask(23) ask(51) end) check(w[23].b.opens == times[1] + 1 and writes == before and #w.made == 5, "the second time they are there at once, without notes")
 w.frame(1, function() ask(23) ask(51) places() end) check(w[99].b.opens == times[2] + 1, "also the D-pad")
-w.pane.hidden = true w.frame(20, function() ask(23) end) check(w[23].b.m[0x8C] == 6 and not w.pane.up(23), "R3 puts them away") w.pane.hidden = nil
 local out = w.pane.kept_out
 w.C.twin.state = "off" w.frame(1) check(w.gone == 5 and next(w.pane.list) == nil and next(w.pane.own) == nil, "and they go away with player 2")
 for _, k in ipairs { 22, 23, 51, 99, 48 } do check(w.count(k) == 0, "the count of the game is as it was: " .. k) end

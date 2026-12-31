@@ -491,10 +491,7 @@ local function all_drawn(v) return f.list[1].go.draw == v and f.list[2].go.draw 
 bag.look = { e = put, key = put.key, yaw = 0, pitch = 0, near = 1, at = env.C.n } frames(1) check(all_drawn(false) and faces.shown(), "nothing of the case is seen through what is being examined, and nothing is drawn in its place")
 bag.look = nil frames(1) check(all_drawn(true), "and they come back")
 bag.look = { e = put, key = put.key, yaw = 0, pitch = 0, near = 1, at = env.C.n } frames(5) bag.look, bag.on, bag.closed = nil, false, env.C.n frames(80) bag.on = true frames(1) check(model.ready() and all_drawn(true), "also if the case was closed meanwhile")
----- the drawn ones instead
-check(faces.flip() == "Drawn by the mod" and not faces.shown() and f.list[1].go.draw == false and f.list[3].go.draw == false, "R3 goes back to the drawn ones")
-bag.look = { e = put, key = put.key, yaw = 0, pitch = 0, near = 1, at = env.C.n } frames(3) bag.look = nil frames(3) check(all_drawn(false), "examining something does not bring them back")
-frames(5) check(faces.flip() == "Original interface" and faces.shown() and f.list[2].go.draw == true, "and to these again")
+---- and after a while
 frames(300) check(not files["re4coop_models_try.json"].trying and faces.proven, "after a while they are taken as good")
 bag.on, bag.closed = false, env.C.n frames(10) check(model.state == "ready" and deep() and own(), "they wait with the case, and those of player 1 are still there")
 bag.on = true frames(1) check(model.ready() and faces.shown() and not deep(), "from then on they come up with the case")

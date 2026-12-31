@@ -44,7 +44,7 @@ local C = { n = 0, p2 = obj("chainsaw.PlayerBaseContext", { get_HeadUpdater = he
 local cast = { now = { name = "Ada" }, at = function(o, i) local p = o and o:read_qword(i) or 0 return p ~= 0 and mem[p] or nil end }
 local env = setmetatable({ C = C, cast = cast, min = math.min, log = { info = function(s) logs[#logs + 1] = s end }, hold = function(o) return o and o:add_ref() end,
     sdk = { find_type_definition = function(t) check(t == "chainsaw.ItemIDDefine", "the game says what a weapon is") return { get_method = function(_, m) assert(m == "getWeaponCategory(chainsaw.WeaponID)") return { call = function(_, o, id) asks = asks + 1 assert(o == nil) return category(id) end } end } end } }, { __index = _G })
-assert(load(part("cast.hip = {", "function cast.watch()"), "hip", "t", env))()
+assert(load(part("cast.hip = {", "-- The left hand on a long gun"), "hip", "t", env))()
 local hip = cast.hip
 local function frames(n) for _ = 1, n or 8 do C.n = C.n + 1 hip.step() end end
 frames() check(calls == 0, "without a look nothing is touched")

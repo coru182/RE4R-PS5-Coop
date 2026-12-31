@@ -70,7 +70,7 @@ local cast = { at = function(o, i) local p = o and o:read_qword(i) or 0 return p
 local env = setmetatable({ C = C, cast = cast, min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, log = { info = function(s) logs[#logs + 1] = s end }, addr = function(o) return o and o.a or 0 end,
     try = function(n, f, ...) local ok, a, b = pcall(f, ...) if ok then return a, b end logs[#logs + 1] = "ERROR " .. n .. ": " .. tostring(a) end,
     hold = function(o) return o and o:add_ref() end, Vector3f = { new = function(x, y, z) return { x = x, y = y, z = z } end } }, { __index = _G })
-assert(load(part("cast.fit = {", "function cast.watch()"), "bones", "t", env))()
+assert(load(part("cast.fit = {", "-- Ada carries her hook gun"), "bones", "t", env))()
 local fit = cast.fit
 local function player(tf) return obj("context", { get_BodyGameObject = function(o) return o.go end }), tf end
 local function piece(name, tf) return obj("via.render.Mesh", { get_GameObject = obj("via.GameObject", { get_Name = name, get_Transform = tf }) }) end
