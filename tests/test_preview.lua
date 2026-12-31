@@ -211,7 +211,7 @@ local env = setmetatable({ C = C, cam = cam, min = math.min, max = math.max, abs
             return t .. "." .. m
         end } end, hook = function(m, a, b) hooks[m] = { a, b } end } }, { __index = _G })
 env.loot = { case = function() return case end, lent = {} }
-env.project = assert(load(part("local function project(p)", "local function door_icon()", " return project"), "project", "t", env))()
+env.project = assert(load(part("local function project(p", "local function door_icon()", " return project"), "project", "t", env))()
 local interface = part(";(function()\nlocal twin = { list = {}", "---- the line on the side that says what was picked up", " end)()")
 assert(load(interface, "interface", "t", env))()
 local hooked = part('for _, m in ipairs({ "requestDrawKeyIcon", "requestDrawNoticeIcon" }) do', 'sdk.hook(sdk.find_type_definition("chainsaw.GmDoorBase")')

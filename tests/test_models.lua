@@ -90,15 +90,21 @@ local function joined(t, path, more)
 end
 local function holder(p, type) return p and obj(type, { get_ResourcePath = p }) end
 local function holder_of(p) return holder(p, "via.gui.GUIResourceHolder") end
+-- The files of a model: the ones the game uses are loaded; the others take some frames from when they are asked for. As in the
+-- engine (0x7c05830), a model only looks at whether they are there when it is given them, and giving it the same ones again does nothing.
+local clock = 0
+local LOADED, NEVER = {}, {}
+local function brought(p) return LOADED[p] ~= nil and clock >= LOADED[p] end
+local function used(m, mesh, mat) m.mesh, m.mat = mesh, mat if mesh then LOADED[mesh] = 0 end if mat then LOADED[mat] = 0 end end        -- by the game
 TYPES["via.render.Mesh"] = { getMesh = function(m) return holder(m.mesh, "via.render.MeshResourceHolder") end, get_Material = function(m) return holder(m.mat, "via.render.MeshMaterialResourceHolder") end,
-    setMesh = function(m, h) m.mesh = h:call("get_ResourcePath") joined(m.go.t, m.mesh) end, set_Material = function(m, h) m.mat = h:call("get_ResourcePath") end,
+    setMesh = function(m, h) local p = h:call("get_ResourcePath") if p == m.mesh then return end m.mesh, m.full = p, brought(p) if m.full then joined(m.go.t, p) end end,
+    set_Material = function(m, h) local p = h:call("get_ResourcePath") if p == m.mat then return end m.mat, m.dressed = p, brought(p) end,
     getPartsEnableCount = 256, getMaterialsEnableCount = 2, getMaterialsEnable = function(m, i) return m.mats[i + 1] end, setMaterialsEnable = function(m, i, on) m.mats[i + 1] = on end, getPartsEnable = function(m, i) return m.parts[i + 1] end, setPartsEnable = function(m, i, on) m.parts[i + 1] = on end, get_DrawDefault = true,
-    get_MeshReady = function(m) return m.mesh ~= nil end, get_MaterialReady = true, get_SharedSkeleton = false, set_RenderOutputID = function(m, i) m.out = i end, get_RenderOutputID = function(m) return m.out end, set_DrawShadowCast = function() end }
+    get_MeshReady = function(m) return m.full == true end, get_MaterialReady = function(m) return m.dressed == true end, get_SharedSkeleton = false, set_RenderOutputID = function(m, i) m.out = i end, get_RenderOutputID = function(m) return m.out end, set_DrawShadowCast = function() end }
 for _, n in ipairs({ "SpotLight", "PointLight" }) do TYPES["via.render." .. n] = { get_Enabled = true, set_RenderOutputID = function(m, i) m.out = i end } end
 ---- the interfaces that stand in the case, as strict as the game: they answer only once they have started and are set up
 local hooks, registered, starting, calls = {}, {}, {}, {}
 local KIND = { ["chainsaw.AcItemSlotControlBehavior"] = 6, ["chainsaw.AcItemSlotInfoController"] = 7, ["chainsaw.AcCursorController"] = 8 }
-local clock = 0
 local function tell(what, b)                    -- the game writes down which ones it has
     if hooks[what] and hooks[what]({ 0, 0, b }) == 1 then return end
     if what == "register" then registered[KIND[b.type]] = b elseif registered[KIND[b.type]] == b then registered[KIND[b.type]] = nil end
@@ -145,11 +151,11 @@ joined(root.t, "case.mesh", 2)                 -- the object that opens and clos
 root.t.joints[LID + 2].q = axis(1, 0, 0, -100)
 local shell = thing("DispModel", root)
 local cm = give(shell, "via.render.Mesh")
-cm.mesh, cm.mat = "case.mesh", "case.mdf2"
+used(cm, "case.mesh", "case.mdf2")
 cm.parts[2], cm.parts[200], cm.mats[2] = false, false, false
 joined(shell.t, "case.mesh")
 assert(shell.t.joints[LID].q == ONE and shell.t.joints[LID].follows == root.t.joints[LID + 2])
-local grid = thing("grid", root, V(0, 0.01, 0)) local gm = give(grid, "via.render.Mesh") gm.mesh, gm.mat = "grid.mesh", "grid.mdf2"
+local grid = thing("grid", root, V(0, 0.01, 0)) local gm = give(grid, "via.render.Mesh") used(gm, "grid.mesh", "grid.mdf2")
 local dark = thing("hidden", root) give(dark, "via.render.Mesh").mesh = "no.mesh" dark.draw = false
 local theirs = {}
 for i, x in ipairs({ { "chainsaw.AcItemSlotControlBehavior", "Gui_ui3003", -0.01 }, { "chainsaw.AcItemSlotInfoController", "Gui_ui3002", -0.0111 }, { "chainsaw.AcCursorController", "Gui_ui3001", -0.0112 } }) do
@@ -178,7 +184,7 @@ local function model_of(x)                       -- as the game leaves it: put a
     local ctl = thing("control", own)
     local post = thing("posture", ctl, nil, axis(0, 0, 1, 20))
     local g = thing("model", post, V(9, 9, 9), nil, V(3, 3, 3))
-    local m = give(g, "via.render.Mesh") m.mesh, m.mat = MESHES[x.e.id], "x.mdf2" joined(g.t, m.mesh)
+    local m = give(g, "via.render.Mesh") used(m, MESHES[x.e.id], "x" .. x.e.id .. ".mdf2") joined(g.t, m.mesh)
     own.draw = false
     local sm, sp = obj(), obj()
     sm.m[0x20], sm.m[0x24], sm.m[0x28], sm.m[0x30], sm.m[0x34], sm.m[0x38] = 0.5, 0.5, 0.5, 0.01, 0.02, 0.03
@@ -229,7 +235,7 @@ local env = { min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, 
     sdk = { hook = function(m, pre) hooks[m.name:match("^%w+")] = pre end, to_int64 = function(v) return type(v) == "table" and v.a or v end, PreHookResult = { SKIP_ORIGINAL = 1 }, create_instance = function(t) return obj(t) end,
         typeof = function(n) return n end, get_primary_camera = function() return obj("camera", { get_GameObject = eye, get_FOV = 68.64, get_AspectRatio = 16 / 9 }) end,
         find_type_definition = function(t) return { get_method = function(_, m) return { name = m, call = function(_, _, a) if m == "destroy" then for _, c in ipairs(a.list) do if KIND[c.type] then tell("unregister", c) end end a.dead = true alive = alive - 1 return end alive = alive + 1 return thing(a) end } end } end,
-        create_resource = function(type, p) return { create_holder = function(_, h) assert(h == type .. "Holder") return holder(p, h) end } end } }
+        create_resource = function(type, p) if not NEVER[p] and not LOADED[p] then LOADED[p] = clock + 7 end return { create_holder = function(_, h) assert(h == type .. "Holder") return holder(p, h) end } end } }
 TYPES["via.GameObject"].createComponent = function(g, t)
     local c = give(g, t)
     if KIND[t] then                             -- it looks for its panels at once, so the interface has to be there
@@ -356,12 +362,53 @@ frames(120) check(model.settled() and model.rig.cols == COLS, "the usual one is 
 frames(40) check(alive == 0, "after a menu it waits for a while") frames(100) check(model.settled(), "and then it is ready again")
 env.C.play = false frames(1) check(alive == 0, "it does not get into a scene either") env.C.play = true
 env.C.two.down = true frames(200) check(alive == 0, "not while its player is down") env.C.two.down = nil
----- another session
+---- another session, in which the game has not loaded any of them yet
 files["re4coop_models.json"] = kept model = start() env.C.menu = nil
+for k in pairs(LOADED) do LOADED[k] = nil end
 local far = {}
 bag.on = true
 for i = 1, 120 do frames(1) if model.ready() then far[#far + 1] = math.deg(-2 * math.asin(model.rig.pieces[1].t.joints[LID].q.x)) end end
 check(model.ready(), "the next session does not need to look at it again")
+do
+    local n, all = 0, true
+    for _, e in ipairs(bag.list) do n = n + 1 all = all and model.has(e.key) end
+    check(n > 0 and all, "and the models that the game has not loaded come up as well")
+    local x = model.rig.things[bag.list[1].key].list[1] model.report()
+    local t, right = model.rig.things[bag.list[1].key], x.go.t.p
+    t.key = nil frames(1)
+    check(x.m.full and x.m.dressed and x.go.t.up == model.rig.root.t and log("waited for their files") and near(x.go.t.p.x, right.x, 1e-9) and near(x.go.t.p.z, right.z, 1e-9) and right.z ~= 0, "with their files, in their place")
+end
+do                                              -- one whose files do not come when they are asked for by their name
+    env.C.menu = true frames(2) check(alive == 0, "(put away)") env.C.menu, bag.on = nil, false
+    for k in pairs(LOADED) do LOADED[k] = nil end
+    local herb = bag.list[2]
+    NEVER["herb.mesh"], controllers[herb.item.m[0x18]] = true, nil
+    model = start()
+    local before, came, flat = #asked, nil, 0
+    bag.on = true
+    for i = 1, 700 do
+        frames(1)
+        if model.ready() then came = came or i if not model.coming(herb.key) then flat = flat + 1 end end
+        if model.has(herb.key) then break end
+    end
+    local x = model.rig.things[herb.key].list[1]
+    check(came and came < 120 and #asked == before + 1 and asked[#asked] == 2 and model.has(herb.key) and x.m.full and x.m.mesh == "herb.mesh", "one that does not come is asked of the game, once, and then it is seen")
+    check(flat > 0 and model.coming(herb.key), "its picture is only there when it takes too long")
+    local made = alive frames(200) check(alive == made and #asked == before + 1, "and nothing is made again afterwards")
+    env.C.menu = true frames(2) check(alive == 0, "nothing is left behind") env.C.menu = nil
+    ---- not even the game has it: the rest of the case does not suffer
+    for k in pairs(LOADED) do LOADED[k] = nil end
+    controllers[herb.item.m[0x18]] = nil
+    local make = manager.calls.instantiateItemModel
+    manager.calls.instantiateItemModel = function(_, g) asked[#asked + 1] = 2 end
+    model = start() before = #asked bag.on = false frames(1500)
+    check(model.settled() and #asked == before + 1 and model.none[2], "one that nobody has does not keep the case from being ready")
+    bag.on = true frames(1) check(model.ready() and not model.has(herb.key) and model.has(bag.list[1].key), "and only that one is missing")
+    local most = alive frames(600) check(alive <= most, "without piling up")
+    manager.calls.instantiateItemModel, NEVER["herb.mesh"] = make, nil
+    env.C.menu = true frames(2) check(alive == 0, "(put away)") env.C.menu = nil
+    files["re4coop_models_try.json"] = nil model = start() bag.on = true frames(120)
+end
 local steady = #far > 40 and near(far[1], 0, 0.01) and near(far[#far], 100, 0.01)
 for i = 2, #far do if far[i] < far[i - 1] - 1e-6 or far[i] - far[i - 1] > 15 then steady = false end end
 check(steady, "the lid opens little by little when it comes up")

@@ -238,6 +238,10 @@ env.draw.filled_quad = function(x1, y1, x2, y2, x3, y3, x4, y4, c) shape("q", x1
 env.plate = function(x, y) shape("O", x, y, 11.8, 0xFFD8D8D8) end
 env.cross = function(x, y) shape("t", x - 5, y - 9, 18, 0xFFFFFFFF, "x") end
 env.centered = function(s, x, y) shape("t", x - #s * size * WIDE / 2, y, size, 0xFFFFFFFF, s) end
+do                                              -- raising the limit of both is done elsewhere in the script
+    local i = src:find("function loot.raise(more)", 1, true)
+    if i then assert(load(src:sub(i, src:find("\nend\n", i, true) + 4), "raise", "t", env))() end
+end
 assert(load(block, "case", "t", env))()
 local bag = env.C.bag
 local gun = item(1, 1, 3, 2, 0, 0)
@@ -371,16 +375,18 @@ on(3, 5) pick "Equip" wait() bag.read() check(hand == 4001 and bag.at[305].held,
 press(L3) check(case.sorted, "sorted by the game")
 ---- with the models and the interfaces of the game in place, only what those do not have is drawn
 item(3, 9, 2, 1, 0, 3, { most = 50 }) bag.read()
-local drawn, none = false, false
+local drawn, none, away, soon = false, false, nil, false       -- none: no thing has its model; away: only that one has none; soon: they are on their way
 env.draw.line = function(...) shape("l", ...) end
-env.C.model = { soon = function() return false end, ready = function() return true end, spot = function(r, c) return 1130 + c * 62, 212 + r * 63 end, has = function(k) return not none end,
+env.C.model = { soon = function() return false end, ready = function() return true end, spot = function(r, c) return 1130 + c * 62, 212 + r * 63 end, has = function(k) return not none and k ~= away end, coming = function(k) return not none and k ~= away or soon end,
     faces = { shown = function() return not drawn end, flip = function() drawn = not drawn return drawn and "Drawn by the mod" or "Original interface" end } }
 local function count(...) local n = 0 for _, l in ipairs(shapes) do for _, k in ipairs { ... } do if l:sub(1, #k) == k then n = n + 1 end end end return n end
 local function numbers() local n = 0 for _, l in ipairs(shapes) do if l:match("^t\t.*\t%d+$") then n = n + 1 end end return n end
 on(0, 3) show("13_original")
 check(bag.under() and count("l", "p", "q", "c") == 0 and numbers() == 0, "with the interfaces of the game there are no drawn plates, numbers or cursor")
 none = true show("14_flat") check(count("p") == #bag.list and count("l", "c") == 0, "what has no model still has its picture")
-pick "Examine" show("15_look_flat") check(count("p") == #bag.list + 1, "and it is what is examined") none = false show("16_look") check(count("p") == 0 and not written("ITEMS") and numbers() == 0, "and with it, only the model") press(O_, O_) show("16_after") check(written("ITEMS"), "(and what is around it comes back)")
+soon = true show("14_soon") check(count("p") == 0, "but not while its model is on its way") soon = false
+pick "Examine" show("15_look_flat") check(count("p") == #bag.list + 1, "and it is what is examined") none = false show("16_look") check(count("p") == 0 and not written("ITEMS") and numbers() == 0, "and with it, only the model")
+for _, e in ipairs(bag.list) do if e.key ~= bag.look.key then away = e.key end end show("16_look_other") check(count("p") == 0, "the picture of another one without a model is not drawn over it") away = nil press(O_, O_) show("16_after") check(written("ITEMS"), "(and what is around it comes back)")
 press(SQ) show("17_carry") check(bag.move and count("l", "q") == 0 and bag.fits(), "nor while something is moved") press(O_)
 press(X) show("18_menu") press(O_)
 press(8192) show("19_drawn") check(drawn and count("l") > 0 and numbers() > 0 and bag.hint == "Drawn by the mod", "R3 brings the drawn ones back")

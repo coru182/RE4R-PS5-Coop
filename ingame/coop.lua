@@ -3360,7 +3360,7 @@ local function cross(x, y)
     draw.filled_quad(x - a - b / 2, y - a + b / 2, x - a + b / 2, y - a - b / 2, x + a + b / 2, y + a - b / 2, x + a - b / 2, y + a + b / 2, 0xFFF0F0F0)
     draw.filled_quad(x + a - b / 2, y - a - b / 2, x + a + b / 2, y - a + b / 2, x - a + b / 2, y + a + b / 2, x - a - b / 2, y + a - b / 2, 0xFFF0F0F0)
 end
-local function project(p)                        -- where camera 2 sees a point, kept inside its half, and how far away it is
+local function project(p, free)                  -- where camera 2 sees a point, kept inside its half unless it is asked for as it is, and how far away
     if not p or not C.eye or not cam.fov then return end
     local x, y, z, f = p.x - C.eye.x, p.y - C.eye.y, p.z - C.eye.z, C.fwd
     local l = sqrt(f.x * f.x + f.z * f.z)
@@ -3370,6 +3370,7 @@ local function project(p)                        -- where camera 2 sees a point,
     local k = 480 / math.tan(math.rad(cam.fov) / 2) / depth
     local sx = 1440 + (x * rx + z * rz) * k
     local sy = 540 - (x * -rz * f.y + y * (rz * f.x - rx * f.z) + z * rx * f.y) * k
+    if free then return sx, sy, depth end
     return max(1000, min(1880, sx)), max(80, min(1000, sy)), depth
 end
 local function door_icon()                      -- the button over the door, on the half of player 2
@@ -3670,8 +3671,8 @@ sdk.hook(sdk.find_type_definition("chainsaw.SaveLoadMenuGuiManager"):get_method(
     loot.now, loot.fresh = loot.copy(loot.kept.slots[tostring(slot)]), true
     log.info("the game loaded slot " .. slot .. (next(loot.now) and ": player 2 has a case of its own there" or ": nothing of player 2 there"))
 end, nil)
--- Healing: holding the button uses the item of its case that wastes the least. The ones that raise the health for good
--- are left alone.
+-- Healing: holding the button uses the item of its case that wastes the least. The ones that also raise the limit for good
+-- are the last ones to go.
 function loot.worth(item, full)                 -- the health an item gives, and how much it raises the limit for good, if it does
     if not item:call("get_HasUseResult") then return 0 end
     local list, g, more = item:call("get_UseResults"), 0, false
@@ -3690,17 +3691,30 @@ function loot.cure()
     local case = hp and C.armed and loot.case()
     if not case then return end
     local full, now = hp:call("get_DefaultHitPoint"), hp:call("get_CurrentHitPoint")
-    local need, best, gain = full - now, nil, 0
+    local need, best, gain, raise = full - now, nil, 0, false
     if need <= 0 then return nil, 0 end
     loot.each(case, function(id, item)
         local g, more = loot.worth(item, full)
-        if not more and g > 0 and (not best or gain < need and g > gain or g >= need and g < gain) then best, gain = id, g end
+        if g <= 0 or best and more and not raise then return end
+        if not best or raise and not more or gain < need and g > gain or g >= need and g < gain then best, gain, raise = id, g, more end
     end)
-    return best, best and min(need, gain)       -- with nothing after it, there is nothing to heal with
+    return best, best and min(need + (raise or 0), gain), raise         -- with nothing after it, there is nothing to heal with
+end
+function loot.raise(more)                       -- both have the same limit, and the game saves the one of player 1
+    C.p1:call("get_HeadUpdater"):call("addMaxHitPoint(System.Int32)", more)
+    local hp, top = C.two.hp, C.p1:call("get_HitPoint"):call("get_DefaultHitPoint")
+    local full = hp:call("get_DefaultHitPoint")
+    if top > full then full = top hp:call("set_DefaultHitPoint", full) end
+    return full
 end
 function loot.heal()                            -- a few times per second while the button is held, once when it is due
-    local id, gain = loot.cure()
+    local id, gain, raise = loot.cure()
     if not id then loot.note(gain == 0 and "Health is full" or "Nothing to heal with") return end
+    if raise then
+        local full = loot.raise(raise)
+        gain = min(gain, full - C.two.hp:call("get_CurrentHitPoint"))
+        log.info(string.format("item %d raises the limit of both by %d: %d", id, raise, full))
+    end
     loot.eat(id, gain)
 end
 function loot.eat(id, gain, which)              -- which: that one and not any of its kind
@@ -3709,7 +3723,6 @@ function loot.eat(id, gain, which)              -- which: that one and not any o
     C.two.hp:write_dword(0x14, now)
     C.two.last = now
     C.found = true
-    loot.note("Health +" .. gain)
     log.info(string.format("player 2 heals with item %d: +%d, health %d", id, gain, now))
 end
 C.heal = loot.heal
@@ -3846,8 +3859,15 @@ end
 -- The game only offers a move to what is in front of the body, with the same angles for everybody. Player 1 is turned by
 -- its camera all the time; player 2 looks somewhere else more often, so what its camera sees in reach is good for it,
 -- and it turns to the enemy when the button is pressed.
-melee.REACH = { [32] = 0, [1024] = 0, [256] = 1, [512] = 2, [64] = 4 }     -- TargetType to CharacterFatalRange.Type
-melee.SURE = { [0] = 1.5, 2.0, 2.0, 0, 1.2 }
+melee.REACH = { [32] = 0, [1024] = 0, [256] = 1, [512] = 2, [1] = 3, [64] = 4 }     -- TargetType to CharacterFatalRange.Type
+melee.SURE = { [0] = 1.5, 2.0, 2.0, 5.0, 1.2 }
+-- Two panels of the game say it, and both can be there at once: one for what is done with the knife, and one for the rest.
+melee.LEGS = 0x390
+function melee.own() return C.twin.usable(39) and C.twin.usable(87) end
+-- An enemy that is open to a move gets a mark from further away than the move reaches, and while the player aims, when
+-- there is no move to do. The game puts it there in the middle of the question, so the answer for player 2 is always no,
+-- and the question is asked again where its interface is in place.
+melee.MARK = 1                                  -- TargetType.Fatal_Candidate
 function melee.reach(t, again)                  -- metres, from the tables of the game
     local k = melee.REACH[t]
     if not k then return 0 end
@@ -3870,9 +3890,14 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerTargetSelector"):get_method("i
     st.again = st.t and sdk.to_int64(args[6]) & 0xFF ~= 0
 end, function(ret)
     local st = thread.get_hook_storage()
-    if not st.t or sdk.to_int64(ret) & 0xFF ~= 0 then return ret end
-    local q = melee.asked
-    if q.along < 0.7 or abs(q.dy) > 0.8 or q.far > melee.reach(st.t, st.again) then return ret end
+    if not st.t then return ret end
+    local q, yes = melee.asked, sdk.to_int64(ret) & 0xFF ~= 0
+    local seen = q.along >= 0.7 and abs(q.dy) <= 0.8 and q.far <= melee.reach(st.t, st.again)
+    if st.t == melee.MARK then
+        q.mark = yes or seen
+        return sdk.to_ptr(q.mark and q.marking and 1 or 0)
+    end
+    if yes or not seen then return ret end
     q.turn = true
     return sdk.to_ptr(1)
 end)
@@ -3894,13 +3919,26 @@ function melee.ask(sel, e, stealth, again)       -- which move the game allows; 
     if not ok then error(t, 0) end
     return (t or 0) & 0xFFFFFFFF
 end
+function melee.mark(sel, m)                     -- done where the interface of player 2 is in place
+    if m.e:call("get_Valid") ~= true then return end
+    melee.asked = { sel = addr(sel), along = m.along, dy = m.dy, far = m.far, marking = true }
+    local ok, t = pcall(melee.ask, sel, m.e, m.stealth, m.again)
+    melee.asked = nil
+    if not ok then error(t, 0) end
+    melee.marks = (melee.marks or 0) + 1
+    if melee.marks == 1 then log.info(string.format("melee of player 2: the mark of the game over an enemy %.1f m away", m.far)) end
+end
 function melee.find(sel)
     local list = manager():call("get_EnemyContextList")
     local me = C.p2:call("get_Position")
     if not list or not C.eye then return end
     local h = C.p2:call("get_HeadUpdater")
     local stealth = h:call("hasStealthKillWeapon") == true and not h:call("get_IsBurning") and not h:call("get_IsOldBurning")
-    local held, best = sel:read_qword(melee.TARGET), nil
+    local held, best, open = sel:read_qword(melee.TARGET), nil, nil
+    local function clear(p, far, dy)
+        local hit = wall(me.x, me.y + 1.3, me.z, p.x, p.y + 0.7, p.z)
+        return not hit or hit > sqrt(far * far + (dy - 0.6) ^ 2) - 0.5
+    end
     for i = 0, (list:call("get_Count") or 0) - 1 do
         local e = list:call("get_Item", i)
         local p = e and e:call("get_Valid") == true and e:call("get_Position")
@@ -3911,16 +3949,20 @@ function melee.find(sel)
             local again = addr(e) == held
             melee.asked = { sel = addr(sel), along = along, dy = dy, far = sqrt(dx * dx + dz * dz) }
             local ok, t = pcall(function() return along > 0.35 and melee.ask(sel, e, stealth, again) or 0 end)
-            local turn = melee.asked.turn
+            local turn, mark = melee.asked.turn, melee.asked.mark
             melee.asked = nil
             if not ok then error(t, 0) end
+            if t == 0 and mark and (not open or along > open.along) then open = { e = e, stealth = stealth, again = again, along = along, dy = dy, far = sqrt(dx * dx + dz * dz), p = p } end
             if t ~= 0 and (not best or t > best.t or t == best.t and along > best.along) then
                 local far = sqrt(dx * dx + dz * dz)
-                local hit = wall(me.x, me.y + 1.3, me.z, p.x, p.y + 0.7, p.z)
-                if not hit or hit > sqrt(far * far + (dy - 0.6) ^ 2) - 0.5 then best = { e = e, t = t, along = along, x = p.x, y = p.y, z = p.z, far = far, n = C.n, turn = turn }
+                if clear(p, far, dy) then best = { e = e, t = t, along = along, x = p.x, y = p.y, z = p.z, far = far, n = C.n, turn = turn }
                 else melee.walls = (melee.walls or 0) + 1 end
             end
         end
+    end
+    if open and not (best and best.t & melee.LEGS ~= 0) and melee.own() and not C.menu and clear(open.p, open.far, open.dy) then
+        open.e = hold(open.e)
+        C.twin.later(sel, melee.mark, open)
     end
     return best
 end
@@ -3943,7 +3985,7 @@ sdk.hook(sdk.find_type_definition("chainsaw.PlayerTargetSelector"):get_method("o
         if o and o:read_qword(melee.HEAD) == C.past.head then return sdk.PreHookResult.SKIP_ORIGINAL end       -- it is leaving
         return
     end
-    if C.twin.usable(87) and cam.on and not C.menu then C.twin.later(sel, "openGui()") end
+    if melee.own() and cam.on and not C.menu then C.twin.later(sel, "openGui()") end
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
 for _, m in ipairs({ "requestFatal", "requestStompFatal", "requestKnifeFatal" }) do        -- for the report
@@ -3964,14 +4006,14 @@ function melee.draw()
     local m = b and C.n - b.n < 4 and melee.move(b.t)
     if not m then melee.last = nil return end
     if melee.last ~= m then
-        melee.last = m
+        melee.last, melee.since = m, C.n
         melee.offers = melee.offers + 1
         if melee.offers <= 40 then log.info(string.format("melee of player 2: %s offered (type %d), enemy %.1f m away", m[2], b.t, b.far)) end
     end
     local pressed = C.pad and (C.pad:call("get_Button") or 0) & PAD.R2 ~= 0
     if pressed and not melee.held and melee.offers <= 40 then log.info("melee of player 2: button pressed for " .. m[2]) end
     melee.held = pressed
-    if C.twin.on(87) then return end
+    if melee.own() and (C.n - melee.since < 45 or C.twin.on(m[1] & melee.LEGS ~= 0 and 39 or 87)) then return end
     local x, y = project({ x = b.x, y = b.y + m[3], z = b.z })
     if not x then return end
     imgui.push_font_size(20)
@@ -4645,15 +4687,15 @@ end
 local twin = { list = {}, bodies = {}, controllers = {}, seen = {}, depth = 0, logged = 0, state = "off" }
 C.twin = twin
 twin.TABLE = 0x70                               -- GuiManager._GuiControllerTableList
-twin.KINDS = { 93, 77, 103, 98, 44, 63, 64, 20, 101, 102, 100, 87, 80, 21, 35, 36, 37 }
+twin.KINDS = { 93, 77, 103, 98, 44, 63, 64, 20, 101, 102, 100, 39, 87, 80, 21, 35, 36, 37 }
 twin.NAMES = { [93] = "health", [77] = "ammunition", [103] = "knife", [98] = "weapon shortcuts", [44] = "icon", [63] = "item preview", [64] = "lights over things", [20] = "action guide", [101] = "large warning", [102] = "grapple warning",
-    [100] = "small warning", [87] = "melee", [80] = "reticle", [21] = "log", [35] = "blood, low health", [36] = "blood, held", [37] = "blood, hit" }
+    [100] = "small warning", [39] = "kicks", [87] = "melee with the knife", [80] = "reticle", [21] = "log", [35] = "blood, low health", [36] = "blood, held", [37] = "blood, hit" }
 twin.SELDOM = { [35] = true, [36] = true, [37] = true, [63] = true }                          -- they come and go all the time: only the first times for the report
 twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x50, 0x8C
 twin.OPEN, twin.PLACE = 0x1E8, 0x20             -- FloatIconGuiBehavior._OpenParam, its WorldPos
-twin.CAMERA_OBJECT = 0x208                      -- StealthKillIconGuiBehavior._CameraGameObject
+twin.KNIFE, twin.KICKS = 0x208, 0x1F0           -- the _CameraGameObject of StealthKillIconGuiBehavior and of EnemyFatalIconGuiBehavior
 twin.NEAR, twin.FAR = 0x20C, 0x208              -- ItemNoticeGuiBehavior._MinDistance, _MaxDistance
-twin.FILE, twin.VERSION = "re4coop_interface.json", 35
+twin.FILE, twin.VERSION = "re4coop_interface.json", 36
 twin.DICT = "System.Collections.Generic.Dictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>"
 do                                              -- if the game closed by itself while this was being set up, leave it out the next time
     local k = json.load_file(twin.FILE)
@@ -4746,7 +4788,7 @@ function twin.with(what, f, ...)
 end
 ---- what the game asks for player 2 in the middle of its updates
 twin.put_off, twin.kept, twin.done = {}, {}, {}
-function twin.later(o, m, ...)                  -- o: the object, m: what is to be called, and what with
+function twin.later(o, m, ...)                  -- o: the object, m: what is to be called, or a function that gets the object, and what with
     local a = addr(o)
     if #twin.put_off >= 40 then return end
     local k = twin.kept[a] or { o = hold(o) }
@@ -4761,11 +4803,12 @@ function twin.catch_up()
     twin.with("put off", function()
         local now = C.p2:read_qword(twin.STATE)
         for _, x in ipairs(list) do
-            local name = x.m:match("^%w+")
+            local own = type(x.m) == "function"
+            local name = own and "mark" or x.m:match("^%w+")
             local other = x.s and x.s ~= now    -- what player 2 was doing when it was asked: the game clears it every frame
             twin.doing = x.a
             if other then C.p2:write_qword(twin.STATE, x.s) end
-            try(name, x.o.call, x.o, x.m, table.unpack(x, 1, x.n))
+            if own then try(name, x.m, x.o, table.unpack(x, 1, x.n)) else try(name, x.o.call, x.o, x.m, table.unpack(x, 1, x.n)) end
             if other and C.p2:read_qword(twin.STATE) == x.s then C.p2:write_qword(twin.STATE, now) end
             twin.doing = nil
             if not twin.done[name] then twin.done[name] = true say("asked by the game for player 2 and done here: " .. name) end
@@ -5408,11 +5451,42 @@ around("chainsaw.ItemIconGuiBehavior", function(b, st)
 end, function(b, st)
     if st.t then st.t:call("set_Position", Vector3f.new(st.x, st.y, st.z)) st.t = nil end
 end)
-around("chainsaw.StealthKillIconGuiBehavior", function(b, st)
-    st.was = b.b:read_qword(twin.CAMERA_OBJECT)
-    if st.was ~= 0 then b.b:write_qword(twin.CAMERA_OBJECT, addr(cam.go)) end
-end, function(b, st)
-    if st.was ~= 0 then b.b:write_qword(twin.CAMERA_OBJECT, st.was) end
+-- What can be done to an enemy, over it. These two stand in the world and turn to the camera they know. The one of the kicks
+-- also counts its own time and asks its manager to close it, so it has to happen with the second table in place; the one
+-- with the knife is hidden when camera 1 does not have the enemy in view, which for player 2 is a question for camera 2.
+for type, at in pairs({ ["chainsaw.StealthKillIconGuiBehavior"] = twin.KNIFE, ["chainsaw.EnemyFatalIconGuiBehavior"] = twin.KICKS }) do
+    sdk.hook(sdk.find_type_definition(type):get_method("lateUpdate"), function(args)
+        local st, a = thread.get_hook_storage(), sdk.to_int64(args[2])
+        st.b = twin.state == "on" and cam.on and twin.bodies[a] or nil
+        if not st.b then return end
+        if at == twin.KICKS and twin.doing ~= a then
+            twin.later(st.b.b, "lateUpdate()")
+            st.b = nil
+            return sdk.PreHookResult.SKIP_ORIGINAL
+        end
+        st.was = st.b.b:read_qword(at)
+        if st.was ~= 0 then st.b.b:write_qword(at, addr(cam.go)) end
+        twin.asks_from, twin.asks_for = sdk.to_int64(args[1]), a
+    end, function(ret)
+        local st = thread.get_hook_storage()
+        if st.b then
+            if st.was ~= 0 then st.b.b:write_qword(at, st.was) end
+            st.b, twin.asks_from, twin.asks_for = nil, nil, nil
+        end
+        return ret
+    end)
+end
+sdk.hook(sdk.find_type_definition("chainsaw.MainCameraController"):get_method("isInside(via.vec3)"), function(args)
+    local st = thread.get_hook_storage()
+    st.p = nil
+    if not twin.asks_for or twin.asks_from ~= sdk.to_int64(args[1]) then return end
+    local v = sdk.to_valuetype(args[3], "via.vec3")
+    st.p = v and { x = v:read_float(0), y = v:read_float(4), z = v:read_float(8) }
+end, function(ret)
+    local p = thread.get_hook_storage().p
+    if not p then return ret end
+    local x, y = project(p, true)
+    return sdk.to_ptr(x and x > 960 and x < 1920 and y > 0 and y < 1080 and 1 or 0)
 end)
 around("chainsaw.ItemNoticeGuiBehavior", function(b, st)            -- its size and strength go with the distance to the camera
     local p, a, c = b.b:call("get_GameObject"):call("get_Transform"):call("get_Position"), cam.mgo:call("get_Transform"):call("get_Position"), cam.tr:call("get_Position")
@@ -6434,7 +6508,19 @@ function model.watch()
     if not ok or e == true or look.k > 300 then look.done = true safe() end
 end
 function model.busy() return not model.off and not look.done end
+local function destroy(x)
+    x.gone = true
+    pcall(function() if x.go:call("get_Valid") == true then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, x.go) end end)
+end
 ---- the models of what player 2 carries: the game makes them when it is asked to
+model.lost = {}                                 -- known, but their files do not come: "ask" the game for it, or "asked" already
+local function fresh(id)                        -- it was one of those: its pieces are made again, with what the game has loaded
+    if model.lost[id] ~= "ask" then return end
+    model.lost[id] = "asked"
+    for k, t in pairs(model.rig and model.rig.things or {}) do
+        if t.id == id then for _, x in ipairs(t.list) do destroy(x) end model.rig.things[k] = nil end
+    end
+end
 function model.learn()
     if C.n % 8 ~= 0 or not data.case then return end
     local m = single("chainsaw.AttacheCaseManager")
@@ -6445,10 +6531,12 @@ function model.learn()
         if c and c:call("get_IsSetupCompleted") == true then
             if not thing(w.id, c) then model.none[w.id] = true say("item " .. w.id .. " has an empty model") end
             model.wait, model.dirty, model.learned = nil, true, (model.learned or 0) + 1
+            fresh(w.id)
             safe()
         elseif C.n - w.at > 600 then
             say("item " .. w.id .. " got no model")
             model.none[w.id], model.wait = true, nil
+            fresh(w.id)
             safe()
         end
         return
@@ -6457,7 +6545,7 @@ function model.learn()
     local items, case = held_by(C.p2)
     for _, item in ipairs(items) do
         local id = item:call("get_ItemId")
-        if not data.items[tostring(id)] and not model.none[id] then
+        if (not data.items[tostring(id)] or model.lost[id] == "ask") and not model.none[id] then
             local g = guid(item)
             local c = m:call("getItemModelController(System.Guid)", g)
             if not c then
@@ -6524,6 +6612,28 @@ local function piece(p, parent)                 -- a model
     place(t, p.p, p.q, p.s)
     return { go = go, t = t, m = m, p = p, at = C.n }
 end
+-- The engine looks only once at whether the files of a model are there: when it is given them. Those that the game is not
+-- using take some frames to come, and a model that was given them before that stays empty for good. So it is made again
+-- until they are there; if they do not come, the game is asked for that model, and it brings them.
+local EVERY, LONG = 4, 240                      -- frames from one try to the next, at first; and those after which it is not worth waiting
+local function there(x) return x.m:call("get_MeshReady") == true and (not x.p.mat or x.told or x.m:call("get_MaterialReady") == true) end
+local function again(x, parent, id)             -- true if it is a new one, to be put in its place
+    if x.set or x.gone or C.n - x.at < EVERY * (1 + (x.tries or 0) // 8) or there(x) then return false end
+    local tries, since = (x.tries or 0) + 1, x.since or x.at
+    if C.n - since > LONG and not x.told then
+        x.told, model.missed = true, (model.missed or 0) + 1
+        say(string.format("the files of %s do not come: %s", x.p.name, tostring(x.p.mesh)))
+        if id and not model.lost[id] then model.lost[id] = "ask" end
+    end
+    local told = x.told
+    destroy(x)
+    for k, v in pairs(piece(x.p, parent)) do x[k] = v end
+    x.gone, x.tries, x.since, x.told = nil, tries, since, told
+    return true
+end
+local function pending(r)                       -- is there a thing whose files are still on their way?
+    for _, t in pairs(r.things) do for _, x in ipairs(t.list) do if not x.set and not x.told then return true end end end
+end
 local SHRINK = { Radius = true, ReferenceEffectiveRange = true, AttenuationStartDistance = true, Length = true, Width = true, Height = true }
 local function lamp(p, parent, s)               -- a light, for a case that is this many times smaller
     local go = object("re4coop_" .. p.name, parent)
@@ -6561,7 +6671,8 @@ local function lid(x, list)                     -- nobody has seen it open yet: 
 end
 local function settle(x)                        -- once its model is loaded: which parts it shows and how its joints are
     if x.set or x.gone then return true end
-    if x.m:call("get_MeshReady") ~= true then return false end
+    if not there(x) then return false end
+    if x.since then model.slow, model.slowest = (model.slow or 0) + 1, max(model.slowest or 0, C.n - x.since) end
     local p = x.p
     local n = tonumber(x.m:call("getPartsEnableCount")) or 0
     for i, on in ipairs(p.parts) do if i <= n then x.m:call("setPartsEnable(System.UInt64, System.Boolean)", i - 1, on) end end
@@ -6603,10 +6714,6 @@ local function pose(x, open)                    -- the joints, from how the mode
         a.j:call("set_LocalRotation", quat(a.q))
         a.j:call("set_LocalScale", vec3(add(w.s0, add(w.s, w.s0, -1), open)))
     end
-end
-local function destroy(x)
-    x.gone = true
-    pcall(function() if x.go:call("get_Valid") == true then sdk.find_type_definition("via.GameObject"):get_method("destroy"):call(nil, x.go) end end)
 end
 local function sharp(on)                         -- so close to the camera everything is out of focus: nothing of this half is blurred meanwhile
     if on == (model.clear ~= nil) then return end
@@ -7047,6 +7154,12 @@ function model.has(key)                         -- is the model of this thing in
     local t = model.rig and model.rig.things[key]
     return t ~= nil and #t.list > 0 and t.list[1].set == true
 end
+local awaited = {}
+function model.coming(key)                      -- or on its way? Nothing else has to be seen in its place for that long
+    if model.has(key) then awaited[key] = nil return true end
+    awaited[key] = awaited[key] or C.n
+    return C.n - awaited[key] < 90
+end
 local function build(bag)
     if not risky("build") then return end
     local n = data.case
@@ -7151,6 +7264,7 @@ function model.step(bag)                        -- every frame, before the camer
                     for _, p in ipairs(rec) do t.list[#t.list + 1] = piece(p, r.root.t) end
                 end
                 if t then
+                    for _, x in ipairs(t.list) do if again(x, r.root.t, e.id) then t.key = nil end end
                     local m = bag.move
                     if bag.look and bag.look.key == e.key then lay(t, close(bag.look))
                     elseif m and m.key == e.key then lay(t, stand(e, bag.r, bag.c, m.w, m.h, m.turned, true)) else lay(t, stand(e, e.r, e.c, e.w, e.h, e.turned)) end
@@ -7160,7 +7274,7 @@ function model.step(bag)                        -- every frame, before the camer
         for k, t in pairs(r.things) do if not seen[k] and built then for _, x in ipairs(t.list) do destroy(x) end r.things[k] = nil end end
         local whole = built
         local open = max(0, min(1, (C.n - (r.on or C.n) - 3) / 14))              -- it opens as it comes up
-        for _, x in ipairs(r.pieces) do if settle(x) then pose(x, x.p.lid and open * open * (3 - 2 * open) or 1) else whole = false end end
+        for _, x in ipairs(r.pieces) do again(x, r.root.t) if settle(x) then pose(x, x.p.lid and open * open * (3 - 2 * open) or 1) else whole = false end end
         for _, t in pairs(r.things) do for _, x in ipairs(t.list) do if settle(x) then pose(x, 1) end end end
         for _, e in ipairs(whole and bag.list or {}) do if data.items[tostring(e.id)] and not r.things[e.key] then whole = false end end
         local set = not built or faces.step(bag, r)
@@ -7180,7 +7294,7 @@ function model.step(bag)                        -- every frame, before the camer
             if model.waits <= 5 then say(string.format("put together out of sight in %d frames", C.n - r.at)) end
         elseif model.state == "ready" and not bag.on then
             local sure = model.fine and 10 or 60
-            if whole and (not faces.usable() or set and (faces.proven or r.faces and r.faces.on and C.n - r.faces.on > sure)) and C.n - r.ready > sure then
+            if whole and not pending(r) and (not faces.usable() or set and (faces.proven or r.faces and r.faces.on and C.n - r.faces.on > sure)) and C.n - r.ready > sure then
                 r.done = true
                 safe()
             end
@@ -7212,7 +7326,8 @@ function model.report()
     local n, k = 0, 0
     for _ in pairs(data.items) do n = n + 1 end
     for _ in pairs(model.none or {}) do k = k + 1 end
-    log.info(string.format("models of the case: %s, copied %s, %d things known, %d without model, asked %d, shown %d times, failed %d", model.off and "left out" or model.state, data.case and #data.case.pieces .. " pieces" or "not yet", n, k, model.asked or 0, model.shows or 0, model.fails or 0))
+    log.info(string.format("models of the case: %s, copied %s, %d things known, %d without model, asked %d, shown %d times, failed %d%s", model.off and "left out" or model.state, data.case and #data.case.pieces .. " pieces" or "not yet", n, k, model.asked or 0, model.shows or 0, model.fails or 0,
+        model.slow and string.format("; %d waited for their files, up to %d frames; %d did not get them", model.slow, model.slowest, model.missed or 0) or model.missed and "; " .. model.missed .. " did not get their files" or ""))
     log.info("interfaces of the case: " .. faces.report())
 end
 end)()
@@ -7440,10 +7555,8 @@ local function use(e)
     local hp = C.two.hp
     local full, now = hp:call("get_DefaultHitPoint"), hp:call("get_CurrentHitPoint")
     local g, more = loot.worth(e.item, full)
-    if more then                                -- both have the same limit, and the game saves the one of player 1
-        C.p1:call("get_HeadUpdater"):call("addMaxHitPoint(System.Int32)", more)
-        local top = C.p1:call("get_HitPoint"):call("get_DefaultHitPoint")
-        if top > full then full = top hp:call("set_DefaultHitPoint", full) end
+    if more then
+        full = loot.raise(more)
         say(string.format("item %d raises the limit of both by %d: %d", e.id, more, full))
     elseif now >= full then sound("no") return hint(C.tr("Health is full", "La vida ya está completa")) end
     loot.eat(e.id, min(full - now, g), guid(e.q1, e.q2))
@@ -8570,7 +8683,7 @@ function bag.draw()
     local function tile(e, r, c, w, h, on, dim)
         local x, y = gx + c * s, gy + r * s
         local lx, ly, rx, ry, tx, ty = x, y + h * s, x + w * s, y + h * s, x + w * s, y
-        local flat = not real or not C.model.has(e.key)
+        local flat = not real or not near and not C.model.coming(e.key)       -- its picture, only if there is no model; and never over what is being examined
         if real then lx, ly, rx, ry, tx, ty = frame(r, c, h, w, on and not faces and 0x28FFFFFF or nil, on and not faces and WHITE or nil)
         else
             draw.filled_rect(x + 1, y + 1, w * s - 1, h * s - 1, on and 0xE0646668 or 0xD8141516)
