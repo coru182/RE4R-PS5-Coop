@@ -53,10 +53,13 @@ local function told(m, b) return hooks["chainsaw.GuiBehaviorBase." .. m][1]({ 7,
 local function opens(b) if b.m[0x8C] ~= 6 then return end b.m[0x8C] = 0 if not told("<onInstantiated>b__204_0", b) then count(b.k, 1) end end
 local function closes(b) if b.m[0x8C] == 6 then return end b.m[0x8C] = 6 if not told("<onInstantiated>b__204_1", b) then count(b.k, -1) end end
 local function destroyed(b) told("onDestroy", b) if b.m[0x8C] ~= 6 then count(b.k, -1) end end
-local PANELS = { [93] = "chainsaw.VitalGuiBehavior", [77] = "chainsaw.RemainingBulletGuiBehavior", [103] = "chainsaw.KnifeHudGuiBehavior", [98] = "chainsaw.WeaponShortcut2GuiBehavior", [80] = "chainsaw.ReticleGuiBehavior" }
+local PANELS = { [93] = "chainsaw.VitalGuiBehavior", [77] = "chainsaw.RemainingBulletGuiBehavior", [103] = "chainsaw.KnifeHudGuiBehavior", [98] = "chainsaw.WeaponShortcut2GuiBehavior", [80] = "chainsaw.ReticleGuiBehavior",
+    [35] = "chainsaw.DangerEffectGuiBehavior", [36] = "chainsaw.DangerContinuousGuiBehavior", [37] = "chainsaw.DamageHudGuiBehavior" }
+local layer, effects = obj("chainsaw.posteffect.DamageLayer"), obj("chainsaw.posteffect.PostEffectController")      -- a flash of the picture of camera 1
+layer.m[0x94], effects.m[0xB8] = 4, layer.a
 local function controller(k)
     local gui = obj("via.gui.GUI", { get_Ready = true, get_Valid = true, get_RenderOutputID = function(o) return o.out or 1 end, set_RenderOutputID = function(o, v) o.out = v end, get_View = false })
-    local b = obj(PANELS[k] or "chainsaw.OtherGuiBehavior") b.k, b.m[0x8C] = k, 6
+    local b = obj(PANELS[k] or "chainsaw.OtherGuiBehavior") b.k, b.m[0x8C], b.m[0x220] = k, 6, effects.a
     local go = obj("via.GameObject", { get_Components = { get_elements = function() return { gui, b } end }, get_DrawSelf = true })
     go.parts = { ["via.gui.GUI"] = gui }
     local ref = obj("ref", { get_Target = go }) local e = obj("entry") e.f["<PoolObjectRef>k__BackingField"] = ref
@@ -67,30 +70,43 @@ local function controller(k)
     return c
 end
 local table1 = obj("table") table1.of = {} manager.m[0x70] = table1.a
-for _, k in ipairs { 93, 77, 103, 98, 80, 44, 21, 87, 100, 101 } do table1.of[k] = controller(k) end
+for _, k in ipairs { 93, 77, 103, 98, 80, 44, 21, 87, 100, 101, 35, 36, 37 } do table1.of[k] = controller(k) end
 table1.does = { get_Count = 10, ContainsKey = function(t, k) return t.of[k] ~= nil end, get_Item = function(t, k) return t.of[k] end, set_Item = function(t, k, c) t.of[k] = c end,
     [".ctor"] = function(t, from) t.of = {} for k, c in pairs(from.of) do t.of[k] = c end end }
 local function panel(k) return mem[manager.m[0x70]].of[k].b end          -- where the game opens a panel: in the table that is in place
 local function gun(case) return case == case2.a and "two" or "one" end
+local function draws(b, who) opens(b) b.shows = who if b.k == 35 then run("chainsaw.DangerEffectGuiBehavior.draw", { 1, b.a }, function() layer.m[0x94] = 3 return 1 end) end end
+local function health_works()                   -- they show the blood around the screen: with low health, when hit, and while held
+    local t = { danger = obj("chainsaw.gui.DangerGuiWork", { onChangeHitPoint = function(w) draws(panel(35), w.of.name) end, onChangeHitPointVital = function(w, v) if v == 2 then draws(panel(35), w.of.name) end end }),
+        damage = obj("chainsaw.gui.DamageHudWork", { onChangeHitPoint = function(w) draws(panel(37), w.of.name) end }),
+        vital = obj("chainsaw.gui.VitalGuiWork", { onChangeHitPointVital = function(w, v) if v == 4 then draws(panel(93), w.of.name) end end }) }
+    function t.watch(p) for _, k in ipairs { "danger", "damage", "vital" } do t[k].of, t[k].m[0x18] = p, p.a end end
+    function t.late(p)                          -- once per frame
+        for k, on in pairs({ [35] = p.vital == 2, [36] = p.held and p.vital ~= 2 }) do if on then if panel(k).m[0x8C] == 6 then draws(panel(k), p.name) end elseif panel(k).shows == p.name then closes(panel(k)) end end
+    end
+    return t
+end
 local function observer(who)                    -- what watches a player: its ammunition shows while there is a reticle, or for a while after a shot
     local work, knife, items, list = obj("chainsaw.gui.RemainingBulletGuiWork"), obj("chainsaw.gui.KnifeHudGuiWork"), obj("array"), obj("list")
     work.case_at, knife.case_at = 0x58, 0x48
     items.m[0x20], items.m[0x28], list.m[0x10], list.m[0x18] = work.a, knife.a, items.a, 2
-    local o = obj("chainsaw.gui.HudGuiObserver", { [".ctor"] = function() end, onSetup = function(s, p) s.of = p end, onStart = function() end, onClear = function(s) s.cleared = true end, onDestroy = function(s) s.dead = true end,
+    local blood = health_works() if who then blood.watch(who) end
+    local o = obj("chainsaw.gui.HudGuiObserver", { [".ctor"] = function() end, onSetup = function(s, p) s.of = p blood.watch(p) end, onStart = function() end, onClear = function(s) s.cleared = true end, onDestroy = function(s) s.dead = true end,
         onLateUpdate = function(s)
             assert(not s.dead)
             if not s.started then s.started = true work.m[0x58], knife.m[0x48] = find(s.t or thread), find(s.t or thread) end
             local b = panel(77)
             if count(80) > 0 then opens(b) b.shows = gun(work.m[0x58]) else closes(b) end
+            blood.late(s.of or who)
         end })
-    o.m[0x38], o.work, o.knife = list.a, work, knife
+    o.m[0x38], o.work, o.knife, o.blood = list.a, work, knife, blood
     return o
 end
 ---- the mod
 local made = {}
 local case, head = case2, obj("head", { get_InventoryController = function() return case end })
 local STATE = 0x270
-local p2 = obj("player 2", { get_HeadUpdater = head, get_ID = false })
+local p2, p1 = obj("player 2", { get_HeadUpdater = head, get_ID = false }), obj("player 1") p1.name, p2.name = "one", "two"
 local cam = { on = true }
 local C = { n = 1000, set = {}, two = {}, bag = {}, p2 = p2, armed = true, play = true, body = 0x55, head = head.a }
 local env = setmetatable({ C = C, cam = cam, min = math.min, max = math.max, abs = math.abs, sqrt = math.sqrt, PLAIN = {}, STORE = { get_method = function(_, m) return "chainsaw.InventoryManager." .. m end },
@@ -113,7 +129,7 @@ local twin = C.twin
 env.twin, env.pane, env.PHASE, env.say = twin, {}, 0x8C, function() end
 assert(load(part("pane.own, pane.kept_out = {}, 0", "local function count(k)"), "count", "t", env))()
 twin.main = true
-local eyes1 = observer() eyes1.t = 5            -- player 1 is watched from another thread
+local eyes1 = observer(p1) eyes1.t = 5          -- player 1 is watched from another thread
 local function wants(k, on) if on then opens(k) else closes(k) end end
 local aims1, aims2 = false, false
 local function frames(n) for _ = 1, n do
@@ -135,6 +151,26 @@ check(count(80) == 0 and count(77) == 0, "the count of the game has only what is
 aims1 = true frames(3) check(one.shows == "one" and two.shows == "two" and count(80) == 1 and count(77) == 1, "both at once, each with its own")
 aims2 = false frames(3) check(one.m[0x8C] == 0 and two.m[0x8C] == 6 and count(80) == 1, "one of them stops")
 aims1 = false frames(3) check(count(80) == 0 and count(77) == 0 and twin.open[80] == 0 and twin.open[77] == 0, "and nothing is left counted")
+---- the blood around the screen
+local function red(k, who)                      -- whose half has it, and with what is of that player
+    local o, m = table1.of[k].b, twin.list[k] and twin.list[k].c.b
+    local a, b = o.m[0x8C] ~= 6, m ~= nil and m.m[0x8C] ~= 6
+    return who == (a and (b and "both" or "one") or b and "two" or "none") and (not a or o.shows == "one") and (not b or m.shows == "two")
+end
+check(red(35, "none") and red(36, "none") and red(37, "none"), "both are well: no blood")
+p2.vital = 2 frames(3) check(red(35, "two") and layer.m[0x94] == 4, "player 2 has little health: the blood is on its half, and the picture of player 1 does not flash")
+p1.vital = 2 frames(3) check(red(35, "both") and layer.m[0x94] == 3, "both: each half has its own, and the picture of player 1 flashes for player 1") layer.m[0x94] = 4
+p2.vital = nil frames(3) check(red(35, "one"), "player 2 is cured: only the one of player 1 is left") p1.vital = nil frames(3) check(red(35, "none") and count(35) == 0, "and none, nor anything counted")
+p2.held = true frames(3) check(red(36, "two"), "held by an enemy: on its half too") p2.held = nil frames(3)
+local function told_of(o, k, m, x) run("chainsaw.gui." .. o.blood[k].type:match("%w+$") .. "." .. m, { 8, o.blood[k].a, x }, function() o.blood[k]:call(m, x) return 1 end) end      -- by the game, from the thread of the one that hits
+local mine = twin.eyes[1]
+told_of(mine, "damage", "onChangeHitPoint()") check(red(37, "none"), "a hit to player 2 is noted") frames(1) check(red(37, "two"), "and shown on its half")
+told_of(eyes1, "damage", "onChangeHitPoint()") check(red(37, "both"), "a hit to player 1 shows at once, on the other half") closes(table1.of[37].b) closes(twin.list[37].c.b)
+told_of(mine, "danger", "onChangeHitPointVital(chainsaw.character.Vital)", 2) check(red(35, "none"), "its health gets low in the middle of a frame") p2.vital = 2 frames(1) check(red(35, "two"), "its half gets red") p2.vital = nil frames(2)
+told_of(mine, "danger", "onChangeHitPoint()") told_of(mine, "vital", "onChangeHitPointVital(chainsaw.character.Vital)", 4) check(red(35, "none") and red(93, "none"), "also the other two")
+frames(1) check(table1.of[35].b.m[0x8C] == 6 and red(93, "two"), "never on the half of player 1") closes(twin.list[93].c.b) closes(twin.list[35].c.b)
+twin.list[37].ready = false told_of(mine, "damage", "onChangeHitPoint()") frames(2) check(red(37, "none"), "without a panel of its own there is none") twin.list[37].ready = true
+check(count(35) == 0 and count(36) == 0 and count(37) == 0 and #errors == 0, "nothing of player 2 is counted as of the game: " .. tostring(errors[1]))
 ---- a display that got the case of somebody else
 eye.work.m[0x58] = case1.a frames(40)
 check(eye.dead and eye.cleared and twin.eyes[1] ~= eye and twin.eyes[1].work.m[0x58] == case2.a, "one with the wrong case is made again")

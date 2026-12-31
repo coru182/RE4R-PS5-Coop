@@ -9,7 +9,7 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 8      -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 9      -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other.
 C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, friendly = false, auto = false }, {}
@@ -138,16 +138,12 @@ end
 ---------------------------------------------------------------- creating player 2, as the game does with its own
 local S = { stage = "idle", t = 0, tries = 0 }
 local function go_to(stage) S.stage, S.t = stage, os.clock() end
-local function side_of_p1()
-    local p, q = C.p1:call("get_Position"), C.p1:call("get_Rotation")
-    local x = q * Vector3f.new(1, 0, 0)
-    return Vector3f.new(p.x + x.x * 0.9, p.y + 0.05, p.z + x.z * 0.9), q
-end
-local function bring()
-    local p, q = side_of_p1()
-    C.p2:call("setTransform(via.vec3, via.Quaternion)", p, q)
+local function bring()                          -- player 2 next to player 1, where there is floor and nothing in between
+    local p = C.spot.find()
+    C.p2:call("setTransform(via.vec3, via.Quaternion)", p, C.p1:call("get_Rotation"))
     C.p2:call("set_CurrentStageID", C.p1:call("get_CurrentStageID"))
     C.two.place = nil
+    C.spot.placed(p)
 end
 -- Who player 2 looks like. It is always the character of player 1, with its moves, weapons and case, but the meshes
 -- come from the costume of another one: the campaign has those of its companions at hand. It is chosen in the menu of
@@ -231,17 +227,32 @@ function cast.busy()                           -- while it changes, player 1 is 
     for _, me in ipairs({ C.one, C.two }) do if me.down or me.held or me.by_n and C.n - me.by_n < 480 then return true end end
     return false
 end
-function cast.pick(name)                         -- from the menu; it changes once the menu is closed
+function cast.refs(what, c) if c then manager():call("get_CostumeManager"):call(what .. "(chainsaw.CharacterKindID, System.UInt32)", c.kind, c.costume) end end
+function cast.ahead(name)                        -- it starts loading while it is being chosen, so that it is there when it is needed
+    local c
+    for _, k in ipairs(cast.list) do if k.name == name then c = k end end
+    if c == cast.early then return end
+    cast.refs("addRef", c)
+    cast.refs("release", cast.early)
+    cast.early = c
+end
+function cast.pick(name)                         -- from the menu; it changes as soon as it stays on one for a moment
     cast.name = name
-    cast.changed = true
+    cast.changed = C.n
+    if C.p2 and not cast.slow then try("look", cast.ahead, name) end
 end
 function cast.settle()
     if not cast.changed then return end
+    local at = cast.changed
     cast.changed = nil
     if not C.p2 then return C.keep() end        -- for when it joins
-    if cast.shown == cast.name then return end
+    if cast.shown == cast.name then             -- back to the one it has
+        C.recast = nil
+        if not cast.since then try("look", cast.ahead, nil) end
+        return
+    end
     if cast.busy() then                         -- as soon as it can be
-        cast.changed = true
+        cast.changed = at
         if not cast.waits then cast.waits = true log.info("the look of player 2 waits until nobody is in trouble") end
         return
     end
@@ -255,18 +266,57 @@ function cast.choose()                          -- when player 2 is asked for; t
     if not cast.name then return end
     cast.look()
     for _, c in ipairs(cast.list) do if c.name == cast.name then cast.now = c end end
-    if cast.now then manager():call("get_CostumeManager"):call("addRef(chainsaw.CharacterKindID, System.UInt32)", cast.now.kind, cast.now.costume) end
+    cast.refs("addRef", cast.now)
 end
 function cast.done()
     local c = cast.now
     cast.now = nil
-    if c then manager():call("get_CostumeManager"):call("release(chainsaw.CharacterKindID, System.UInt32)", c.kind, c.costume) end
+    cast.refs("release", c)
+    cast.refs("release", cast.early)
+    cast.early = nil
+end
+-- The game can change the clothes of somebody who is there, as in its menu of costumes, and that takes a moment: player 2
+-- does not have to leave and come back, which took more than five seconds. It throws away what it wears, loads what it is
+-- told and puts it on. If the game closes in the middle of one, the next time it leaves and comes back; twice, and it stays so.
+cast.FILE, cast.VERSION, cast.PRESET = "re4coop_look.json", 1, 0x178        -- CharacterContext.CostumePresetID
+do
+    local k = json.load_file(cast.FILE)
+    if k and k.version == cast.VERSION then
+        cast.shut = (k.shut or 0) + (k.trying and 1 or 0)
+        cast.slow = k.trying or cast.shut >= 2 or nil
+        if k.trying then
+            log.info("@Changing character is slower this time: the game closed in the middle of the last change.")
+            json.dump_file(cast.FILE, { version = cast.VERSION, shut = cast.shut })
+        end
+    end
+end
+function cast.swap(p)                            -- true if it is on its way; what player 2 is, and the costume it was asked for with
+    local worn = C.p1:call("get_CostumePresetID")                -- player 1 may have changed clothes since
+    if cast.slow or not p.costume or not worn or worn == 0 or not C.body then return false end
+    local old, go = cast.now, C.p2:call("get_BodyGameObject")
+    if not go or go:call("get_Valid") ~= true then return false end
+    json.dump_file(cast.FILE, { version = cast.VERSION, shut = cast.shut, trying = true })
+    cast.choose()
+    cast.fit.off() cast.fit.stop()               -- its bones go back to where the game has them
+    C.body = addr(go)
+    C.p2:write_dword(cast.PRESET, 0)             -- all of them have the same number, and the game does nothing if it is the one it has
+    manager():call("requestCostumeChange(chainsaw.CharacterContext, System.UInt32, System.Action`1<chainsaw.CostumeManager.Results>)", C.p2, worn, nil)
+    cast.refs("release", { kind = p.kind, costume = p.costume })      -- the game has asked for it itself now: that one takes the place of the one of when it joined
+    p.costume = worn
+    cast.refs("release", old)
+    cast.since, cast.from, cast.live, cast.risk = os.clock(), C.n, true, C.n
+    return true
+end
+function cast.settled()                          -- two seconds after a change
+    if not cast.risk or C.n - cast.risk < 120 then return end
+    cast.risk, cast.shut = nil, 0
+    json.dump_file(cast.FILE, { version = cast.VERSION })
 end
 function cast.whole(list)                        -- the game counts on a body, a head and hair: for one this costume lacks it gets another of its pieces
     local b, any, none = C.p2:call("get_BodyUpdater"), nil, {}
     for _, k in ipairs({ "Body", "Head", "Hair" }) do
         local m = b:call("get_" .. k .. "Mesh")
-        if m then any = any or m else none[#none + 1] = k end
+        if m and m:call("get_Valid") == true then any = any or m else none[#none + 1] = k end       -- the piece of the last look may be there, already gone
     end
     local e = not any and list and list:get_field("_entries")
     for i = 0, (e and min(20, e:read_dword(0x1C)) or 0) - 1 do any = any or cast.at(e, 0x20 + i * 24 + 16) end
@@ -469,10 +519,12 @@ function cast.watch()                           -- once it is there: did the cos
     if cast.keep and os.clock() > cast.keep then cast.keep = nil C.keep() end      -- remembered once it has worked for a while
     if not cast.since then return end
     local waited = os.clock() - cast.since
-    if C.n < cast.from + 20 then return end
+    if C.n < cast.from + (cast.live and 5 or 20) then return end
     if C.p2:call("get_IsCostumeChanging") ~= true then
         local list = C.p2:call("get_CostumeMeshList")
-        log.info(string.format("player 2 looks like %s after %.1f s, %s meshes", cast.now and cast.now.name or "player 1", waited, tostring(list and list:call("get_Count"))))
+        log.info(string.format("player 2 looks like %s after %.1f s, %s meshes%s", cast.now and cast.now.name or "player 1", waited, tostring(list and list:call("get_Count")), cast.live and ", without leaving" or ""))
+        cast.live = nil
+        try("look", cast.ahead, nil)
         if cast.now then
             try("pieces of the look", cast.whole, list)
             cast.fit.times = 0
@@ -480,7 +532,7 @@ function cast.watch()                           -- once it is there: did the cos
         end
         cast.since, cast.keep = nil, C.kept_look ~= cast.name and os.clock() + 20 or nil
     elseif waited > 25 then
-        cast.since = nil
+        cast.since, cast.live = nil, nil
         if cast.now and not cast.busy() then
             cast.say(cast.now.name .. " could not be loaded here", "Acá no se pudo cargar a " .. cast.now.name)
             cast.name, C.recast = nil, true
@@ -543,6 +595,8 @@ end, nil)
 
 local function remove(why)                      -- undoes request(), in the same order as the game
     log.info("removing player 2: " .. why)
+    S.left = {}                                 -- what has to be gone before the next one
+    for _, m in ipairs({ "get_BodyGameObject", "get_HeadGameObject" }) do pcall(function() S.left[#S.left + 1] = hold(C.p2:call(m)) end) end
     try("case", C.bag.close, why)               -- while it is still there: its case, its interface and its controller
     if C.p2 and C.armed then try("case", C.remember) end
     try("second interface", C.twin.drop, why)
@@ -562,7 +616,17 @@ local function remove(why)                      -- undoes request(), in the same
         try("release look", cast.done)
     end
     S.kind, S.head, S.body, S.told = nil, nil, nil, nil
+    cast.live = nil
     go_to("gone")
+    S.n = C.n
+end
+local function gone()                           -- is there nothing left of the last one? the game takes some frames, and five seconds are always enough
+    local t = os.clock() - S.t
+    if t > 5 then return true end
+    if not S.id or t < 0.5 or C.n - (S.n or C.n) < 30 or manager():call("getContextRef(chainsaw.ContextID)", S.id) then return false end
+    for _, o in ipairs(S.left or {}) do if o:call("get_Valid") == true then return false end end
+    log.info(string.format("nothing is left of the last player 2 after %.1f s", t))
+    return true
 end
 local function describe(c)
     local h = c:call("get_HitPoint")
@@ -584,8 +648,10 @@ local function adopt(c)
     C.yaw, C.dist, C.free, S.asks, cast.since, cast.from = nil, nil, nil, 0, os.clock(), C.n
     C.see_yaw, C.see_pitch, C.kick.now, C.kick.shaking = nil, nil, nil, nil
     log.info("player 2 is here: " .. (C.joins or 0))
+    log.info(string.format("it took %.1f s", os.clock() - S.t))
     C.board.say(nil)
     S.taken = nil
+    if cast.shown ~= cast.name and not cast.changed then C.recast = true end       -- another one was chosen while it was coming
     go_to("ready")
 end
 -- Player 2 joins and leaves when it wants to. Until it joins, the game is the one of always.
@@ -616,14 +682,18 @@ function C.toggle()
 end
 local function spawn_step()
     if not C.wanted then return end
-    if C.recast and S.stage == "ready" then C.recast, S.tries = nil, 0 return remove("another character") end
+    if C.recast and S.stage == "ready" and not cast.since then      -- the last change first
+        C.recast, S.tries = nil, 0
+        if try("quick change", cast.swap, S) == true then return log.info("player 2 changes without leaving") end
+        return remove("another character")
+    end
     if S.stage == "idle" then return request() end
     if S.stage == "failed" then
         C.wanted = false
         return C.board.say({ en = "Player 2 could not join. Go on a little and try again.", es = "El jugador 2 no pudo entrar. Avancen un poco y prueben de nuevo." }, 6)
     end
     if S.stage == "ready" and S.tries > 0 and os.clock() - S.t > 60 then S.tries = 0 end
-    if S.stage == "gone" and os.clock() - S.t > 5 then
+    if S.stage == "gone" and gone() then
         S.tries = S.tries + 1
         if S.tries <= 10 then go_to("idle") else go_to("failed") end
     elseif S.stage == "waiting" then
@@ -636,6 +706,7 @@ local function spawn_step()
         end
     elseif S.stage == "ready" then              -- the game ignores this while the head is still changing mode, so ask again
         try("costume", cast.watch)
+        cast.settled()
         local u = C.p2:call("get_DeviceUser")
         if u ~= C.user2 then C.user2 = u log.info("player 2 reads user " .. tostring(u)) end
         if u ~= SLOT and C.n % 60 == 0 and (S.asks or 0) < 30 then
@@ -2149,40 +2220,41 @@ end)
 -- What stops a camera is decided by a filter the game keeps in a static field, and those are not in the type database:
 -- its place in memory is taken from that of a known function.
 local CLEAR_AT, CAMERA_FILTER = 0x580B50, 0x10F239D8       -- CastRayQuery.clearOptions, CollisionUtil.Filter.TerrainCheckCamera
-local ray = {}
-local function camera_filter(q)
+local ray = { at = CAMERA_FILTER, name = "camera 2" }
+local function filter_at(q, at)
     local base = sdk.to_int64(sdk.find_type_definition("via.physics.CastRayQuery"):get_method("clearOptions"):get_function()) - CLEAR_AT
-    local f = q:read_qword(base + CAMERA_FILTER - q:get_address())
+    local f = q:read_qword(base + at - q:get_address())
     f = f ~= 0 and sdk.to_managed_object(sdk.to_ptr(f))
     return f and f:get_type_definition():get_full_name() == "via.physics.FilterInfo" and f or nil
 end
-local function wall(x, y, z, ex, ey, ez)        -- distance from the head to the first thing the game's own camera stops at
-    if ray.off then return end
-    if not ray.q then
+local function wall(x, y, z, ex, ey, ez, r)     -- how far the first thing on the way is; r: what counts, or else what the game's own camera stops at
+    r = r or ray
+    if r.off then return end
+    if not r.q then
         local q = sdk.create_instance("via.physics.CastRayQuery")
-        if not q then ray.off = true return end
-        local f = camera_filter(q)
-        if not f then ray.off = true log.info("camera 2: no filter for the walls") return end
-        ray.f, ray.q = f:add_ref(), q:add_ref()
-        log.info(string.format("camera 2: walls on layer %s, mask %s", tostring(f:call("get_Layer")), tostring(f:call("get_MaskBits"))))
-        ray.q:call("clearOptions")
-        ray.q:call("enableAllHits")
-        ray.q:call("enableNearSort")
-        ray.q:call("set_FilterInfo", ray.f)
+        if not q then r.off = true return end
+        local f = filter_at(q, r.at)
+        if not f then r.off = true log.info(r.name .. ": no filter for the walls") return end
+        r.f, r.q = f:add_ref(), q:add_ref()
+        log.info(string.format("%s: walls on layer %s, mask %s", r.name, tostring(f:call("get_Layer")), tostring(f:call("get_MaskBits"))))
+        r.q:call("clearOptions")
+        r.q:call("enableAllHits")
+        r.q:call("enableNearSort")
+        r.q:call("set_FilterInfo", r.f)
     end
-    ray.q:call("setRay(via.vec3, via.vec3)", Vector3f.new(x, y, z), Vector3f.new(ex, ey, ez))
-    if not ray.r then
-        local first = sdk.find_type_definition("via.physics.System"):get_method("castRay(via.physics.CastRayQuery)"):call(nil, ray.q)
-        if not first then ray.off = true return end
-        ray.r = first:add_ref()
+    r.q:call("setRay(via.vec3, via.vec3)", Vector3f.new(x, y, z), Vector3f.new(ex, ey, ez))
+    if not r.r then
+        local first = sdk.find_type_definition("via.physics.System"):get_method("castRay(via.physics.CastRayQuery)"):call(nil, r.q)
+        if not first then r.off = true return end
+        r.r = first:add_ref()
     else
-        ray.r:call("clear")
-        ray.cast = ray.cast or sdk.find_type_definition("via.physics.System"):get_method("castRay(via.physics.CastRayQuery, via.physics.CastRayResult)")
-        ray.cast:call(nil, ray.q, ray.r)
+        r.r:call("clear")
+        r.cast = r.cast or sdk.find_type_definition("via.physics.System"):get_method("castRay(via.physics.CastRayQuery, via.physics.CastRayResult)")
+        r.cast:call(nil, r.q, r.r)
     end
     local near
-    for i = 0, min(ray.r:call("get_NumContactPoints") or 0, 16) - 1 do
-        local c = ray.r:call("getContactPoint(System.UInt32)", i)
+    for i = 0, min(r.r:call("get_NumContactPoints") or 0, 16) - 1 do
+        local c = r.r:call("getContactPoint(System.UInt32)", i)
         local p = c and c:get_field("Position")
         if p then
             local dx, dy, dz = p.x - x, p.y - y, p.z - z
@@ -2201,6 +2273,108 @@ local function person(q, x, z, ex, ez)          -- the same for player 1, taken 
     local at = along - sqrt(r * r - off * off)
     return at < l and at / l or nil             -- as a fraction of the way
 end
+---------------------------------------------------------------- a place for player 2
+-- It used to come in always 90 cm to the right of player 1. With a wall there the game pushed it out to either side of it,
+-- and where there was no floor it fell for good. A place is good when there is floor at about the height of player 1, also
+-- around it, and nothing between the two; if there is none, the best one is where player 1 stands. Then it is watched.
+;(function()
+local spot = { n = 0, falls = 0, told = 0, bad = {} }
+C.spot = spot
+local WALLS, FLOOR = { at = 0x10F239C0, name = "places for player 2" }, { at = 0x10F239C8, name = "floor for player 2" }         -- CollisionUtil.Filter.TerrainAll and TerrainDefault
+local WAYS = { { 1, 0, "right" }, { -1, 0, "left" }, { 0.7, -0.7, "right, behind" }, { -0.7, -0.7, "left, behind" }, { 0, -1, "behind" }, { 0.7, 0.7, "right, ahead" }, { -0.7, 0.7, "left, ahead" }, { 0, 1, "ahead" } }
+local FAR, WIDE, UP, DOWN = { 0.9, 0.6 }, 0.35, 0.5, 0.7        -- metres: from player 1, half a body, and how much higher or lower its floor may be
+spot.FALL, spot.DROP = 6, 1.5                   -- metres in a second and a half that nobody goes down on purpose; the same, just after being placed
+local function say(s) spot.told = spot.told + 1 if spot.told <= 60 then log.info(s) end end
+local function floor(x, y, z)                   -- the height of the floor there, if it is one player 2 can stand on
+    local d = wall(x, y + 1, z, x, y - DOWN, z, FLOOR)
+    local h = d and y + 1 - d
+    return h and h <= y + UP and h or nil
+end
+local function good(p, x, z)                    -- a place next to p: the height of its floor, or what is wrong with it
+    for _, b in ipairs(spot.bad) do
+        if C.n - b.n < 3600 and (b.x - x) * (b.x - x) + (b.z - z) * (b.z - z) < 0.25 and abs(b.y - p.y) < 3 then return nil, "it fell there" end
+    end
+    local h = floor(x, p.y, z)
+    if not h then return nil, "no floor" end
+    for i = 0, 3 do
+        local a = i * 1.5708 + 0.7854
+        if not floor(x + sin(a) * 0.25, p.y, z + cos(a) * 0.25) then return nil, "an edge" end
+    end
+    local dx, dy, dz = x - p.x, h - p.y, z - p.z
+    local l = sqrt(dx * dx + dz * dz)
+    local k = (l + WIDE) / l
+    for _, up in ipairs({ 0.45, 1, 1.5 }) do
+        if wall(p.x, p.y + up, p.z, p.x + dx * k, p.y + up + dy * k, p.z + dz * k, WALLS) then return nil, "a wall" end
+    end
+    return h
+end
+local function search(p, q)
+    local x, z = q * Vector3f.new(1, 0, 0), q * Vector3f.new(0, 0, 1)
+    local no = {}
+    for _, far in ipairs(FAR) do
+        for _, w in ipairs(WAYS) do
+            local ex, ez = p.x + (x.x * w[1] + z.x * w[2]) * far, p.z + (x.z * w[1] + z.z * w[2]) * far
+            local h, why = good(p, ex, ez)
+            if h then return Vector3f.new(ex, h + 0.05, ez), string.format("%s, %.1f m, its floor %.2f from the one of player 1", w[3], far, h - p.y), no end
+            no[#no + 1] = w[3] .. ": " .. why
+        end
+    end
+    return nil, nil, no
+end
+function spot.find()
+    local p, q, now = C.p1:call("get_Position"), C.p1:call("get_Rotation"), C.p1:call("get_IsGround")
+    local b = spot.last
+    if now == false and b and (b.x - p.x) * (b.x - p.x) + (b.z - p.z) * (b.z - p.z) < 100 and abs(b.y - p.y) < 6 then p = Vector3f.new(b.x, b.y, b.z) end      -- on a ladder, or in the air
+    local at, how, no
+    if spot.falls < 3 then try("place", function() at, how, no = search(p, q) end) end
+    spot.n = spot.n + 1
+    say(string.format("place %d for player 2: %s%s", spot.n, how or "where player 1 " .. (now == false and "last stood" or "stands"), no and #no > 0 and "; not good: " .. table.concat(no, "; ", 1, min(7, #no)) or ""))
+    return at or Vector3f.new(p.x, p.y + 0.05, p.z)
+end
+function spot.placed(p)
+    spot.x, spot.y, spot.z, spot.at, spot.ys, spot.tell = p.x, p.y, p.z, C.n, {}, C.n + 90
+    local b = C.p2:call("get_BodyUpdater")
+    local g = b and b:call("get_GroundAdsorber")
+    if g then try("fall", g.call, g, "resetVelocity()") end         -- in case it was falling
+end
+function spot.step()                            -- every 5 frames
+    if C.p1:call("get_IsGround") == true then
+        local p = C.p1:call("get_Position")
+        spot.last = { x = p.x, y = p.y, z = p.z }
+    end
+    local ys = spot.ys
+    if not C.p2 or not ys then return end
+    if C.two.down or C.two.held or C.one.held then spot.ys = {} return end
+    local q, y1 = C.p2:call("get_Position"), C.p1:call("get_Position").y
+    ys[#ys + 1] = { q.y, y1 }
+    if #ys > 18 then table.remove(ys, 1) end
+    local top, top1 = q.y, y1
+    for _, y in ipairs(ys) do top, top1 = max(top, y[1]), max(top1, y[2]) end
+    local fresh = C.n - spot.at < 240
+    if C.n - spot.at > 1200 then spot.falls = 0 end
+    if top - q.y > (fresh and spot.falls < 4 and spot.DROP or spot.FALL) and top1 - y1 < 1 and C.p2:call("get_IsGround") ~= true then
+        spot.falls = spot.falls + 1
+        say(string.format("player 2 falls, %s: %.2f m down in %.1f s, at %s", fresh and string.format("%.1f s after being placed", (C.n - spot.at) / 60) or "on its own", top - q.y, #ys / 12, vec(q)))
+        if fresh then spot.bad[#spot.bad % 12 + 1] = { x = spot.x, y = spot.y, z = spot.z, n = C.n } end
+        try("bring", bring)
+    elseif spot.tell and C.n >= spot.tell then
+        spot.tell = nil
+        try("is it seen", function()            -- one that cannot be seen would be noticed only by whoever plays
+            local go, list = C.p2:call("get_BodyGameObject"), C.p2:call("get_CostumeMeshList")
+            local e, n, seen = list and list:get_field("_entries"), 0, 0
+            for i = 0, (e and min(20, e:read_dword(0x1C)) or 0) - 1 do
+                local m = cast.at(e, 0x20 + i * 24 + 16)
+                if m then
+                    n = n + 1
+                    if m:call("get_Enabled") == true and m:call("get_GameObject"):call("get_DrawSelf") == true then seen = seen + 1 end
+                end
+            end
+            say(string.format("player 2 after 1.5 s: at %s, %.2f m from where it was placed, on the floor %s, body drawn %s, %d of %d pieces drawn", vec(q),
+                sqrt((q.x - spot.x) ^ 2 + (q.y - spot.y) ^ 2 + (q.z - spot.z) ^ 2), tostring(C.p2:call("get_IsGround")), tostring(go and go:call("get_DrawSelf")), seen, n))
+        end)
+    end
+end
+end)()
 ---------------------------------------------------------------- the kick of the weapons
 -- With every shot the game asks the camera of whoever fired for two things kept with each weapon: a kick, which turns the
 -- view up and a little to one side along a curve and leaves in the aim whatever the curve does not undo, and a shake.
@@ -4091,14 +4265,14 @@ end
 local twin = { list = {}, bodies = {}, controllers = {}, seen = {}, depth = 0, logged = 0, state = "off" }
 C.twin = twin
 twin.TABLE = 0x70                               -- GuiManager._GuiControllerTableList
-twin.KINDS = { 93, 77, 103, 98, 44, 64, 20, 101, 102, 100, 87, 80, 21 }
+twin.KINDS = { 93, 77, 103, 98, 44, 64, 20, 101, 102, 100, 87, 80, 21, 35, 36, 37 }
 twin.NAMES = { [93] = "health", [77] = "ammunition", [103] = "knife", [98] = "weapon shortcuts", [44] = "icon", [64] = "item preview", [20] = "action guide", [101] = "large warning", [102] = "grapple warning",
-    [100] = "small warning", [87] = "melee", [80] = "reticle", [21] = "log" }
+    [100] = "small warning", [87] = "melee", [80] = "reticle", [21] = "log", [35] = "blood, low health", [36] = "blood, held", [37] = "blood, hit" }
 twin.TYPE, twin.PREFAB, twin.POOL, twin.READY, twin.PHASE = 0x54, 0x78, 0x88, 0x50, 0x8C
 twin.OPEN, twin.PLACE = 0x1E8, 0x20             -- FloatIconGuiBehavior._OpenParam, its WorldPos
 twin.CAMERA_OBJECT = 0x208                      -- StealthKillIconGuiBehavior._CameraGameObject
 twin.NEAR, twin.FAR = 0x20C, 0x208              -- ItemNoticeGuiBehavior._MinDistance, _MaxDistance
-twin.FILE, twin.VERSION = "re4coop_interface.json", 33
+twin.FILE, twin.VERSION = "re4coop_interface.json", 34
 twin.DICT = "System.Collections.Generic.Dictionary`2<chainsaw.GuiType,chainsaw.GuiControllerBehavior>"
 do                                              -- if the game closed by itself while this was being set up, leave it out the next time
     local k = json.load_file(twin.FILE)
@@ -4353,7 +4527,8 @@ local function attend(t)                        -- finds the new panels and keep
         if phase ~= b.phase then
             b.phase = phase
             if t.k == 80 and phase == 5 then twin.gone = (twin.gone or 0) + 1 end
-            if t.k ~= 64 then say(string.format("%s: phase %d, drawn %s", twin.NAMES[t.k], phase, tostring(go:call("get_DrawSelf")))) end
+            t.said = (t.said or 0) + 1
+            if t.k ~= 64 and (not twin.BLOOD[t.k] or t.said <= 8) then say(string.format("%s: phase %d, drawn %s", twin.NAMES[t.k], phase, tostring(go:call("get_DrawSelf")))) end
         end
         if phase == 2 and b.g:call("get_Ready") == true and not twin.seen[t.k] then twin.seen[t.k] = true say(twin.NAMES[t.k] .. " of the game in use for player 2") end
     end)
@@ -4505,6 +4680,36 @@ sdk.hook(sdk.find_type_definition("chainsaw.WeaponShortcut2GuiBehavior"):get_met
     twin.later(sdk.to_managed_object(args[2]), "lateUpdate()")
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
+-- The blood around the screen: when health changes the game tells those who watch that player, from whichever thread did the
+-- damage, and some of them open their panel right there. It has to be the one on the half of the player it belongs to.
+twin.BLOOD, twin.WATCHED = { [35] = true, [36] = true, [37] = true }, 0x18      -- the kinds; HudGuiObserver.WorkBase._PlayerBaseContext
+for _, x in ipairs({ { "DangerGuiWork", 35, "onChangeHitPoint()" }, { "DangerGuiWork", 35, "onChangeHitPointVital(chainsaw.character.Vital)" }, { "DamageHudWork", 37, "onChangeHitPoint()" },
+    { "VitalGuiWork", 93, "onChangeHitPointVital(chainsaw.character.Vital)" } }) do
+    local vital = x[3]:find("Vital", 1, true) ~= nil
+    sdk.hook(sdk.find_type_definition("chainsaw.gui." .. x[1]):get_method(x[3]), function(args)
+        local a = sdk.to_int64(args[2])
+        if twin.state ~= "on" or twin.doing == a or not C.p2 then return end
+        local w = sdk.to_managed_object(args[2])
+        if w:read_qword(twin.WATCHED) ~= addr(C.p2) then return end
+        if not twin.usable(x[2]) then return sdk.PreHookResult.SKIP_ORIGINAL end         -- without a panel of its own, none
+        if vital then twin.later(w, x[3], sdk.to_int64(args[3]) & 0xFFFFFFFF) else twin.later(w, x[3]) end
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end, nil)
+end
+-- The panel of low health also asks for a flash of the picture, which is always the one of camera 1.
+twin.EFFECTS, twin.DAMAGE, twin.NEXT = 0x220, 0xB8, 0x94        -- DangerEffectGuiBehavior.postEffectController, its _DamageLayerRef, DamageLayer._NextCondition
+sdk.hook(sdk.find_type_definition("chainsaw.DangerEffectGuiBehavior"):get_method("draw"), function(args)
+    local s = thread.get_hook_storage()
+    s.layer = nil
+    if not twin.bodies[sdk.to_int64(args[2])] then return end
+    local e = node(sdk.to_managed_object(args[2]), twin.EFFECTS)
+    local l = e and node(e, twin.DAMAGE)
+    if l then s.layer, s.was = l, l:read_dword(twin.NEXT) end
+end, function(ret)
+    local s = thread.get_hook_storage()
+    if s.layer then s.layer:write_dword(twin.NEXT, s.was) s.layer = nil end
+    return ret
+end)
 function twin.overdue()                         -- in case it does not go away
     for _, b in pairs(twin.list[98] and twin.list[98].bodies or {}) do
         local late = b.phase and b.phase <= 2 and b.b:read_dword(twin.STEP) == twin.WAITING
@@ -8002,7 +8207,7 @@ C.board = coop_menu({
             kept("friendly", { en = "Friendly fire", es = "Fuego amigo" }, { en = "The shots and blows of one player also hurt the other one.", es = "Los disparos y golpes de un jugador también lastiman al otro." }, { values = "switch" }) },
         { title = { en = "PLAYER 2", es = "JUGADOR 2" },
             { label = { en = "Look", es = "Aspecto" }, get = function() return cast.name or "" end, set = function(v) cast.pick(v ~= "" and v or nil) end, values = looks,
-                help = { en = "Only characters that are loaded in this part of the game. It changes when this menu closes.", es = "Solo los personajes cargados en esta parte del juego. Cambia al cerrar este menú." },
+                help = { en = "Only characters that are loaded in this part of the game.", es = "Solo los personajes cargados en esta parte del juego." },
                 enabled = function() return #cast.list > 0 or cast.name ~= nil, { en = "No other character is loaded in this part of the game.", es = "En esta parte del juego no hay otro personaje cargado." } end },
             kept("endless", { en = "Infinite ammo", es = "Balas infinitas" }, { en = "Whose weapons are always loaded.", es = "De quién son las armas que están siempre cargadas." },
                 { values = { { 0, { en = "Off", es = "No" } }, { 1, { en = "Player 2", es = "Jugador 2" } }, { 2, { en = "Both", es = "Los dos" } } } }),
@@ -8044,10 +8249,8 @@ function C.board_step()                         -- every frame, before the butto
     end
     if m.open and (not C.play or C.menu or not C.p1) then m.shut() end
     m.step(pads)
-    if not m.open then
-        cast.settle()
-        if C.set.triggers ~= true then C.feel.loosen() end
-    end
+    if not m.open or cast.changed and not cast.slow and C.n - cast.changed > 20 then cast.settle() end          -- with the menu open, once it has stayed on one for a moment
+    if not m.open and C.set.triggers ~= true then C.feel.loosen() end
     if __draw.raise then __draw.raise(m.open ~= nil) end
     -- the first moment of the session in which something can be done
     if not C.hinted and C.play and C.p1 and not C.menu then
@@ -8118,6 +8321,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
     end
     if C.n % 30 == 0 and ready > 0 then try("controllers", pads) end
     if ready >= 16 and C.p1 and (C.play or S.stage == "waiting") and C.n % 5 == 0 then try("spawn", spawn_step) end
+    if ready >= 16 and C.p1 and C.play and C.n % 5 == 1 then try("place", C.spot.step) end
     if C.n % ((C.reports or 0) < 12 and C.p2 and 60 or C.arsenal and 300 or 1800) == 0 and ready >= 16 and C.p1 and (C.reports or 0) < 60 then C.reports = (C.reports or 0) + 1 try("report", report) end
     -- one second after the split, so that a problem here is easy to tell apart in the report
     if C.p2 and S.stage == "ready" and not C.armed and not C.armt and (C.arms or 0) < 5 and cam.on and C.user2 == SLOT then C.armt = C.n + 60 end
