@@ -88,6 +88,7 @@ The list behind this table, with the checks that watch over each thing before a 
 | Case of player 2: using herbs, parts of guns, laser sight, discarding | New in 0.1.0-alpha, not yet tested on console |
 | Weapons with the D-pad, each player their own | Works on console |
 | Health, ammunition, D-pad panel and icons of player 2, with its own numbers | Works on console |
+| Quick turn of player 2 (stick back and Circle), with its camera | New in 0.1.0-alpha, not yet tested on console |
 | Picture, name and amount of the item that player 2 has at hand; the light over what enemies leave behind, on its half | New in 0.1.0-alpha, not yet tested on console |
 | Shots of player 2 as loud as the ones of player 1 | Works on console |
 | Vibration for player 2, and none of it on controller 1 | Works on console |

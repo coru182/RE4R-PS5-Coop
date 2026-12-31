@@ -1675,12 +1675,14 @@ local function control()
     C.m = min(1, sqrt(C.x * C.x + C.y * C.y))
     C.aim = b & PAD.L2 ~= 0
     local held = C.board.holds(2)               -- the menu of the co-op is for its buttons too
-    if C.yaw and not C.bag.on and not held then             -- with its case open the stick is for what is being examined, or for nothing
+    local stick = not C.bag.on and not held and (dead(r.x) ~= 0 or dead(r.y) ~= 0)
+    local own = try("turn of camera 2", C.spin.step, dt, stick)         -- a turn that it makes by itself: the stick waits
+    if C.yaw and not C.bag.on and not held and not own then             -- with its case open the stick is for what is being examined, or for nothing
         local k = C.aim and 1.3 * C.set.aim / 100 or 2.6 * C.set.camera / 100
         C.yaw = (C.yaw - dead(r.x) * k * dt) % (2 * pi)
         C.pitch = max(C.low, min(C.high, C.pitch + dead(r.y) * k * (C.set.invert and -0.7 or 0.7) * dt))
     end
-    C.turning = not C.bag.on and not held and (dead(r.x) ~= 0 or dead(r.y) ~= 0)
+    C.turning = stick
     if C.two.down or held then C.x, C.y, C.m, C.aim, C.using, C.press, C.pull, C.cure = 0, 0, 0, false, false, nil, nil, nil return end
     if C.bag.mute then                          -- its case is open: the buttons are for it
         local x, y = C.x, C.y
@@ -3003,6 +3005,140 @@ function framing.report()
     table.sort(out)
     return string.format("lent %d times, left there %d; situations %s; without numbers %d; range %.0f down and %.0f up", framing.lent, framing.left or 0, table.concat(out, ", "), framing.missing or 0, math.deg(C.reach.down), math.deg(C.reach.up))
 end
+end)()
+
+---------------------------------------------------------------- turns that the camera makes by itself
+-- With the quick turn the camera of a player goes round together with the character, and another button puts it behind the
+-- character. The game asks both of the camera of that character, and player 2 has none: on foot it turned around and was
+-- left looking at its own camera, and while running nothing happened at all. Camera 2 makes those turns with the numbers of
+-- the game: from which angle on, towards where and in how long.
+;(function()
+local spin = { n = 0, lines = 0 }
+C.spin = spin
+local WALKS, DOING = 0xF0, 0x270                -- PlayerBaseContext: MoveDirection and State
+local QUICK, DOWN = 23, 59                      -- bits of State: in a quick turn, crouching
+local STANDING, CROUCHED = 24, 25               -- CameraDefine.PlayerCameraState during a quick turn
+local SETTING, TURNS, LIST = 0x398, 0x60, 0x20  -- PlayerBodyUpdater.CameraPositionSetting, the turns of its camera and the list of them
+local WHEN, HOW = 0x10, 0x18                    -- of each one: TriggerSetting and TwirlerSetting
+local START, LATER, FACES, WALKS_TO = 0, 2, 1, 2        -- TriggerType: at once or after a time; BaseDirectionType: where the character faces or where it goes to
+local EASE = { [0] = function(r) return r end, function(r) return r * r end, function(r) return r * (2 - r) end, function(r) return r * r * (3 - 2 * r) end }
+local function around(a) return (a + pi) % (2 * pi) - pi end
+local function say(...)
+    if spin.lines >= 16 then return end
+    spin.lines = spin.lines + 1
+    log.info(string.format(...))
+end
+local function facing()                         -- where the character looks
+    local b = C.p2:call("get_BodyGameObject")
+    local q = b and b:call("get_Transform"):call("get_Rotation")
+    return q and math.atan(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
+end
+local function going()                          -- where the stick sends it
+    local x, z = C.p2:read_float(WALKS), C.p2:read_float(WALKS + 8)
+    return x * x + z * z > 0.01 and math.atan(x, z) or nil
+end
+
+---- turning
+local function start(k, why)                    -- to: gives the angle; time; ease: how it speeds up; wait; loose: the stick ends it; lasts: while the character does that
+    local to = k.to()
+    if not to then return false end
+    k.from, k.by, k.t, k.level = C.yaw, around(to - C.yaw), 0, C.pitch
+    spin.now, spin.n = k, spin.n + 1
+    say("camera 2 turns by itself: %s, %.0f degrees in %.2f s", why, math.deg(k.by), k.time)
+    return true
+end
+local function turn(k, dt)
+    k.t = k.t + dt
+    local t = k.t - (k.wait or 0)
+    if t < 0 then return end
+    local to = k.live and k.to()
+    if to then k.by = k.by + around(to - k.from - k.by) end     -- the goal moves: always round the same side, so that it never jumps
+    local e = k.time > 0 and EASE[k.ease](min(1, t / k.time)) or 1
+    C.yaw = (k.from + k.by * e) % (2 * pi)
+    if k.pitch then C.pitch = max(C.low, min(C.high, k.level + (k.pitch - k.level) * e)) end
+    if t >= k.time then spin.now = nil end
+end
+
+---- on foot
+local function made(o)                          -- one of the turns in the settings of the game
+    local w, h = o and node(o, WHEN), o and node(o, HOW)
+    if not w or not h then return end
+    return { state = w:read_dword(0x10), at = w:read_dword(0x14), wait = w:read_float(0x18), to = h:read_dword(0x10), pitch = h:read_float(0x20), yaw = h:read_float(0x24), time = h:read_float(0x30),
+        turns = h:read_byte(0x34) ~= 0, tilts = h:read_byte(0x35) ~= 0, loose = h:read_byte(0x36) ~= 0, live = h:read_byte(0x38) ~= 0, lasts = h:read_byte(0x39) ~= 0, ease = h:read_dword(0x3C) }
+end
+local function read()                           -- the ones of the character that player 2 is
+    local u = C.p2:call("get_BodyUpdater")
+    local s = u and node(u, SETTING)
+    local d = s and node(s, TURNS)
+    local l = d and node(d, LIST)
+    local a, all, out = l and node(l, 0x10), {}, {}
+    for i = 0, a and min(l:read_dword(0x18), a:read_dword(0x1C), 64) - 1 or -1 do
+        local k = made(node(a, 0x20 + i * 8))
+        if k then
+            all[#all + 1] = k
+            out[#out + 1] = string.format("%d/%d%s to %d%+.0f %.2fs e%d%s", k.state, k.at, k.wait > 0 and string.format(" after %.2f", k.wait) or "", k.to, math.deg(k.yaw), k.time, k.ease,
+                (k.live and " live" or "") .. (k.tilts and string.format(" up %.0f", math.deg(k.pitch)) or "") .. (k.turns and "" or " still"))
+        end
+    end
+    spin.of, spin.all = C.body, all
+    say("turns that the camera of the game makes by itself, %d: %s", #all, table.concat(out, "; "):sub(1, 400))
+end
+local function quick(state)                     -- the quick turn, as the game has it for that camera
+    for _, k in ipairs(spin.all) do
+        if k.state == state and k.turns and (k.at == START or k.at == LATER) and (k.to == FACES or k.to == WALKS_TO) and EASE[k.ease] and k.time >= 0 and k.time < 3 and abs(k.yaw) < 7 then return k end
+    end
+end
+local function watch()                          -- every frame
+    if spin.of ~= C.body then read() end
+    local s = C.p2:read_qword(DOING)
+    local on = s >> QUICK & 1 ~= 0
+    spin.quick = on
+    if not on then spin.done = nil return end
+    if spin.done then return end
+    spin.done = true
+    local k = quick(s >> DOWN & 1 ~= 0 and CROUCHED or STANDING)
+    if k and start({ to = function() local a = k.to == FACES and facing() or k.to == WALKS_TO and going() return a and a + k.yaw end, time = k.time, ease = k.ease, wait = k.at == LATER and k.wait or 0,
+        pitch = k.tilts and abs(k.pitch) < 1 and k.pitch or nil, loose = k.loose, live = k.live, lasts = k.lasts }, "a quick turn") then return end
+    local to = going() or (facing() or C.yaw) + pi          -- the game has nothing for it: to where the stick points, which is behind
+    start({ to = function() return to end, time = 0.45, ease = 3 }, "a quick turn, with our numbers")
+end
+function spin.step(dt, stick)                   -- every frame; true while the right stick has to wait
+    if not C.p2 or not C.yaw or not C.play or not C.head then spin.now, spin.done = nil, nil return false end
+    if C.menu then return spin.now ~= nil end
+    watch()
+    local k = spin.now
+    if not k then return false end
+    if k.loose and stick or k.lasts and not spin.quick then spin.now = nil return false end
+    turn(k, dt)
+    return true
+end
+
+---- running, and the button that puts it behind the character
+local HEAD = 0x20                               -- of any action of a player: its PlayerHeadUpdater
+local function asked(name, least, seconds, to, why)     -- where the angle under which nothing is done and the time are
+    sdk.hook(sdk.find_type_definition("chainsaw.PlayerBehaviorTreeAction_BT_" .. name):get_method("resetCameraMoveTarget"), function(args)
+        local st = thread.get_hook_storage()
+        st.of, st.yes = nil, nil
+        local a = C.head and C.p2 and C.yaw and sdk.to_managed_object(args[2])
+        if not a or a:read_qword(HEAD) ~= C.head then return end
+        st.of = true
+        try("turn of camera 2", function()
+            local yaw = to()
+            if not yaw then return end
+            local far = math.deg(math.acos(max(-1, min(1, cos(yaw - C.yaw) * cos(C.pitch or 0)))))
+            if far > a:read_float(least) then st.yes = start({ to = function() return yaw end, time = max(0, min(3, a:read_float(seconds))), ease = 0 }, why) end
+        end)
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end, function(ret)
+        local st = thread.get_hook_storage()
+        if not st.of then return ret end
+        st.of = nil
+        return sdk.to_ptr(st.yes and 1 or 0)    -- with a yes the character goes on the same way until the stick moves
+    end)
+end
+asked("RequestQuickTurn", 0x38, 0x3C, going, "a quick turn while running")
+asked("ResetCamera", 0x30, 0x34, facing, "to be behind player 2")
+function spin.report() return string.format("camera 2 turned by itself %d times", spin.n) end
 end)()
 
 local function aim_camera()
@@ -8643,7 +8779,7 @@ local function report()
     log.info("camera 2 and the weapons: " .. C.kick.report())
     log.info("camera 2 like the one of the game: " .. C.framing.report())
     log.info(string.format("melee: offered to player 2 %d times, asked %d, behind a wall %d", melee.offers, melee.asks, melee.walls or 0))
-    log.info(string.format("camera 2: %.2f of the way back, stopped %d times; interfaces followed %d, corrected %d times", C.free or 1, C.walls or 0, #hud.order, hud.fixed or 0))
+    log.info(string.format("camera 2: %.2f of the way back, stopped %d times, turned by itself %d times; interfaces followed %d, corrected %d times", C.free or 1, C.walls or 0, C.spin.n, #hud.order, hud.fixed or 0))
     log.info(string.format("P1 %s; P2 %s; list %s, swapped %d; moves %d, looks %d, camera kept %d, early looks %d; commands %d; stick %.2f %.2f, device %s; %s", vec(C.p1:call("get_Position")), C.p2 and describe(C.p2) or S.stage,
         tostring(list and list:call("get_Count")), C.swaps, C.moves, C.looks, C.stolen, C.early or 0, C.fed, C.x, C.y, axis, C.p2 and try("gear", gear) or ""))
 end

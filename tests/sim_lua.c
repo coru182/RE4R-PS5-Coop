@@ -635,6 +635,35 @@ static void laser(void) {                                    /* and the laser of
         static int m; if (m++ < 3) printf("WRONG: THE LASER POINTS ELSEWHERE: from %f, wanted %f, towards %f, wanted %f\n", ray[0][i], beside[i], (ray[1][i] - ray[0][i]) / 40, along[i]); bad++; }
     if (++n == 100) puts("the laser of player 2 ends at what is under its crosshair");
 }
+/* The quick turn of player 2 while it runs, with the code of the game: the stick points at the camera, camera 2 goes round and the character goes on the same way until the stick moves. */
+static float pushed[2];
+static void f_stickof(float *to, void *c, uint64_t cmd, uint32_t what) { (void)c; (void)cmd; (void)what; to[0] = pushed[0]; to[1] = pushed[1]; }
+static uint64_t f_options(void *c, uint64_t o, uint32_t id) { (void)c; (void)o; return id == 0x3A ? 2 : 0; }
+static uint64_t f_common(void) { static uint64_t o; if (!o) { o = obj(T_ARG, 0x400); *(float *)(uintptr_t)(o + 0x3B0) = 30; } return o; }
+static void quick(uint64_t head) {
+    static uint64_t act; static int n; static float way[3], best = -1; uint64_t p2 = shared(T_P2), was = *(uint64_t *)(uintptr_t)(p2 + 0x270);
+    float *walks = (float *)(uintptr_t)(p2 + 0xF0), *asks = (float *)(uintptr_t)(head + 0xE0); uint8_t *keeps = (uint8_t *)(uintptr_t)(head + 0x4EA);
+    void (*move)(void *, uint64_t) = (void *)(g + 0x3ac35c0), (*start)(void *, uint64_t, uint64_t) = (void *)(g + 0x51d1630);
+    if (!act) {
+        w64(A(g) + 0x10f19028, A(types_at) + T_P2 * 0x48ull); w64(A(g) + 0xc70ee48, A(atan2f)); w64(head + 0xC0, obj(T_ARG, 0x40));
+        act = obj(T_QUICK, 0x80); w64(act + 0x20, head); w64(act + 0x30, obj(T_ARG, 0x40)); *(float *)(uintptr_t)(act + 0x38) = 45; *(float *)(uintptr_t)(act + 0x3C) = 0.3f;
+    }
+    n++;
+    if (n < 300 || n > 420) return;
+    float flat = sqrtf(along[0] * along[0] + along[2] * along[2]), now = (way[0] * along[0] + way[2] * along[2]) / flat;
+    for (int i = 0; i < 3; i++) asks[i] = i == 1 ? 0 : -along[i] / flat;       /* what the stick says against camera 2 as it is now */
+    if (n == 300) {
+        pushed[0] = 0; pushed[1] = -1;
+        for (int i = 0; i < 3; i++) walks[i] = way[i] = asks[i];
+        w64(p2 + 0x270, 0x10); start(ctx, act, obj(T_ARG, 0x40)); w64(p2 + 0x270, was);
+        if (*keeps != 1) { puts("WRONG: THE QUICK TURN OF PLAYER 2 DOES NOT KEEP ITS WAY"); bad++; }
+        return;
+    }
+    if (now > best) best = now;
+    if (n == 420) { pushed[1] = 1; move(ctx, head); if (*keeps || walks[0] != asks[0] || walks[2] != asks[2]) { puts("WRONG: PLAYER 2 GOES ON THE SAME WAY FOR EVER"); bad++; } else if (best > .95f) puts("a quick turn of player 2 while it runs: camera 2 goes round to where it runs, and it goes on the same way until the stick moves"); else { printf("WRONG: CAMERA 2 DID NOT GO ROUND: %f\n", best); bad++; } return; }
+    move(ctx, head);
+    if (walks[0] != way[0] || walks[2] != way[2]) { static int m; if (!m++) puts("WRONG: PLAYER 2 CHANGED ITS WAY DURING A QUICK TURN"); bad++; }
+}
 static void aims(uint64_t head) {
     static uint64_t unit, eyes; static int n; uint64_t one = 1ull << 32 | 1, p2 = shared(T_P2);
     if (!unit) {
@@ -656,7 +685,7 @@ static void aims(uint64_t head) {
     for (int i = 0; i < 3; i++) if (__builtin_fabsf(ray[0][i] - beside[i]) > 1e-3f || __builtin_fabsf(ray[1][i] - ray[0][i] - 30 * along[i]) > 1e-2f) {
         static int m; if (m++ < 3) printf("WRONG: THE ARMS LOOK ELSEWHERE: from %f, wanted %f, towards %f, wanted %f\n", ray[0][i], beside[i], (ray[1][i] - ray[0][i]) / 30, along[i]); bad++; }
     if (heads != saw + 1) { puts("WRONG: THE HEAD DID NOT LOOK"); bad++; }
-    laser();
+    laser(); quick(head);
     if (++n == 100) printf("the arms of player 2 measure from %.2f %.2f %.2f towards %.3f %.3f %.3f, as its camera; its head looks there too\n", ray[0][0], ray[0][1], ray[0][2], along[0], along[1], along[2]);
 }
 static void enemies(uint64_t head) {
@@ -746,7 +775,7 @@ static void redirect(uint8_t *mt) {
     int32_t zero = (int32_t)((int64_t)(stub - g) - (int64_t)ENC_BASE); stub += 16;
     for (char *r = getenv("REAL"); r && *r; r = strchr(r, ',') ? strchr(r, ',') + 1 : "") { uint64_t a = strtoull(r, NULL, 16); keep[a] = 1; spare(real, a, 5); }
     keep[UPDATE_AT] = 1;
-    static const uint32_t aim[] = {0x212aa20, 0x212e1e0, 0x27dea00, 0x6aea180, 0x64f37e0, 0x49154d0};       /* the arms of a player, from the camera to the ray; a part of a gun; its laser */
+    static const uint32_t aim[] = {0x212aa20, 0x212e1e0, 0x27dea00, 0x6aea180, 0x64f37e0, 0x49154d0, 0x51d1630, 0x3ac3870, 0x3ac35c0};       /* the arms of a player, from the camera to the ray; a part of a gun; its laser; a quick turn */
     for (unsigned i = 0; i < sizeof aim / sizeof *aim; i++) keep[aim[i]] = 1;
     for (uint32_t i = 0; i < N_METH; i++) {
         int32_t e; memcpy(&e, mt + i * 12ull + 8, 4);
@@ -795,7 +824,7 @@ static void redirect(uint8_t *mt) {
     }
     w64(A(g) + 0xc70f938, A(memcpy));                        /* the game's import, used by the wrappers that return a structure */
     if (the_go) {                                            /* the ones the script hooks and that need more of the game than there is here */
-        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x7e45680, f_output}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}, {0x3aa91b0, f_nothing}, {0x1e1a510, f_shortcuts}, {0x64f53d0, f_fired}, {0x4e9ebc0, f_shakeasked}, {0x3c1b490, f_nothing}, {0x2d19b50, f_nothing}, {0x212b330, f_tip}, {0x27c1600, f_aimray}, {0x61745a0, f_lookat},
+        static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x7e45680, f_output}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}, {0x3aa91b0, f_nothing}, {0x1e1a510, f_shortcuts}, {0x64f53d0, f_fired}, {0x4e9ebc0, f_shakeasked}, {0x3c1b490, f_nothing}, {0x2d19b50, f_nothing}, {0x212b330, f_tip}, {0x27c1600, f_aimray}, {0x61745a0, f_lookat}, {0x29df150, f_stickof}, {0x4679a20, f_options}, {0x50c3620, f_common},
             {0x21b41c0, f_slotof}, {0x493e650, f_gunof}, {0x2afb490, f_weaponof}, {0x4609e40, f_nothing}, {0x4982f90, f_nothing}, {0x3c37250, f_holder}};
         for (unsigned i = 0; i < sizeof own / sizeof *own; i++) {
             uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
