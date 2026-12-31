@@ -201,7 +201,8 @@ local function instance(t)
 end
 ---- what the block takes from the rest of the script
 local watched = 0
-local env = setmetatable({ min = math.min, max = math.max, abs = math.abs, floor = math.floor, IN_HAND = "hand", NEXT_EQUIP = "next", APPLY = 0x28, EQUIP = 0, feel = {},
+local file = {}                                -- what is kept from one session to the next
+local env = setmetatable({ json = { load_file = function(n) return file[n] end, dump_file = function(n, v) file[n] = v end }, min = math.min, max = math.max, abs = math.abs, floor = math.floor, IN_HAND = "hand", NEXT_EQUIP = "next", APPLY = 0x28, EQUIP = 0, feel = {},
     C = { tr = function(en) return en end, slots = function() return { table.unpack(slots) } end, n = 0, armed = true, play = true, two = { hp = hp }, pad = obj { get_Button = 0 },
         twin = { got = function() return true end, with = function(what, f) watched = watched + 1 f() end },
         pane = { list = {}, curtain = function() end, can = function() return true end, up = function() return false end, show = function() return false end },
@@ -498,5 +499,18 @@ press(O_) check(not bag.on, "closes") env.C.n = env.C.n + 1 bag.step() check(not
 hp.v = 1100 bag.open() check(bag.on, "opens again") hp.v = 900 bag.step() check(not bag.on, "a wound closes it")
 env.C.two.down = 5 env.C.n = env.C.n + 99 bag.step() bag.open() check(not bag.on, "not while down")
 check(env.feel.hush == nil and watched > 5 and #heard > 40, "the sounds of the game are asked for, and controller 1 is left alone: " .. #heard)
+---- a part of a gun that is changed is noted just before, in case the game closes; and if it did, in this session they stay as they are
+env.C.two.down, hp.v, broken = nil, hp.full, {}
+local PARTS, was = "re4coop_parts.json", 0
+local function fitted() local n = 0 for _ in pairs(on_part) do n = n + 1 end return n end
+local function change()
+    bag.open() bag.read() assert(bag.on)
+    local g
+    for _, s in ipairs(slots) do if s.it.id == 1 then g = s end end
+    was = fitted() on(g.r, g.c) press(X) for i, o in ipairs(bag.menu) do if o[1] == "Attach Parts" then bag.menu.i = i end end press(X) check(bag.parts, "the parts of the gun") press(X)
+end
+wait(200) check(file[PARTS] and not file[PARTS].trying, "the ones that were changed gave no trouble") change() check(fitted() ~= was and file[PARTS].trying == true, "it is noted, and it changes") wait(200) check(not file[PARTS].trying, "and it is forgotten after a while") press(O_, O_, O_)
+file[PARTS] = { version = 1, trying = true } assert(load(block, "case", "t", env))() bag = env.C.bag check(not file[PARTS].trying, "it closed: only this session goes without them")
+change() check(fitted() == was and bag.hint and bag.hint:find("the game closed") and not file[PARTS].trying, "nothing changes, and it says why: " .. tostring(bag.hint))
 for _, l in ipairs(logs) do if os.getenv("SHOW") then print(l) end end
 print("RESULT: the case works")

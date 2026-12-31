@@ -137,9 +137,10 @@ local C = { n = 0, armed = true, play = true, two = {}, slots = function(b) retu
     p2 = obj { get_HeadUpdater = function() return valid and head(two) or nil end, get_Valid = function() return valid end } }
 local loot = { OWN = OWN, KIND = { call = function(_, _, id) return WHAT[id][1] end }, case = function() local h = C.p2 and C.p2:call("get_HeadUpdater") return h and h:call("get_InventoryController") end }
 loot.name = function(id) return OWN[WHAT[id][1]] end
+local PARTS, changing = "re4coop_parts.json", nil
 local env = setmetatable({ C = C, S = S, loot = loot, cast = {}, min = math.min, max = math.max, abs = math.abs, floor = math.floor, IN_HAND = "hand", NEXT_EQUIP = "next", APPLY = 0x28, EQUIP = 0, feel = {}, cam = {},
     contents = function(c) return c.case.body end, entry = function(b, l, i) return b.case[l][i] end, node = function(o, i) return mem[o:read_qword(i)] end, single = function() end,
-    json = { load_file = function() return file and plain(file) end, dump_file = function(_, v) file = plain(v) end },
+    json = { load_file = function(n) if n == loot.FILE then return file and plain(file) end return n == PARTS and changing or nil end, dump_file = function(n, v) if n == PARTS then changing = v.trying and { version = v.version, trying = true } or nil else file = plain(v) end end },
     log = { info = function(s) logs[#logs + 1] = s if s:find("ERR") then print(s) print(debug.traceback()) os.exit(1) end end },
     try = function(w, f, ...) local ok, e = pcall(f, ...) if ok then return e end print("ERROR " .. w .. ": " .. tostring(e)) os.exit(1) end,
     ValueType = { new = function() return obj() end },

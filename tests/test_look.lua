@@ -75,7 +75,7 @@ end
 ---- the mod
 local one = context("one") one.go.name = "body of player 1"
 local fits = {}
-local C = { n = 1000, set = {}, one = {}, two = {}, p1 = one, wanted = true, kick = {}, board = { say = function(t) if t then logs[#logs + 1] = "says " .. t.en end end }, bag = { close = function() end }, twin = { drop = function() fits[#fits + 1] = "interface away" end },
+local C = { n = 1000, set = {}, hands = {}, one = {}, two = {}, p1 = one, wanted = true, kick = {}, board = { say = function(t) if t then logs[#logs + 1] = "says " .. t.en end end }, bag = { close = function() end }, twin = { drop = function() fits[#fits + 1] = "interface away" end },
     feel = { loosen = function() end }, free_one = function() end, remember = function() end, keep = function() kept = (kept or 0) + 1 end, pad = true, joins = 1, stolen = 0 }
 local S = { stage = "idle", t = 0, tries = 0, id = ID }
 local store, saves = nil, {}

@@ -5,11 +5,11 @@ the checks that watch over it. `make regression` runs all the tests, goes throug
 what the script does in every test with what the last version played on a console did, call by call. A new version is not
 published if a line is lost, or if something is done differently that was not meant to be.
 
-Last version played on a console: build 8, commit 1e6ac88
+Last version played on a console: build 9, commit 94ed589
 
-What was found broken in it, so what is done differently there is meant to be: player 2 always came in at the right of
-player 1, also when there was a wall or no floor there, and fell; the blood of low health of player 2 was drawn on the half
-of player 1; and to change its look player 2 left and came back, which took more than five seconds.
+What was found broken in it, so what is done differently there is meant to be: putting a part on a gun of player 2 closed the
+game; the herbs of player 2 could not be used; and with the controllers of PlayStation VR2 turned on, one of those was taken
+for the second controller, so player 2 could not join or move.
 
 | What | Seen in | Checked by |
 |---|---|---|
@@ -50,6 +50,10 @@ of player 1; and to change its look player 2 left and came back, which took more
 | The camera of player 1 goes on following it when player 2 leaves | build 5 | leave: player 2 does not get it while it is being made; leave: nor when it leaves and its body goes away; leave: a camera that follows nobody goes back to player 1 |
 | The players do not hurt each other unless they choose to | build 5 | leave: the players do not hurt each other; leave: unless they choose to; coop: hit between players left out |
 | Fog and light on the half of player 2 | before 0.1.0 | coop: fog of player 2: ten seconds without trouble; coop: camera 2: color correction, |
+| Player 2 comes in where there is floor, with no wall in between | build 9 | place: a wall at that side:; place: no floor at that side:; place: a bridge with nothing at the sides:; place: stairs:; coop: player 2 is here: 1 |
+| Supplies for both | build 9 | supply: both get things, and are told; supply: with room left to make them; supply: with little room it stops while there is still some; supply: asking again does not give more |
+| The list of recipes, whole | build 9 | panels: the recipes, from the first frame: every line whole, also what shows for how long the button is held; panels: with more recipes than what fits |
+| Making things with player 2, and mixing its herbs | build 9 | case: held: takes the materials and gives the result; case: with what it takes |
 
 ## Not seen on a console yet
 
@@ -57,16 +61,17 @@ These have tests too, but nobody has told how they go in the real game.
 
 | What | Checked by |
 |---|---|
-| Player 2 comes in where there is floor, with no wall in between | place: a wall at that side:; place: no floor at that side:; place: a bridge with nothing at the sides:; place: stairs:; coop: player 2 is here: 1 |
 | If it falls, it is back at once | place: it falls: it is brought back to another place; place: it jumps down four metres on purpose; place: both go down together in a lift |
 | The blood of low health on the half of whoever has it | twin: player 2 has little health: the blood is on its half; twin: a hit to player 2 is noted; twin: a hit to player 1 shows at once, on the other half |
 | Its look changes at once, without leaving | look: with the menu closed it looks like Ada in; look: it changes with the menu open; look: several in a row: the last one stays; look: it cannot change there: it leaves and comes back; coop: player 2 changes without leaving |
-| Supplies for both | supply: both get things, and are told; supply: with room left to make them; supply: with little room it stops while there is still some; supply: asking again does not give more |
 | What player 2 picks up joins the piles it has | supply: what player 2 picks up joins what it had |
-| The list of recipes, whole | panels: the recipes, from the first frame: every line whole, also what shows for how long the button is held; panels: with more recipes than what fits |
 | The list of parts of a gun | panels: the parts too; case: put on, and it is seen there |
-| Making things with player 2 | case: held: takes the materials and gives the result; case: with what it takes |
-| Herbs of player 2 | case: a herb can be used; case: a herb over another |
+| Herbs of player 2 heal it | case: a herb can be used; case: that one, and it heals; herbs: 400 are missing: the smallest one that is enough; herbs: one that also raises the limit; coop: player 2 heals with item 800: +300, health 800 |
+| Parts are put on a gun of player 2 and taken off it | coop: a part was put on the gun of player 2; coop: gets an empty one for that; case: put on, and it is seen there; case: taken off; case: it closed: only this session goes without them |
+| The laser of its gun ends at what is under its crosshair | coop: the laser of player 2 ends at what is under its crosshair |
+| With the controllers of PlayStation VR2 turned on, player 2 has the other DualSense | pads: with the ones of the headset in the middle, the second one is the other DualSense; pads: the headset is turned off: nothing changes; pads: the headset first; coop: controller 30 given to user 2: true |
+| A controller turned off and on again is still the one of the same player | pads: on again, it is the same one with another number; pads: both off, and the one of player 2 comes back first; pads: and player 1 gets back the one it had |
+| Any other controller can become the one of player 2 | pads: somebody asks to come in with the third: it does; pads: nobody has it in their hands; pads: the other one cannot take its place while it is played |
 | Throwing things away | case: it asks before throwing something away |
 | Player 1 hurting player 2, if they choose to | leave: unless they choose to |
 | The right stick does not move the camera while the case is open | case: both sticks do nothing here |

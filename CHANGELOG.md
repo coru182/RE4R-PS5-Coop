@@ -46,6 +46,10 @@ The first version meant for everybody.
 - The look of player 2 changes in a moment, without leaving, also with the menu open. The game can change the clothes of somebody who is there, as it does in its menu of costumes, and that is what is used now. It left and came back before, which took more than five seconds. Leaving and coming back is still what it does if the other way fails, and it waits for what the game takes to let go of the last one, not a fixed time
 - Supplies for both, in the co-op menu: each case gets what the recipes of the game take, a stack of ammunition for each gun in it, and herbs, as much as fits leaving some room to make things. Player 2 also gets parts that go with its gun. What player 1 gets is saved with the game
 - What player 2 picks up joins the stacks it already has, as for player 1. It took a new place every time
+- The second controller works with the ones of PlayStation VR2 turned on. The game counts everything that is connected, so one of those took the place of the second controller and nobody could play with it. They are left out now, and with more than two controllers on, the one of player 2 is the one that is picked up
+- Putting a part on a gun in the case of player 2, or taking it off, no longer closes the game. The game tells the camera of whoever has the gun how that gun shakes, without looking whether there is one, and player 2 has none
+- Herbs, sprays and food heal player 2, from the case and by holding the button. How much each one gives was read from the wrong place, so none of them could be used
+- The laser of a gun of player 2 ends at what is under its crosshair, and the drawn crosshair stays away while there is a laser
 - The report of the last session is kept as `re4coop_prev.txt`, and sending the payload twice no longer erases the one that is being written
 - Each frame takes less time. What wrote down, every few frames, how the interfaces of the game are made has done its job and is gone. The report now tells which parts of the mod take the longest, which is what is needed to go on making it lighter
 - Texts that were there for testing are gone

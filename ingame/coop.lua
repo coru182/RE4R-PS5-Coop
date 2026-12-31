@@ -9,7 +9,7 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 9      -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 10     -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other.
 C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, endless = 0, damage = 2, friendly = false, auto = false }, {}
@@ -77,16 +77,27 @@ sdk.hook(sdk.find_type_definition("chainsaw.CharacterManager"):get_method("onFra
 end)
 
 ---------------------------------------------------------------- controllers
+-- For the game everything that is connected counts as a controller, and with the ones of PlayStation VR2 turned on there is
+-- one more. It gives each of them to the first of its four users that has none, and player 1 plays with the first DualSense
+-- of those. Player 2 has the best of the others, never the ones of the headset; and when somebody asks to play with another
+-- one, that one is the controller of player 2 from then on.
+local pads = (function()
+local hands = { spare = {}, was = {}, SENSE = 10, KINDS = { [5] = "DualShock 4", [8] = "DualSense", [9] = "Remote Play", [10] = "PS VR2 Sense" } }       -- via.hid.DeviceKindDetails
+C.hands = hands
 local PADS = sdk.find_type_definition("via.hid.GamePad")
-local function connected()
-    local devs, out = sdk.call_native_func(nil, PADS, "get_ConnectingDevices"), {}
+local LINK, DUALSENSE = "linkDevice(share.hid.User, via.hid.NativeDeviceBase)", 8
+local TOUCH, OPTIONS, REAL = 65536, 32768, 0x1FFFF      -- via.hid.GamePadButton: the ones above are worked out from these
+local function connected()                      -- all of them, in their order and by their number
+    local devs, out, by = sdk.call_native_func(nil, PADS, "get_ConnectingDevices"), {}, {}
     for i = 0, (devs and devs:call("get_Count") or 0) - 1 do
         local d = devs:call("get_Item", i)
-        if d and d:call("get_DeviceKind") == 1 and d:call("get_Merged") ~= true and d:call("get_DeviceKindDetails") ~= 1 then
-            out[#out + 1] = { id = d:call("get_UniqueId"), pad = d }
+        local kind = d and d:call("get_DeviceKindDetails")
+        if d and d:call("get_DeviceKind") == 1 and d:call("get_Merged") ~= true and kind ~= 1 then
+            local p = { id = d:call("get_UniqueId"), pad = d, kind = kind, who = d:call("get_UserIndex") }        -- who: the user of the console
+            out[#out + 1], by[p.id] = p, p
         end
     end
-    return out
+    return out, by
 end
 local function linked(sys, user)                -- controller the game has assigned to that user
     local list = sys:call("GetDeviceList(share.hid.User)", user)
@@ -98,42 +109,115 @@ local function linked(sys, user)                -- controller the game has assig
     end
     return nil, many
 end
-local LINK = "linkDevice(share.hid.User, via.hid.NativeDeviceBase)"
+local function whose(all, by, given)            -- the one of player 1 and the one of player 2
+    local one, two, first = by[C.id1], by[C.id2], by[given[0]]
+    if first and first.kind == hands.SENSE then first = nil end
+    if not C.wanted then                        -- while there is no player 2 it is the game that says which is the one of player 1
+        one = nil
+        for u = 0, 3 do
+            local p = by[given[u]]
+            if p and p.kind == DUALSENSE then one = p break end
+        end
+        one = one or first
+    end
+    if two == one then two = nil end
+    local function of(who, other)               -- turned off and on again it has another number: it is known by its user of the console
+        for _, p in ipairs(who and hands.one ~= hands.two and all or {}) do
+            if p.who == who and p ~= other and p.kind ~= hands.SENSE then return p end
+        end
+    end
+    one = one or of(hands.one, two)
+    two = two or of(hands.two, one)
+    if not one and first ~= two then one = first end
+    local best = 0
+    for _, q in ipairs(two and {} or all) do    -- of another user of the console, and then the one the game gave to its second one
+        local k = 1 + (one and q.who ~= one.who and 2 or 0) + (q.id == given[1] and 1 or 0)
+        if q ~= one and q.kind ~= hands.SENSE and k > best then best, two = k, q end
+    end
+    return one, two
+end
+local function give(sys, by, given, user, p)    -- and whoever had it gets the one that user had, if any
+    local had, from = by[given[user]], nil
+    for u = 0, 3 do if u ~= user and given[u] == p.id then from = u end end
+    if from then sys:call(LINK, from, nil) end
+    local done = sys:call(LINK, user, p.pad)
+    if from and had then sys:call(LINK, from, had.pad) end
+    if from then given[from] = had and had.id end
+    given[user], C.links, hands.at = p.id, (C.links or 0) + 1, os.clock()
+    return tostring(done)
+end
+local function changed(old)                     -- player 2 has another controller: the last one, if it is still there, stops what it was doing
+    local feel, mouth = C.feel, C.feel.loud.mouth
+    if old then
+        feel.glow.off("player 2 has another one")
+        feel.loosen()
+        for i = 0, (feel.power or 0) > 0 and 1 or -1 do old.pad:call("setMotorPower(via.hid.GamePadMotor, System.Single)", i, 0) end
+    end
+    feel.glow.color, feel.power = nil, nil
+    if not mouth.shut then mouth.off, mouth.n, mouth.bit = nil, nil, 0 end        -- a speaker is of a user of the console
+end
 local function pads()
     local sys = single("share.hid.DeviceSystem")
     if not sys then return end
-    local all = connected()
+    local all, by = connected()
     local u1, n1 = linked(sys, 0)
     local u2, n2, d2 = linked(sys, 1)
-    C.dev = d2 and u2 ~= u1 and hold(d2) or nil
-    local ids = {}
-    for i, p in ipairs(all) do ids[i] = tostring(p.id) end
+    local given = { [0] = u1, u2 }
+    if #all > 2 then given[2], given[3] = linked(sys, 2), (linked(sys, 3)) end
+    local one, two = whose(all, by, given)
+    local ids, names, spare = {}, {}, {}
+    hands.vr = false
+    for i, p in ipairs(all) do
+        local is = p == one and "player 1" or p == two and "player 2" or p.kind == hands.SENSE and "not for playing" or "free"
+        ids[i], names[i] = tostring(p.id), string.format("%s is a %s of user %s, %s", tostring(p.id), hands.KINDS[p.kind] or "controller of kind " .. tostring(p.kind), tostring(p.who), is)
+        if is == "free" then spare[#spare + 1] = p hold(p.pad) elseif p.kind == hands.SENSE then hands.vr = true end
+    end
+    hands.spare = spare
     local s = string.format("connected %s; user 1 has %s (%d devices), user 2 has %s (%d devices)", table.concat(ids, ", "), tostring(u1), n1, tostring(u2), n2)
     if s ~= C.pads_s then C.pads_s = s log.info("controllers: " .. s) end
-    if not C.id1 and u1 then C.id1 = u1 end
-    local one, two
-    for _, p in ipairs(all) do
-        if p.id == C.id1 then one = p elseif not two or p.id == C.id2 then two = p end
-    end
+    s = table.concat(names, "; ")
+    if s ~= hands.told then hands.told = s log.info("controllers, one by one: " .. s) end
+    if two and hands.id and two.id ~= hands.id then changed(by[hands.id]) end
+    hands.id = two and two.id or hands.id
+    if one then C.id1, hands.one = one.id, one.who end
     C.pad = two and hold(two.pad) or nil
     C.pad1 = one and hold(one.pad) or nil
+    C.dev = d2 and two and u2 == two.id and hold(d2) or nil
     if not two or not C.wanted then return end  -- alone, the game is left as it is
-    C.id2 = two.id
-    if (C.links or 0) >= 6 then return end
+    C.id2, hands.two = two.id, two.who
+    if (C.links or 0) >= 6 then                 -- somebody else is doing the same: not all the time
+        if os.clock() - (hands.at or 0) < 60 then return end
+        C.links = 0
+    end
     if n2 == 0 then
         if C.made then return end
         C.made = true
         sys:call("createDevice(share.hid.User)", 1)
         log.info("created the device of user 2")
-    elseif u2 ~= C.id2 then
-        C.links = (C.links or 0) + 1
-        log.info("controller " .. tostring(C.id2) .. " given to user 2: " .. tostring(sys:call(LINK, 1, two.pad)))
+    elseif u2 ~= two.id then
+        log.info("controller " .. tostring(two.id) .. " given to user 2: " .. give(sys, by, given, 1, two))
+        local u, _, d = linked(sys, 1)
+        C.dev = d and u == two.id and hold(d) or nil
     end
-    if one and u1 ~= C.id1 then
-        C.links = (C.links or 0) + 1
-        log.info("controller " .. tostring(C.id1) .. " given back to user 1: " .. tostring(sys:call(LINK, 0, one.pad)))
+    if one and given[0] ~= one.id then log.info("controller " .. tostring(one.id) .. " given back to user 1: " .. give(sys, by, given, 0, one)) end
+end
+function hands.step()                           -- every frame, while there are more of them: somebody picks up another one
+    for _, p in ipairs(hands.spare) do
+        local b = p.pad:call("get_Button") or 0
+        local down = b & ~(hands.was[p.id] or b)
+        hands.was[p.id] = b
+        local asks, idle = b & TOUCH ~= 0 and down & OPTIONS ~= 0, not hands.used or C.n - hands.used > 1800
+        if asks and (idle or not C.wanted) or C.wanted and not hands.used and down & REAL ~= 0 then
+            log.info(string.format("controller %s is picked up: it is the one of player 2 from now on, and %s is not", tostring(p.id), tostring(hands.id)))
+            C.id2, C.links, hands.used = p.id, 0, C.n
+            hands.held = C.wanted and b or 0    -- with player 2 in, what is held now is not an order
+            if C.wanted then C.board.say({ en = "This is player 2's controller now", es = "Este es ahora el control del jugador 2" }, 3) end
+            return pads()
+        end
     end
 end
+return pads
+end)()
 
 ---------------------------------------------------------------- creating player 2, as the game does with its own
 local S = { stage = "idle", t = 0, tries = 0 }
@@ -673,7 +757,11 @@ function C.toggle()
         C.board.say({ en = "Player 2 left", es = "Salió el jugador 2" }, 3)
         return
     end
-    if not C.pad then return C.board.say({ en = "There is no second controller", es = "No hay un segundo control" }, 4) end
+    if not C.pad then
+        return C.board.say(C.hands.vr and { en = "There is no second controller: the ones of PS VR2 cannot be used", es = "No hay un segundo control: los del PS VR2 no se pueden usar" }
+            or { en = "There is no second controller", es = "No hay un segundo control" }, 4)
+    end
+    C.hands.used = nil                          -- until somebody touches it, any other can take its place
     C.joins = (C.joins or 0) + 1
     log.info("player 2 joins: " .. C.joins)
     C.wanted, C.links, C.arms, C.twin.tries, S.tries, S.taken = true, 0, 0, 0, 0, nil
@@ -1020,17 +1108,26 @@ sdk.hook(sdk.find_type_definition("chainsaw.BehaviorTreeAction_MFSM_GenerateShel
     C.shots, C.fired2 = C.shots + 1, C.n
     return sdk.PreHookResult.SKIP_ORIGINAL
 end, nil)
--- The laser sight ends where the game last asked the gun to aim, if it did.
-local GUN_OWNER, GUN_AIM = 0x68, 0x140          -- Arms.OwnerEquipment, Gun.RequestAimPosition (has value, then the point)
+-- The laser of a gun ends at what is under the crosshair: the game looks from the camera of whoever has the gun, and without
+-- one it looked at nothing. Player 2 is lent its own for that moment; if it cannot be, it ends where it looks, a way ahead.
+local GUN_OWNER, LASER_END = 0x68, 0xF0         -- Arms.OwnerEquipment, Gun.LaserSightTipPosition
 sdk.hook(sdk.find_type_definition("chainsaw.Gun"):get_method("castLaserSightTip"), function(args)
+    local st = thread.get_hook_storage()
+    st.lent = nil
     if not C.gear or not C.eye then return end
     local g = sdk.to_managed_object(args[2])
     if not g or g:read_qword(GUN_OWNER) ~= C.gear then return end
+    C.sights, C.laser = C.sights + 1, C.n
+    st.lent = C.framing.lend()
+    if st.lent then return end
     local x, y, z = sight(25)
-    g:write_float(GUN_AIM + 0x10, x) g:write_float(GUN_AIM + 0x14, y) g:write_float(GUN_AIM + 0x18, z)
-    g:write_byte(GUN_AIM, 1)
-    C.sights = C.sights + 1
-end, nil)
+    g:write_float(LASER_END, x) g:write_float(LASER_END + 4, y) g:write_float(LASER_END + 8, z)
+    return sdk.PreHookResult.SKIP_ORIGINAL
+end, function(ret)
+    local st = thread.get_hook_storage()
+    if st.lent then C.framing.back(st.lent) st.lent = nil end
+    return ret
+end)
 
 -- The arms follow the height of the camera of the character. Without one the game answered zero, and player 2 held
 -- the gun level whatever it looked at. The first result is how much of the range is used, the second the angle.
@@ -1352,7 +1449,7 @@ loud.mouth = mouth
 do
     local k = json.load_file(mouth.FILE)
     if k and k.version == mouth.VERSION and k.trying then
-        mouth.off = "the game closed just after asking for it"
+        mouth.off, mouth.shut = "the game closed just after asking for it", true
         log.info("@The speaker of controller 2 is left out this time: the game closed just after it was asked for.")
         json.dump_file(mouth.FILE, { version = mouth.VERSION })
     end
@@ -1556,9 +1653,12 @@ local function dead(v) return abs(v) < 0.18 and 0 or v end
 local function control()
     if not C.pad then C.m, C.aim = 0, nil return end
     local b, l, r = C.pad:call("get_Button") or 0, C.pad:call("get_AxisL"), C.pad:call("get_AxisR")
+    local hands = C.hands
+    if hands.held then prev, hands.held = hands.held, nil end         -- it is another controller since this frame
     local down = b & ~prev
     prev = b
-    if b & PAD.TOUCH ~= 0 and down & PAD.OPTIONS ~= 0 then return try("join or leave", C.toggle) end
+    if b & PAD.TOUCH ~= 0 and down & PAD.OPTIONS ~= 0 then try("join or leave", C.toggle) hands.used = C.n return end
+    if b & 0x1FFFF ~= 0 or dead(l.x) ~= 0 or dead(l.y) ~= 0 or dead(r.x) ~= 0 or dead(r.y) ~= 0 then hands.used = C.n end      -- somebody has it
     local use = C.use_bit or CROSS
     if not C.p2 and down & 0xFFFF ~= 0 and not C.wanted and C.play and not C.menu and os.clock() - (C.told or -99) > 45 then     -- somebody has picked it up
         C.told = os.clock()
@@ -2630,6 +2730,49 @@ local function main()                           -- the camera of the game, the o
     return c, f and f:get_type_definition():get_full_name() == "chainsaw.PlayerCameraController" and f or nil, l
 end
 
+---- parts of a gun
+-- When a part is put on a gun or taken off it, the game tells the camera of its owner how that gun shakes, and does not
+-- look whether there is one. Player 2 has none of its own: for that moment it gets one with nothing in it, which the game
+-- takes for one that is no longer there.
+local OWNER = 0x140                             -- PlayerEquipment.Context
+local function nothing()
+    if framing.nothing then return framing.nothing end
+    local c, _, l = main()
+    if not c or not l then return end
+    local s = sdk.create_managed_string(("."):rep(SIZE)):add_ref()     -- a text that nobody reads: twice as many bytes
+    local k = addr(s) + 0x2F & ~0xF
+    local o, m = k - addr(s), k - addr(s) + SIZE
+    for i = 0, SIZE + 0x40, 8 do s:write_qword(o + i, 0) end
+    s:write_qword(o, c:read_qword(0)) s:write_dword(o + HELD, 0x10000)
+    for i = 0, 0x18, 8 do s:write_qword(m + i, l:read_qword(i)) end
+    s:write_dword(m + HELD, 0x10000) s:write_dword(m + COUNT, 0)
+    s:write_qword(o + LIST, k + SIZE)
+    framing.nothing, framing.paper = k, s
+    return k
+end
+sdk.hook(sdk.find_type_definition("chainsaw.PlayerEquipment"):get_method("onPartsEquippmentChanged"), function(args)
+    local st = thread.get_hook_storage()
+    st.bare = nil
+    local e = sdk.to_managed_object(args[2])
+    local p = e and node(e, OWNER)
+    if not p or p:read_qword(CAMERA) ~= 0 then return end
+    local k = nothing()
+    if not k then                               -- the game has no camera either, so there is nobody to feel it
+        if not C.p2 or addr(p) ~= addr(C.p2) then return end
+        log.info("a part of a gun of player 2 changed, but the game has no camera to copy: left out")
+        return sdk.PreHookResult.SKIP_ORIGINAL
+    end
+    p:write_qword(CAMERA, k)
+    st.bare, framing.parts = p, (framing.parts or 0) + 1
+    if framing.parts <= 10 then log.info("a part of a gun changed: its owner has no camera of the game and gets an empty one for that") end
+end, function(ret)
+    local st = thread.get_hook_storage()
+    local p = st.bare
+    st.bare = nil
+    if p and p:read_qword(CAMERA) == framing.nothing then p:write_qword(CAMERA, 0) end
+    return ret
+end)
+
 ---- lending
 function framing.lend()                         -- player 2, if it was given
     local p = C.p2
@@ -2652,6 +2795,7 @@ function framing.stand(q, one)                  -- q: how camera 2 is turned, on
         framing.users, framing.left = 0, (framing.left or 0) + 1
         if C.p2 and C.p2:read_qword(CAMERA) == framing.me then C.p2:write_qword(CAMERA, 0) end
     end
+    if framing.nothing and C.p2 and C.p2:read_qword(CAMERA) == framing.nothing then C.p2:write_qword(CAMERA, 0) end
     if framing.off or not C.p2 or not C.eye then framing.fresh = nil return end
     local c, _, l = main()
     if not c or not l then framing.fresh = nil return end
@@ -3394,9 +3538,12 @@ function loot.worth(item, full)                 -- the health an item gives, and
     if not item:call("get_HasUseResult") then return 0 end
     local list, g, more = item:call("get_UseResults"), 0, false
     for _, r in ipairs(list and list:get_elements() or {}) do
-        local k = r:call("getIncreaseHitPoint")
-        if k > 0 then more = (more or 0) + k end
-        g = g + (r:call("isFullHeal") == true and full or r:call("getHealHitPoint"))
+        local i = r:call("get_ResultInfo")      -- each result only says of which kind it is: how much is in here
+        if i then
+            local k = i:call("getIncreaseHitPoint") or 0
+            if k > 0 then more = (more or 0) + k end
+            g = g + (i:call("isFullHeal") == true and full or i:call("getHealHitPoint") or 0)
+        end
     end
     return g, more
 end
@@ -3411,7 +3558,7 @@ function loot.cure()
         local g, more = loot.worth(item, full)
         if not more and g > 0 and (not best or gain < need and g > gain or g >= need and g < gain) then best, gain = id, g end
     end)
-    return best, min(need, gain)
+    return best, best and min(need, gain)       -- with nothing after it, there is nothing to heal with
 end
 function loot.heal()                            -- a few times per second while the button is held, once when it is due
     local id, gain = loot.cure()
@@ -6956,6 +7103,7 @@ function bag.close(why)
     if bag.n <= 12 then say("closed, " .. why) end
 end
 function bag.step()
+    if bag.risk then bag.risk() end
     if bag.humming and not (bag.on and bag.recipes and bag.recipes.since) then bag.hum(false) end
     if bag.hand then local ok, e = pcall(bag.take) if not ok then bag.hand = nil say("equip: " .. tostring(e)) end end
     if bag.on then
@@ -7165,6 +7313,20 @@ local function on_gun(part)                     -- the gun that has it
     local g = bag.case:call("getPartsEquippedID(System.Guid)", guid(part.q1, part.q2))
     return g and (g:read_qword(0) ~= 0 or g:read_qword(8) ~= 0) and g:read_qword(0) .. " " .. g:read_qword(8) or nil
 end
+local parts = { FILE = "re4coop_parts.json", VERSION = 1 }      -- if the game closes just after changing one, the next time they stay as they are
+do
+    local k = json.load_file(parts.FILE)
+    if k and k.version == parts.VERSION and k.trying then
+        parts.off = true
+        log.info("@The parts of the guns of player 2 stay as they are this time: the game closed just after changing one.")
+        json.dump_file(parts.FILE, { version = parts.VERSION })
+    end
+end
+function parts.change()                         -- right before one
+    local at = C.n
+    json.dump_file(parts.FILE, { version = parts.VERSION, trying = true })
+    bag.risk = function() if C.n - at > 120 then bag.risk = nil json.dump_file(parts.FILE, { version = parts.VERSION }) end end
+end
 local function fittings(e)
     local mine = e.kind == PART
     local out = { e = e, i = 1 }
@@ -7179,7 +7341,9 @@ local function fittings(e)
     return out
 end
 local function fit(x)
+    if parts.off then sound("no") return hint(C.tr("Not this time: the game closed when a part was changed", "Esta vez no: el juego se cerró al cambiar una pieza")) end
     local part, gun, on = guid(x.part.q1, x.part.q2), guid(x.gun.q1, x.gun.q2), on_gun(x.part)
+    parts.change()
     quiet(function()
         if on then bag.case:call("unequipParts(System.Guid)", part) end
         if on ~= x.gun.key then bag.case:call("equipParts(System.Guid, System.Guid)", part, gun) end      -- in this order: the other way round the game does nothing
@@ -7326,6 +7490,7 @@ function bag.settle(l)                          -- the rest, once everything is 
     bag.arrange(l)
     local was, told = then_and_now(l), {}
     part(told, "parts", function()
+        if parts.off then return "as they were" end
         local off, on = {}, {}
         for _, e in ipairs(bag.list) do
             local p = e.kind == PART and was[e.key]
@@ -7337,6 +7502,8 @@ function bag.settle(l)                          -- the rest, once everything is 
                 end
             end
         end
+        if #off + #on == 0 then return 0 end
+        parts.change()
         quiet(function()
             for _, e in ipairs(off) do bag.case:call("unequipParts(System.Guid)", guid(e.q1, e.q2)) end
             for _, x in ipairs(on) do bag.case:call("equipParts(System.Guid, System.Guid)", guid(x[1].q1, x[1].q2), guid(x[2].q1, x[2].q2)) end
@@ -8435,6 +8602,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
         try("its case", C.remember)
     end
     if C.p2 and C.p1 and S.stage == "ready" and C.play and cam.on then try("health", health) else hurt.clock = nil end
+    if C.hands.spare[1] then try("controller of player 2", C.hands.step) end
     try("menu of the co-op", C.board_step)
     try("control", control)
     try("vibration", C.feel.step)
@@ -8468,7 +8636,7 @@ local function half_two()                      -- what is drawn for player 2
     if not C.two.down and not C.bag.on then try("door icon", door_icon) try("melee prompt", melee.draw) try("warning", C.sign.draw) end
     if C.bag.on then try("inventory of player 2", C.bag.draw) end
     if C.p2 then try("health bar", health_bar) try("items", loot.draw) end
-    local bare = C.aim and C.armed and not C.twin.on(80)
+    local bare = C.aim and C.armed and not C.twin.on(80) and C.n - (C.laser or -99) > 10        -- a gun with a laser has no reticle
     if bare then C.unseen = (C.unseen or 0) + 1 end
     if bare and (not C.twin.usable(80) or C.unseen > 45) then         -- where player 2 shoots, the middle of its half, if the reticle of the game does not come
         local open = 5 + 9 * (C.m or 0) + (C.shots ~= C.shot_seen and 12 or 0)      -- wider when walking or after a shot

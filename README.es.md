@@ -37,7 +37,7 @@ El estado de cada parte está en la [tabla en inglés](README.md#status).
 
 - Una PS5 que ya pueda ejecutar payloads ELF. Probado en una PS5 Pro con firmware 14.23.
 - El remake de Resident Evil 4, `PPSA07411`, en la versión exacta soportada: un ejecutable descifrado con 176506 tipos. Con cualquier otra, el programa avisa y termina sin tocar el juego.
-- Dos controles, cada uno con un usuario distinto (puede ser un invitado).
+- Dos controles, cada uno con un usuario distinto (puede ser un invitado). Los del PlayStation VR2 pueden estar prendidos, pero no se puede jugar con ellos.
 
 > [!CAUTION]
 > No saques la comprobación de versión: leer el código de una copia cifrada puede colgar toda la consola.
@@ -106,13 +106,13 @@ El registro de cada partida queda en `/data/re4core/re4coop.txt`, y el de la ant
 |---|---|
 | *supported version of RE4 not found* | Abrí el juego y esperá el menú principal antes de mandar el archivo. Si ya estaba abierto, no es la [versión soportada](#requisitos) o es una copia cifrada |
 | *the core is already loaded* | Cerrá el juego, abrilo de nuevo y mandá el archivo una sola vez |
-| *No hay un segundo control* | Prendelo y entrá con otro usuario o un invitado |
+| *No hay un segundo control* | Prendelo y entrá con otro usuario o un invitado. Los del PlayStation VR2 no cuentan |
 | *El jugador 2 no pudo entrar* | Caminen a un lugar más abierto y prueben de nuevo |
 | *Apaguen el trazado de rayos en las opciones del juego* | Háganlo en las opciones gráficas y entren de nuevo |
 | *... is left out this time: the game closed while ...* | La última vez el juego se cerró usando esa parte, así que esta vez va sin ella. La próxima se intenta de nuevo |
 | *the game crashed* | Abrí un issue con el registro |
 
-Si algo queda trabado, el jugador 2 puede salir y volver a entrar. Para empezar de cero, borrá `/data/re4core/data` con el juego cerrado: ahí están las opciones y lo que lleva el jugador 2, nunca tus partidas.
+Si hay más de dos controles prendidos, el jugador 2 es quien aprieta **panel táctil + Options**. Si algo queda trabado, el jugador 2 puede salir y volver a entrar. Para empezar de cero, borrá `/data/re4core/data` con el juego cerrado: ahí están las opciones y lo que lleva el jugador 2, nunca tus partidas.
 
 ## Licencia
 
