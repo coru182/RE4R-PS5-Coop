@@ -111,7 +111,7 @@ Antes de escribir nada comprueba la versión, leyendo solo datos, y con cualquie
    ```sh
    nc -w 3 <ip-de-la-consola> 9021 < re4coop.elf
    ```
-4. **Esperá el aviso "Co-op 0.1.0 alpha is ready"** y cargá una partida que no te importe perder.
+4. **Esperá el aviso "Co-op 0.1.0 alpha is ready"** y cargá una partida que no te importe perder. El número después de `re4coop` en cada aviso es la versión de prueba (build) que está corriendo.
 5. **El jugador 2 entra** manteniendo el **panel táctil** y apretando **Options** en el segundo control.
 
 Los pasos 2 a 5 se repiten cada vez que se abre el juego. Mientras hay dos jugadores se apaga el trazado de rayos, porque dos cámaras no lo pueden usar a la vez.
@@ -167,6 +167,7 @@ Se abre manteniendo **L3 + R3** un segundo, en cualquiera de los dos controles. 
 | | Valores de fábrica | |
 | **Ayuda** | Los botones del jugador 2 | |
 | **Informe** | Marcar este momento, dónde está el informe y a dónde mandarlo, versión | |
+| | **Mensajes de debug:** los avisos del mod arriba de la pantalla. Los problemas se muestran siempre | Sí |
 
 ## Cómo reportar un problema
 

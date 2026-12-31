@@ -28,6 +28,13 @@ with tempfile.TemporaryDirectory() as d:
     out=[subprocess.run([exe],env={**os.environ,"MODE":m,"OUT":d},capture_output=True,text=True).stdout for m in ("dirty","nofunc","nofunc")]
     told=["ended in a crash. Its report is re4lua_crash.txt" in o for o in out]
     g=told==[False,True,False] and open(d+"/re4lua_crash.txt").read()==old; ok&=g; print("OK " if g else "FAIL","report: after a crash",told)
+# with the messages of the co-op off, the payload only shows what stops it from working
+for m,off,want in (("other",False,2),("other",True,1),("nofunc",False,2),("nofunc",True,1)):
+    with tempfile.TemporaryDirectory() as d:
+        os.mkdir(d+"/mod"); open(d+"/mod/a.lua","w").write("__short = 5"); shutil.copy(os.environ["WRAPPERS"],d+"/wrappers.bin"); os.mkdir(d+"/data")
+        open(d+"/data/coop_settings.json","w").write('{"messages": false, "alone": 30}' if off else '{"alone":30,"messages":true}')
+        o=subprocess.run([exe],env={**os.environ,"MODE":m,"OUT":d},capture_output=True,text=True).stdout; told=[l for l in o.split("\n") if l.startswith("[notify]")]
+        g=len(told)==want and "starting" not in told[-1] and ("starting" in told[0])!=off; ok&=g; print("OK " if g else "FAIL","messages:",m,"off" if off else "on",len(told),"shown")
 # one that grows too long stops there, except for errors, marks with what comes after them, and how it ended
 with tempfile.TemporaryDirectory() as d:
     os.mkdir(d+"/mod"); shutil.copy(os.environ["WRAPPERS"],d+"/wrappers.bin")

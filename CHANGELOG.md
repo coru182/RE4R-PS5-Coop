@@ -1,6 +1,6 @@
 # Changelog
 
-The version is on the screen when the payload starts, and in the co-op menu, page Report.
+The version and the build are on the screen when the payload starts, and at the top of the co-op menu.
 
 ## 0.1.0-alpha
 
@@ -26,6 +26,7 @@ The first public version. What has been played on a console and what has only be
 **When something goes wrong**
 
 - *Mark this moment* in the menu: the report says what was going on
+- Every message on the screen begins with the build that is running, and the ones that only tell how things are going can be turned off
 - The report of a session that ended in a crash is kept apart, in `re4coop_crash.txt`
 - Whatever was in use when the game closed is left out the next time, and it says so
 - With a version of the game that is not supported nothing is touched, and the report says which one it is

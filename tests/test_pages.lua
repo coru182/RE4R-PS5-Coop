@@ -49,6 +49,7 @@ for _, half in ipairs({ false, true }) do
         open(2)
         local pages, all = 0, {}
         local first
+        check(("|" .. seen() .. "|"):find("|0.1.0 alpha, build 14|", 1, true), "at the top it says which one is running")
         repeat
             pages = pages + 1
             local t, last = seen(), nil
@@ -74,7 +75,7 @@ for _, half in ipairs({ false, true }) do
 end
 spanish, C.n = false, C.n + 1000
 ---- what cannot be undone asks twice
-local HELP = { ["Copy player 1's case"] = "loses what they had", ["Restore defaults"] = "Puts every option", ["Mark this moment"] = "Something looks wrong", ["Friendly fire"] = "also hurt the other" }
+local HELP = { ["Copy player 1's case"] = "loses what they had", ["Restore defaults"] = "Puts every option", ["Mark this moment"] = "Something looks wrong", ["Friendly fire"] = "also hurt the other", ["Debug messages"] = "notices of the mod" }
 local function find(what)                       -- goes to an option: its help is on the screen only when it is the chosen one
     for _ = 1, 5 do
         for _ = 1, 14 do
@@ -103,6 +104,23 @@ check(menu.open == nil and text:find("MARK 1, at frame " .. C.n, 1, true) and te
 check(text:find("options of the game: priority 1, speed mode 0", 1, true) and text:find("options of the co-op: aim 100, alone 30, assist -1, auto false, camera 100, damage 2, endless 0, enemies 100", 1, true), "and how everything is set")
 check(seen() == "Moment 1 marked in the report", "and so does the screen: " .. seen())
 now = now + 5 C.mark() check(seen() == "Moment 2 marked in the report", "each one has its number")
+---- what the mod says about itself can be turned off
+local NEWS, WHY = { news = true, en = "Player 2 left", es = "Salió el jugador 2" }, { en = "No room", es = "No hay lugar" }
+local function told(t) now = now + 90 C.board.say(t, 3) return seen() end
+check(C.set.messages == true and told(NEWS) == "Player 2 left" and told(WHY) == "No room", "to begin with, everything is said")
+now = now + 90
+open(2)
+check(find("Mark this moment"), "in the page of the report,") press(2, DOWN) check(seen():find("notices of the mod", 1, true) and seen():find("Debug messages", 1, true), "below the option to mark a moment, there is one for that")
+local saved = done.saved
+press(2, RIGHT) check(C.set.messages == false and done.saved > saved, "off, and it is saved")
+press(2, CIRCLE)
+logs = {}
+check(told(NEWS) == "" and logs[1] == "not shown: Player 2 left", "then what only tells how things are going is not on the screen, only in the report")
+check(told(WHY) == "No room", "and what cannot be done is")
+C.board.say(WHY, 60) C.board.say(nil) check(seen() == "", "one is taken away as always")
+open(2) check(find("Debug messages"), "it is still there") press(2, LEFT) check(C.set.messages == true, "on again") press(2, CIRCLE)
+check(told(NEWS) == "Player 2 left", "and it is said")
+now = now + 90
 C.p1 = nil logs = {} C.mark() check(#logs == 3 and logs[1]:find("MARK 3", 1, true), "also when there is nobody to tell about")
 ---- how fast it goes
 C.p1, C.play, cam.on = {}, true, false

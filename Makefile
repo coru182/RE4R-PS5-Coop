@@ -102,9 +102,10 @@ build/case.lua: ingame/case.json
 	@mkdir -p build
 	{ printf '__case = [==['; cat $<; printf ']==]\n'; } > $@
 # One loader, two scripts: the co-op, which stays until the game closes, and a self test that detaches.
-COOP := -DNAME='"re4coop"' -DVERSION='"0.1.0-alpha"' -DSCRIPT='"ingame/coop.lua"'
+BUILD := $(shell sed -n 's/^C\.VERSION, C\.BUILD = "[^"]*", \([0-9]*\).*/\1/p' ingame/coop.lua)
+COOP := -DNAME='"re4coop"' -DVERSION='"0.1.0-alpha"' -DBUILD='"$(BUILD)"' -DSCRIPT='"ingame/coop.lua"'
 # The co-op with a shotgun, a submachine gun and endless ammunition for player 2, to try things faster.
-ARMS := -DNAME='"re4coop"' -DVERSION='"0.1.0-alpha"' -DSCRIPT='"build/arsenal.lua"'
+ARMS := -DNAME='"re4coop"' -DVERSION='"0.1.0-alpha"' -DBUILD='"$(BUILD)"' -DSCRIPT='"build/arsenal.lua"'
 build/arsenal.lua: ingame/coop.lua
 	@mkdir -p build
 	{ printf '__arsenal = true '; cat $<; } > $@

@@ -9,11 +9,12 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 15     -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 16     -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other; share: what one picks up is for both;
 -- assist: aim assist, -1 as player 1 has it, 0 none, 1 when it starts to aim, 2 and it follows. guns: the new weapons of player 1 too; enemies: how much they take to fall, in %; alone: seconds to get up without help, 0 never.
-C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, assist = -1, endless = 0, damage = 2, friendly = false, auto = false, share = false, guns = true, enemies = 100, alone = 30 }, {}
+-- messages: the notices that only tell how things are going; the payload looks at it too.
+C.USUAL, C.set = { camera = 100, aim = 100, invert = false, vibration = true, triggers = true, speaker = true, assist = -1, endless = 0, damage = 2, friendly = false, auto = false, share = false, guns = true, enemies = 100, alone = 30, messages = true }, {}
 do
     local k = json.load_file("coop_settings.json") or {}
     for n, v in pairs(C.USUAL) do if type(k[n]) == type(v) then C.set[n] = k[n] else C.set[n] = v end end
@@ -212,7 +213,7 @@ function hands.step()                           -- every frame, while there are 
             log.info(string.format("controller %s is picked up: it is the one of player 2 from now on, and %s is not", tostring(p.id), tostring(hands.id)))
             C.id2, C.links, hands.used = p.id, 0, C.n
             hands.held = C.wanted and b or 0    -- with player 2 in, what is held now is not an order
-            if C.wanted then C.board.say({ en = "This is player 2's controller now", es = "Este es ahora el control del jugador 2" }, 3) end
+            if C.wanted then C.board.say({ news = true, en = "This is player 2's controller now", es = "Este es ahora el control del jugador 2" }, 3) end
             return pads()
         end
     end
@@ -908,7 +909,7 @@ function C.toggle()
         end
         log.info("player 2 leaves")
         if S.stage == "ready" or S.stage == "waiting" then leave("it left") else C.wanted = false end
-        C.board.say({ en = "Player 2 left", es = "Salió el jugador 2" }, 3)
+        C.board.say({ news = true, en = "Player 2 left", es = "Salió el jugador 2" }, 3)
         return
     end
     if not C.pad then
@@ -921,7 +922,7 @@ function C.toggle()
     C.wanted, C.links, C.arms, C.twin.tries, S.tries, S.taken = true, 0, 0, 0, 0, nil
     if S.stage == "failed" then go_to("idle") end
     if C.riding then C.rode = true return C.board.say({ en = "Both controllers work here. Player 2 comes in when the ride ends.", es = "Acá sirven los dos controles. El jugador 2 entra cuando termina el viaje." }, 7) end
-    C.board.say({ en = "Player 2 is joining...", es = "Entrando el jugador 2..." }, 60)
+    C.board.say({ news = true, en = "Player 2 is joining...", es = "Entrando el jugador 2..." }, 60)
 end
 -- The boat, the cart of the mine and the water scooter have one place for whoever plays and one camera, which goes far from
 -- where player 2 would be left. Player 1 gets the whole screen, player 2 comes back when the ride ends, and meanwhile its
@@ -936,7 +937,7 @@ function C.ride()
     end
     remove("player 1 rides something")
     C.rides, C.rode = (C.rides or 0) + 1, true
-    C.board.say({ en = "Both controllers work here. Player 2 is back when the ride ends.", es = "Acá sirven los dos controles. El jugador 2 vuelve cuando termina el viaje." }, 7)
+    C.board.say({ news = true, en = "Both controllers work here. Player 2 is back when the ride ends.", es = "Acá sirven los dos controles. El jugador 2 vuelve cuando termina el viaje." }, 7)
 end
 function C.rides_along()                        -- does what the second controller does count for player 1?
     if not C.wanted or C.kind ~= C.RIDES or not C.riding or C.menu or not C.dev or not C.pad or C.board.holds(1) or C.board.holds(2) then return false end
@@ -1861,7 +1862,7 @@ local function control()
     local use = C.use_bit or CROSS
     if not C.p2 and down & 0xFFFF ~= 0 and not C.wanted and C.play and not C.menu and os.clock() - (C.told or -99) > 45 then     -- somebody has picked it up
         C.told = os.clock()
-        C.board.say({ en = "Player 2: hold the touchpad and press Options to join", es = "Jugador 2: mantené el panel táctil y apretá Options para entrar" }, 6)
+        C.board.say({ news = true, en = "Player 2: hold the touchpad and press Options to join", es = "Jugador 2: mantené el panel táctil y apretá Options para entrar" }, 6)
     end
     if down & use ~= 0 then C.press, C.press_t = C.n, os.clock() end
     C.using = b & use ~= 0
@@ -4573,7 +4574,7 @@ local function copy_guns(one, two)
         end
         both.edge[k] = edge
     end
-    if more > 0 then C.board.say({ en = "Player 2's weapons have the same upgrades now", es = "Las armas del jugador 2 ya tienen las mismas mejoras" }, 5, 2) end
+    if more > 0 then C.board.say({ news = true, en = "Player 2's weapons have the same upgrades now", es = "Las armas del jugador 2 ya tienen las mismas mejoras" }, 5, 2) end
 end
 function both.step()                            -- every frame
     if both.since and C.n - both.since > 300 then both.good, both.since = true, nil json.dump_file(both.FILE, { version = both.VERSION, good = true }) end
@@ -4588,7 +4589,7 @@ function both.step()                            -- every frame
     local wide = one:call("get_CurrInventorySize")
     if wide and wide ~= two:call("get_CurrInventorySize") and allowed() and two:call("changeSize(chainsaw.AttacheCaseSize, System.Boolean)", wide, true) == true then      -- only if it is bigger, and before anything else has to go in
         log.info("the case of player 2 is as big as the one of player 1 now: size " .. wide)
-        C.board.say({ en = "Player 2's case is as big as player 1's now", es = "El maletín del jugador 2 ya es tan grande como el del 1" }, 5, 2)
+        C.board.say({ news = true, en = "Player 2's case is as big as player 1's now", es = "El maletín del jugador 2 ya es tan grande como el del 1" }, 5, 2)
     end
     if copy_guns(one, two) and (both.whole or 0) < 5 then
         both.whole = (both.whole or 0) + 1
@@ -9013,7 +9014,7 @@ function bag.open()
     C.model.asked_at = C.n
     if not bag.explained and not C.model.off and not C.model.data.case then      -- the drawn one is there until its models are known
         bag.explained = true
-        C.board.say({ en = "As soon as player 1 opens their case, this one will look the same. Once is enough.", es = "Cuando el jugador 1 abra su maletín, este va a ser igual. Alcanza con una sola vez." }, 7, 2)
+        C.board.say({ news = true, en = "As soon as player 1 opens their case, this one will look the same. Once is enough.", es = "Cuando el jugador 1 abra su maletín, este va a ser igual. Alcanza con una sola vez." }, 7, 2)
     end
     for _, k in ipairs({ "menu", "move", "plan", "recipes", "parts", "wheel", "look", "ask", "hint" }) do bag[k] = nil end
     bag.hp = C.two.hp and C.two.hp:call("get_CurrentHitPoint")
@@ -10455,7 +10456,7 @@ local PERCENT = { min = 40, max = 250, step = 10, unit = " %" }
 local AGAIN = { en = "Press again", es = "Apretá otra vez" }
 local function row(name, what, help) return { label = name, value = what, help = help } end       -- only to be read
 C.board = coop_menu({
-    game = "RESIDENT EVIL 4", version = C.VERSION:gsub("^%S+ ", ""), lang = lang,
+    game = "RESIDENT EVIL 4", version = C.VERSION:gsub("^%S+ ", "") .. ", build " .. C.BUILD, lang = lang,
     area = function(p)
         if not cam.on or p == 0 then return 0, 0, 1920, 1080 end
         return (p - 1) * 960, 0, 960, 1080
@@ -10529,6 +10530,7 @@ C.board = coop_menu({
         { title = { en = "REPORT", es = "INFORME" },
             { label = { en = "Mark this moment", es = "Marcar este momento" }, action = function() C.mark() end, close = true,
                 help = { en = "Something looks wrong? The report will say what was going on right now.", es = "¿Viste algo mal? El informe va a decir qué estaba pasando justo ahora." } },
+            kept("messages", { en = "Debug messages", es = "Mensajes de debug" }, { en = "The notices of the mod at the top of the screen. Problems are always shown.", es = "Los avisos del mod arriba de la pantalla. Los problemas se muestran siempre." }, { values = "switch" }),
             row({ en = "Report file", es = "Archivo del informe" }, REPORT, { en = "Close the game first, then copy it by FTP.", es = "Primero cerrá el juego y después copialo por FTP." }),
             row({ en = "Where to send it", es = "Dónde mandarlo" }, HOME, { en = "Open an issue there, with the report and what you saw.", es = "Abrí un issue ahí, con el informe y lo que viste." }),
             row({ en = "Version", es = "Versión" }, C.VERSION:gsub("^%S+ ", "") .. ", build " .. C.BUILD, { en = "Say it in the report.", es = "Decila en el reporte." }) },
@@ -10540,6 +10542,13 @@ function C.refill()                             -- the case of player 2, copied 
     C.forget()
     C.arms, C.armt = 0, C.n + 5
     C.board.say({ en = "Player 2 has a copy of player 1's case", es = "El jugador 2 tiene una copia del maletín del jugador 1" }, 4, 2)
+end
+-- What only tells how things are going is not written with that option off. What answers something that somebody asked for,
+-- or says that it cannot be done, always is.
+local write = C.board.say
+function C.board.say(t, seconds, p)
+    if t and t.news and not C.set.messages then return log.info("not shown: " .. t.en) end
+    return write(t, seconds, p)
 end
 function C.board_step()                         -- every frame, before the buttons do anything else
     local m, pads = C.board, {}
@@ -10706,7 +10715,7 @@ local function half_two()                      -- what is drawn for player 2
     end
 end
 re.on_frame(function()
-    if C.n == 1 then log.info("build " .. C.BUILD) log.info("@" .. C.VERSION .. (__arsenal and " with test weapons" or "") .. " is ready. Load your game. Player 2 joins with its touchpad held and Options.") end
+    if C.n == 1 then log.info("build " .. C.BUILD) log.info((C.set.messages and "@" or "") .. C.VERSION .. (__arsenal and " with test weapons" or "") .. " is ready. Load your game. Player 2 joins with its touchpad held and Options.") end
     if C.n % ((C.reports or 0) < 40 and 1800 or 9000) == 0 and C.n > 0 then
         local frames = C.n - (C.pulsed or 0)
         C.pulsed = C.n

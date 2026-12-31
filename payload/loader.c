@@ -19,6 +19,13 @@ extern const uint8_t bridge[], bridge_end[], bridge_size[], bridge_back[], core_
 #define NAME "re4coop"                                   /* also names the report: NAME.txt */
 #define VERSION "1"
 #endif
+#ifdef BUILD                                             /* which one is running is in front of everything that is shown */
+#define WHO NAME " " BUILD
+#define WHOLE NAME " " VERSION ", build " BUILD
+#else
+#define WHO NAME
+#define WHOLE NAME " " VERSION
+#endif
 #ifndef WAIT_S
 #define WAIT_S 0                                         /* 0: stay with the game until it closes */
 #endif
@@ -46,11 +53,21 @@ static bool worth(const char *l) {
     if (strstr(l, "] MARK ") || strstr(l, "FATAL ERROR")) more = 60;
     return more-- > 0 || (more = 0, strstr(l, "] ERROR ") || !strncmp(l, "[lua error]", 11));
 }
+/* What only says how it is going is not shown with "Debug messages" off, an option of the menu of the co-op. It is looked at
+ * each time: it may have changed while the game was open. Problems are always shown. */
+static void tell(const char *m) {
+    static char b[4096]; char p[256], *k;
+    snprintf(p, sizeof p, "%s/data/coop_settings.json", plat_dir());
+    FILE *f = fopen(p, "rb"); size_t n = f ? fread(b, 1, sizeof b - 1, f) : 0;
+    if (f) fclose(f);
+    b[n] = 0; k = strstr(b, "\"messages\"");
+    if (k && !strncmp(k + 10 + strspn(k + 10, " \t\r\n:"), "false", 5)) say("not shown: %s", m); else plat_notify(m);
+}
 static int end(int r, const char *msg) {
     char s[400];
-    snprintf(s, sizeof s, NAME ": %s", msg);
+    snprintf(s, sizeof s, WHO ": %s", msg);
     say("RESULT: %s", msg);
-    plat_notify(s);
+    if (r) plat_notify(s); else tell(s);
     if (flog) fclose(flog);
     return r;
 }
@@ -244,7 +261,7 @@ static void save_file(uint64_t mem, const Arena *h) {
         if (f && fclose(f)) ok = false;
         if (ok) { rename(p, k); ok = !rename(t, p); }
     }
-    if (ok) nsaved++; else { static int told; say("  could not save %s", name); if (!told++) plat_notify(NAME ": could not save player 2 data. See " NAME ".txt."); }
+    if (ok) nsaved++; else { static int told; say("  could not save %s", name); if (!told++) plat_notify(WHO ": could not save player 2 data. See " NAME ".txt."); }
     put(mem + offsetof(Arena, out_state), &zero, 4);
 }
 static uint64_t tsc_rate(void) {
@@ -274,7 +291,7 @@ static uint32_t drain(uint64_t mem, uint32_t from, uint32_t to) {
         char *at = strstr(l, "] @");                     /* the script wants it shown on screen */
         if (!at) continue;
         char m[300];
-        snprintf(m, sizeof m, NAME ": %s", at + 3);
+        snprintf(m, sizeof m, WHO ": %s", at + 3);
         if (!strncmp(at + 3, "END ", 4)) { finished = true; snprintf(last_msg, sizeof last_msg, "%s", at + 7); }
         else if (!strncmp(at + 3, "FAILED", 6)) { finished = failed = true; snprintf(last_msg, sizeof last_msg, "%s", at + 3); }
         else plat_notify(m);
@@ -329,10 +346,10 @@ static int not_this(const Proc *ps, int n) {
 }
 int main(void) {
     char msg[400];
-    plat_notify(NAME " " VERSION ": starting. Stay in the menu until the next message.");
+    tell(WHOLE ": starting. Stay in the menu until the next message.");
     mkdir(plat_dir(), 0777);
     report_opens();
-    say(NAME " " VERSION ", firmware 0x%08x", plat_firmware());
+    say(WHOLE ", firmware 0x%08x", plat_firmware());
 
     /* 1. checks: nothing is written before step 3 */
     Proc ps[16];
@@ -346,7 +363,7 @@ int main(void) {
     uint64_t v = 0, fn = base + UPDATE_AT, cave = base + CAVE_AT;
     uint8_t head[8];
     if (pid && (!rd64(pid, slot, &v) || v)) { unlink(fresh); return end(1, "the core is already loaded. Close RE4, open it again and retry."); }
-    if (crashed()) { say("the last session ended in a crash"); plat_notify(NAME ": the last session ended in a crash. Its report is " NAME "_crash.txt."); }
+    if (crashed()) { say("the last session ended in a crash"); plat_notify(WHO ": the last session ended in a crash. Its report is " NAME "_crash.txt."); }
     report_stays();
     if (!pid) return not_this(ps, n);
     say("RE4 pid %d, base 0x%llx", pid, (unsigned long long)base);

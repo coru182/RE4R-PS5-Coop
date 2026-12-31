@@ -141,7 +141,7 @@ It checks the build before writing anything, reading data only, and on any other
    ```sh
    nc -w 3 <console-ip> 9021 < re4coop.elf
    ```
-4. **Wait for "Co-op 0.1.0 alpha is ready"** and load a save you can afford to lose.
+4. **Wait for "Co-op 0.1.0 alpha is ready"** and load a save you can afford to lose. The number after `re4coop` in each message is the build that is running.
 5. **Player 2 joins** by holding the **touchpad** and pressing **Options** on the second controller.
 
 Repeat steps 2 to 5 each time you start the game. Its ray tracing option is turned off while there are two players, because two cameras cannot use it at once.
@@ -197,6 +197,7 @@ Hold **L3 + R3** for a second, on either controller. **L1 / R1** change the page
 | | Restore defaults | |
 | **Help** | The buttons of player 2 | |
 | **Report** | Mark this moment, where the report is and where to send it, version | |
+| | **Debug messages:** the notices of the mod at the top of the screen. Problems are always shown | On |
 
 The options are kept in `/data/re4core/data/coop_settings.json`.
 
