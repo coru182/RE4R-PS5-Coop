@@ -106,6 +106,7 @@ The list behind this table, with the checks that watch over each thing before a 
 | Healing by holding the button | Works on console |
 | Stopping attacks with the knife, breaking free of a grab | Not confirmed on console |
 | Ladders, chests and boxes for player 2 | Not confirmed on console |
+| The boat, the mine cart and the water scooter: whole screen for player 1, both controllers count, and player 2 is back afterwards | New in 0.1.0-alpha, not yet tested on console |
 | Scopes for player 2 | Missing |
 | Prologue, later chapters, bosses, long sessions, Separate Ways, The Mercenaries | Untested |
 

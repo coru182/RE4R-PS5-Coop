@@ -732,6 +732,7 @@ local function adopt(c)
     C.yaw, C.dist, C.free, S.asks, cast.since, cast.from = nil, nil, nil, 0, os.clock(), C.n
     C.see_yaw, C.see_pitch, C.kick.now, C.kick.shaking = nil, nil, nil, nil
     log.info("player 2 is here: " .. (C.joins or 0))
+    if C.rode then C.rode = nil log.info("the ride is over and player 2 is back: " .. (C.rides or 0)) end
     log.info(string.format("it took %.1f s", os.clock() - S.t))
     C.board.say(nil)
     S.taken = nil
@@ -766,7 +767,27 @@ function C.toggle()
     log.info("player 2 joins: " .. C.joins)
     C.wanted, C.links, C.arms, C.twin.tries, S.tries, S.taken = true, 0, 0, 0, 0, nil
     if S.stage == "failed" then go_to("idle") end
+    if C.riding then C.rode = true return C.board.say({ en = "Both controllers work here. Player 2 comes in when the ride ends.", es = "Acá sirven los dos controles. El jugador 2 entra cuando termina el viaje." }, 7) end
     C.board.say({ en = "Player 2 is joining...", es = "Entrando el jugador 2..." }, 60)
+end
+-- The boat, the cart of the mine and the water scooter have one place for whoever plays and one camera, which goes far from
+-- where player 2 would be left. Player 1 gets the whole screen, player 2 comes back when the ride ends, and meanwhile its
+-- controller is added to the one of player 1: one can steer while the other one aims.
+C.RIDES = 2                                     -- chainsaw.CameraDefine.CameraControlType.Vehicle
+function C.ride()
+    if S.stage ~= "ready" and S.stage ~= "waiting" then return end
+    if C.p2 and (C.two.waits or 0) < 8 and C.p2:call("get_IsInGrappleDamage") == true then      -- an enemy has it: first it lets go
+        C.two.waits, C.two.grab = (C.two.waits or 0) + 1, C.two.grab or { n = C.n, seen = C.n }
+        C.two.grab.lost = true
+        return
+    end
+    remove("player 1 rides something")
+    C.rides, C.rode = (C.rides or 0) + 1, true
+    C.board.say({ en = "Both controllers work here. Player 2 is back when the ride ends.", es = "Acá sirven los dos controles. El jugador 2 vuelve cuando termina el viaje." }, 7)
+end
+function C.rides_along()                        -- does what the second controller does count for player 1?
+    if not C.wanted or C.kind ~= C.RIDES or not C.riding or C.menu or not C.dev or not C.pad or C.board.holds(1) or C.board.holds(2) then return false end
+    return (C.pad:call("get_Button") or 0) & (PAD.TOUCH | PAD.OPTIONS | PAD.TRIANGLE) == 0      -- the menus are for player 1
 end
 local function spawn_step()
     if not C.wanted then return end
@@ -864,6 +885,9 @@ sdk.hook(sdk.find_type_definition("share.hid.Command"):get_method("updateKeyAssi
         local pressed = (C.pad:call("get_Button") or 0) & (C.use_bit or CROSS) ~= 0
         if not pressed then C.let = true end                       -- not with the press that picked it up
         if pressed and C.let then st.keys, st.cmd = sdk.to_managed_object(args[3]), sdk.to_managed_object(args[2]) end
+    elseif user ~= SLOT and C.riding and C.rides_along() then
+        st.keys, st.cmd = sdk.to_managed_object(args[3]), sdk.to_managed_object(args[2])
+        if not C.shared then C.shared = true log.info("the controller of player 2 is added to the one of player 1 for the ride") end
     elseif C.let and C.kind ~= 14 then C.let = nil end
     if user == 0 and (C.one.down and not C.one.held and C.n - C.one.down < 3 or C.board.holds(1)) then return sdk.PreHookResult.SKIP_ORIGINAL end
     if user ~= SLOT then return end
@@ -877,7 +901,7 @@ end, function(ret)
     local st = thread.get_hook_storage()
     if st.keys then                             -- added to what player 1 presses
         try("new item", st.keys.call, st.keys, FEED, C.dev, st.cmd, false)
-        if not C.closed then C.closed = true log.info("player 2 presses the button of the window of a new item") end
+        if C.kind == 14 and not C.closed then C.closed = true log.info("player 2 presses the button of the window of a new item") end
     end
     return ret
 end)
@@ -4106,7 +4130,8 @@ local function playing()                        -- cutscenes, shops, photo mode 
     local c = s and s:call("get_MainCameraController")
     local t = c and c:call("get_BusyCameraType")
     if t ~= C.kind then C.kind = t log.info("camera type: " .. tostring(t)) end
-    return t ~= nil and t >= 0 and t <= 5
+    if t == C.RIDES then C.riding = true elseif t and t >= 0 and t <= 5 then C.riding = nil end     -- a menu or a scene in the middle does not end it
+    return t ~= nil and t >= 0 and t <= 5 and t ~= C.RIDES
 end
 local function stray()                          -- the game only loads the ground around player 1: too far away, player 2 falls
     local p, q = C.p1:call("get_Position"), C.p2:call("get_Position")
@@ -8989,7 +9014,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
         if c then C.head1, C.body1 = addr(c:call("get_HeadUpdater")), addr(c:call("get_BodyGameObject")) end
         C.missing = c and 0 or (C.missing or 0) + 1
         if C.missing == 8 and S.stage == "ready" then try("remove", remove, "player 1 is gone") end
-        if C.missing >= 8 then C.p1 = nil end
+        if C.missing >= 8 then C.p1, C.riding = nil, nil end
         try("end of the game", hurt.watch)
         if C.p2 and try("player 2", function() return C.p2:call("get_Valid") end) ~= true then
             C.lost = (C.lost or 0) + 1
@@ -8997,6 +9022,7 @@ re.on_pre_application_entry("UpdateBehavior", function()
         else C.lost = 0 end
         if ready == 12 then __in_game() __draw.play = true log.info("player 1: " .. describe(C.p1)) end
         C.play = ready >= 16 and try("camera", playing) == true
+        if C.riding then try("ride", C.ride) end
         if C.play and S.id and C.p1 and C.n % 30 == 0 then try("camera of player 1", C.follow_one) end      -- once player 2 has been here
     end
     if C.n % 30 == 0 and ready > 0 then try("controllers", pads) end
