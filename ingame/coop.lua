@@ -4325,6 +4325,11 @@ function both.step()                            -- every frame
     both.look = C.n + 120
     local one, two = player1s(), loot.case()
     if not one or not two or addr(one) == addr(two) or not contents(one) or not contents(two) then return end
+    local wide = one:call("get_CurrInventorySize")
+    if wide and wide ~= two:call("get_CurrInventorySize") and allowed() and two:call("changeSize(chainsaw.AttacheCaseSize, System.Boolean)", wide, true) == true then      -- only if it is bigger, and before anything else has to go in
+        log.info("the case of player 2 is as big as the one of player 1 now: size " .. wide)
+        C.board.say({ en = "Player 2's case is as big as player 1's now", es = "El maletín del jugador 2 ya es tan grande como el del 1" }, 5, 2)
+    end
     if copy_guns(one, two) and (both.whole or 0) < 5 then
         both.whole = (both.whole or 0) + 1
         log.info("player 1 has a new weapon with parts on it: the case of player 2 is copied again")

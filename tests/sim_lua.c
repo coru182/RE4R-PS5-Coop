@@ -531,7 +531,7 @@ static void arms(void) {                        /* asked for a weapon of player 
 }
 /* an animation for two ends after the other one is gone, the knife stops an attack on player 2, and an enemy at its side */
 static void signs(void) {
-    static uint64_t act, bones, unit, info, other; static int n; if (n++ > 200) return;
+    static uint64_t act, bones, unit, info, other; static int n; (void)other; if (n++ > 200) return;
     if (!act) { act = obj(T_BONEACT, 0x80); bones = obj(T_BONES, 0x100); unit = obj(T_SIGNUI, 0x40); info = obj(T_PARRY, 0xA0); other = obj(T_SIGN, 0x90); }
     if (n == 20) {
         *(uint64_t *)(uintptr_t)(act + 0x28) = bones; *(uint32_t *)(uintptr_t)(act + 0x40) = 7;

@@ -68,7 +68,9 @@ local function case(cells, ...)
     function c.take(o) for i, s in ipairs(c.slots) do if s == o then table.remove(c.slots, i) show() return end end end
     function c.sum(id) local n = 0 for _, s in ipairs(c.slots) do if s.id == id then n = n + s.n end end return n end
     function c.with(id) local out = {} for _, s in ipairs(c.slots) do if s.id == id then out[#out + 1] = s end end return out[1], #out end
-    c.does = { ["getItemCountSum(chainsaw.ItemID)"] = function(_, id) return c.sum(id) end, ["pickupItem(chainsaw.Item)"] = function(_, o) return c.put(o) end,
+    c.size = 0
+    c.does = { get_CurrInventorySize = function() return c.size end, ["changeSize(chainsaw.AttacheCaseSize, System.Boolean)"] = function(_, k, more) assert(more == true) if k <= c.size then return false end cells, c.size = cells + (k - c.size) * 20, k return true end,
+        ["getItemCountSum(chainsaw.ItemID)"] = function(_, id) return c.sum(id) end, ["pickupItem(chainsaw.Item)"] = function(_, o) return c.put(o) end,
         ["add(chainsaw.Item, chainsaw.InventorySlotType)"] = function(_, o)
             for _, s in ipairs(c.slots) do if s.id == o.id then local k = math.min(o.n, THINGS[s.id][3] - s.n) s.n, o.n = s.n + k, o.n - k end end
             if o.n > 0 then c.put(item(o.id, o.n)) end
@@ -153,6 +155,10 @@ C.bag.on = true run() two.take((two.with(POWDER))) two.take((two.with(PISTOL))) 
 C.set.guns = false start(case(60, pistol, knife, item(SHOTGUN)), twins()) C.set.guns = false run(300) check(#two.slots == 2, "only if they want to")
 local scoped = item(RIFLE) scoped.parts = true start(case(60, pistol, knife, scoped), twins()) C.armt = nil run(200)
 check(C.armt and #two.slots == 2 and text():find("remembered", 1, true) and text():find("copied again", 1, true), "a weapon with parts on it: its whole case is copied again, with what is its own") C.armt = nil both.whole = 5 run(300) check(C.armt == nil, "not for ever") both.whole = nil
+---- a bigger case
+start(case(60, pistol, knife, item(RIFLE)), case(25, item(PISTOL, 1, pistol), item(KNIFE, 1, knife), item(POWDER, 5))) one.size = 1 run(3)
+check(two.size == 1 and select(2, two.with(RIFLE)) == 1 and #said == 1 and said[1]:find("as big as", 1, true) ~= nil, "a bigger case of player 1: the one of player 2 is as big, and then what is new fits: " .. said[1])
+run(300) check(#said == 1, "it is said once") two.size = 2 run(300) check(two.size == 2 and #said == 1, "never smaller") one.size = 3 C.set.guns = false run(300) check(two.size == 2, "it goes with the option for new weapons") C.set.guns = true run(130) check(two.size == 3, "and comes with it")
 ---- improved
 start(case(60, pistol, knife), twins()) run(130)
 local his = two.with(PISTOL)

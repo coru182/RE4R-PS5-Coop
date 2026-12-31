@@ -29,15 +29,22 @@ static FILE *flog;
 #ifndef REPORT_MAX
 #define REPORT_MAX (4u << 20)
 #endif
-static size_t written; static bool matters = true;       /* what the game says stops when the report is that long; how it ended is always there */
+static size_t written; static bool matters = true, full; /* what the game says stops when the report is that long; how it ended is always there */
 void say(const char *f, ...) {
     va_list a; char s[600];
     va_start(a, f); vsnprintf(s, sizeof s, f, a); va_end(a);
     printf("%s\n", s); fflush(stdout);
-    if (!flog || (!matters && written > REPORT_MAX)) return;
-    fprintf(flog, "%s\n", s); written += strlen(s) + 1;
-    if (!matters && written > REPORT_MAX) fprintf(flog, "  the report is full: from here on only the end is written\n");
+    if (!flog || (full && !matters)) return;
+    if (!matters && written > REPORT_MAX) { full = true; fprintf(flog, "  the report is full: from here on only errors, marks and the end are written\n"); }
+    else { fprintf(flog, "%s\n", s); written += strlen(s) + 1; }
     fflush(flog); fsync(fileno(flog));
+}
+/* What the game says that is written even then: errors, and a mark with what it tells. Not without end either. */
+static bool worth(const char *l) {
+    static int more;
+    if (written > 2 * REPORT_MAX) return false;
+    if (strstr(l, "] MARK ") || strstr(l, "FATAL ERROR")) more = 60;
+    return more-- > 0 || (more = 0, strstr(l, "] ERROR ") || !strncmp(l, "[lua error]", 11));
 }
 static int end(int r, const char *msg) {
     char s[400];
@@ -263,7 +270,7 @@ static uint32_t drain(uint64_t mem, uint32_t from, uint32_t to) {
     b[n] = 0;
     minutes();
     for (char *l = strtok(b, "\n"); l; l = strtok(NULL, "\n")) {
-        matters = false; say("  | %s", l); matters = true;
+        matters = worth(l); say("  | %s", l); matters = true;
         char *at = strstr(l, "] @");                     /* the script wants it shown on screen */
         if (!at) continue;
         char m[300];

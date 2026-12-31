@@ -28,4 +28,14 @@ with tempfile.TemporaryDirectory() as d:
     out=[subprocess.run([exe],env={**os.environ,"MODE":m,"OUT":d},capture_output=True,text=True).stdout for m in ("dirty","nofunc","nofunc")]
     told=["ended in a crash. Its report is re4lua_crash.txt" in o for o in out]
     g=told==[False,True,False] and open(d+"/re4lua_crash.txt").read()==old; ok&=g; print("OK " if g else "FAIL","report: after a crash",told)
+# one that grows too long stops there, except for errors, marks with what comes after them, and how it ended
+with tempfile.TemporaryDirectory() as d:
+    os.mkdir(d+"/mod"); shutil.copy(os.environ["WRAPPERS"],d+"/wrappers.bin")
+    open(d+"/mod/a.lua","w").write("""__short = 5
+local function some(a, b) for i = a, b do log.info("line " .. i .. string.rep(" .", 25)) end end
+some(1, 900) log.info("ERROR something: it broke") some(901, 1000) log.info("MARK 1, at frame 3") some(1001, 1200) log.info("ERROR something else: it broke too")""")
+    subprocess.run([exe.replace("re4lua_pc","re4full_pc")],env={**os.environ,"MODE":"ok","OUT":d},capture_output=True,text=True)
+    t=open(d+"/re4lua.txt").read(); n=[int(l.split("line ")[1].split()[0]) for l in t.split("\n") if "] line " in l]
+    g=t.count("the report is full")==1 and n[0]==1 and 200<n.index(1001)<400 and n[n.index(1001):]==list(range(1001,1060)) and "ERROR something: it broke" in t and "ERROR something else" in t and "MARK 1" in t and "RESULT: OK" in t and len(t)<40000
+    ok&=g; print("OK " if g else "FAIL","report: a full one,",len(n),"lines of 1200 and",len(t),"bytes")
 raise SystemExit(not ok)

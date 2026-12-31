@@ -103,14 +103,17 @@ SELF := -DNAME='"re4lua"' -DVERSION='"1"' -DSCRIPT='"ingame/selftest.lua"' -DDET
 SIM  := -DNO_BLACK_BOX -Ihost -Iingame $(LOADER_SRC) tests/sim_lua.c host/image.c -lpthread -lm -ldl
 re4lua_pc: tests/sim_lua.c tests/sim_types.h host/image.c $(LOADER_SRC) $(LOADER_DEP)
 	$(CC) $(CFLAGS) $(SELF) -DWAIT_S=$(WAIT) -o $@ $(SIM)
+# The same with a report that is full very soon.
+re4full_pc: tests/sim_lua.c tests/sim_types.h host/image.c $(LOADER_SRC) $(LOADER_DEP)
+	$(CC) $(CFLAGS) $(SELF) -DWAIT_S=$(WAIT) -DREPORT_MAX=20000 -o $@ $(SIM)
 re4coop_pc: tests/sim_lua.c tests/sim_types.h host/image.c $(LOADER_SRC) $(LOADER_DEP)
 	$(CC) $(CFLAGS) $(COOP) -DWAIT_S=$(WAIT) -o $@ $(SIM)
 re4arms_pc: tests/sim_lua.c tests/sim_types.h host/image.c build/arsenal.lua $(LOADER_SRC) $(LOADER_DEP)
 	$(CC) $(CFLAGS) $(ARMS) -DWAIT_S=$(WAIT) -o $@ $(SIM)
-test-core: re4lua_pc re4coop_pc re4arms_pc
+test-core: re4lua_pc re4full_pc re4coop_pc re4arms_pc
 	python3 tests/test_lua.py
 	python3 tests/test_coop.py
-regression: re4host re4dump_pc re4hook_pc run_lua re4lua_pc re4coop_pc re4arms_pc
+regression: re4host re4dump_pc re4hook_pc run_lua re4lua_pc re4full_pc re4coop_pc re4arms_pc
 	python3 tests/regression.py
 
 # ---- PS5 payloads ---------------------------------------------------------
