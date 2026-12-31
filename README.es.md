@@ -92,7 +92,7 @@ Con **L1 / R1** se cambia de página y con **Círculo** se cierra. El juego sigu
 | | Balas infinitas: no, para el jugador 2 o para los dos | No |
 | | Daño que recibe: normal, la mitad o nada | Normal |
 | | Copiar el maletín del jugador 1: todo lo que lleva ahora, también las armas nuevas | |
-| | Provisiones para los dos: materiales, balas y hierbas, lo que entre. Lo que recibe el jugador 1 queda guardado en la partida | |
+| | Provisiones para los dos: materiales, balas, hierbas y piezas para sus armas, lo que entre. Lo que recibe el jugador 1 queda guardado en la partida | |
 | | Entrar automáticamente al cargar una partida | No |
 | Controles | Velocidad de cámara, velocidad al apuntar, invertir eje vertical | 100 %, 100 %, no |
 | | Vibración, efecto de los gatillos y parlante del segundo control | Sí |

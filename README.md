@@ -81,11 +81,12 @@ The list behind this table, with the checks that watch over each thing before a 
 | Gun, arms, head and camera of player 2 following its crosshair, with the numbers the game has for each weapon | Works on console |
 | Opening, pushing and bursting doors | Works on console |
 | Damage, falling and lifting each other | Works on console |
-| Kicks and finishing moves for player 2 | Works on console |
+| Kicks and finishing moves for player 2 | Works on console. The original button over the enemy, and its mark while aiming, are new and not confirmed |
 | Player 2 picking things up | Works on console: ammunition, herbs, resources, grenades and knives are theirs. Weapons, treasures, keys and money go to player 1 |
 | Case of player 2: opening at once, moving, turning, sorting, equipping, loading guns, setting the D-pad | Works on console |
 | Case of player 2: combining, stacking, crafting | Works on console |
-| Case of player 2: using herbs, parts of guns, laser sight, discarding | New in 0.1.0-alpha, not yet tested on console |
+| Case of player 2: using herbs, parts of guns, laser sight | Works on console |
+| Case of player 2: the original list of parts and the question before throwing something away | New in 0.1.0-alpha, not yet tested on console |
 | Weapons with the D-pad, each player their own | Works on console |
 | Health, ammunition, D-pad panel and icons of player 2, with its own numbers | Works on console |
 | Quick turn of player 2 (stick back and Circle), with its camera | New in 0.1.0-alpha, not yet tested on console |
@@ -98,11 +99,12 @@ The list behind this table, with the checks that watch over each thing before a 
 | Joining and leaving with the second controller at any moment, co-op menu | Works on console |
 | Original panels around the case of player 2: name and description, buttons, options, D-pad | Works on console |
 | Speaker of controller 2 | New in 0.1.0-alpha, not confirmed on console |
-| Playing with the controllers of PlayStation VR2 turned on, or with more than two connected | New in 0.1.0-alpha, not yet tested on console |
+| Playing with the controllers of PlayStation VR2 turned on | Works on console. With more than two DualSense connected it is not confirmed |
 | Player 2 looks like Ada, Ashley or Luis, each with their own proportions | Works on console, with the characters that are loaded in that part of the game. Changing it without leaving is new, not yet tested on console |
 | Friendly fire | Works on console from player 2 to player 1; the other way round is not confirmed |
 | What player 2 carries and how it is arranged, kept after scenes and for each save slot | New in 0.1.0-alpha, not yet tested on console |
-| Healing by holding the button, stopping attacks with the knife, breaking free of a grab | Not confirmed on console |
+| Healing by holding the button | Works on console |
+| Stopping attacks with the knife, breaking free of a grab | Not confirmed on console |
 | Ladders, chests and boxes for player 2 | Not confirmed on console |
 | Scopes for player 2 | Missing |
 | Prologue, later chapters, bosses, long sessions, Separate Ways, The Mercenaries | Untested |
@@ -173,7 +175,7 @@ In the case of player 2:
 | | Infinite ammo: off, for player 2 or for both | Off |
 | | Damage taken: normal, half or none | Normal |
 | | Copy player 1's case: everything they are carrying, new weapons included | |
-| | Supplies for both: materials, ammunition and herbs, as much as fits. What player 1 gets is saved with the game | |
+| | Supplies for both: materials, ammunition, herbs and parts for their guns, as much as fits. What player 1 gets is saved with the game | |
 | | Join automatically when a save is loaded | Off |
 | Controls | Camera speed, aiming speed, invert vertical axis | 100 %, 100 %, off |
 | | Vibration, trigger effect and speaker of the second controller | On |

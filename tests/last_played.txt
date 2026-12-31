@@ -1,52 +1,57 @@
-build 9, commit 94ed589
-18	info @Co-op #.# alpha is ready. Load your game. Player # joins with its touchpad held and Options.
+build 10, commit bdd21cf
+19	info @Co-op #.# alpha is ready. Load your game. Player # joins with its touchpad held and Options.
 1	info @Co-op #.# alpha with test weapons is ready. Load your game. Player # joins with its touchpad held and Options.
 1	info D-pad of player #, direction #: allowed false, case of its own, weapon item #
-18	info P# # # #; P# chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #; list #, swapped #; moves #, looks #, came
-3	info P# # # #; P# gone; list #, swapped #; moves #, looks #, camera kept #, early looks #; commands #; stick # #, device # #; 
-17	info [draw] could not create via.gui.Rect
-17	info [draw] layer ready: base layer #, # elements hidden, output #
-18	info [draw] layer ready: base plñ😀#, # elements hidden, output #
-17	info [draw] output #: # via.gui.Circle visible
-18	info [draw] output #: # via.gui.Rect visible
-18	info [draw] output #: # via.gui.Text visible
-18	info [draw] output #: segment #
-17	info ammunition of player #: # / #
+19	info P# # # #; P# chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #; list #, swapped #; moves #, looks #, came
+2	info P# # # #; P# gone; list #, swapped #; moves #, looks #, camera kept #, early looks #; commands #; stick # #, device # #; 
+18	info [draw] could not create via.gui.Rect
+18	info [draw] layer ready: base layer #, # elements hidden, output #
+19	info [draw] layer ready: base plñ😀#, # elements hidden, output #
+18	info [draw] output #: # via.gui.Circle visible
+19	info [draw] output #: # via.gui.Rect visible
+19	info [draw] output #: # via.gui.Text visible
+19	info [draw] output #: segment #
+1	info a part of a gun changed: its owner has no camera of the game and gets an empty one for that
+2	info a part of a gun of player # changed, but the game has no camera to copy: left out
+18	info ammunition of player #: # / #
 1	info an animation for two ended after the other character was gone: nothing to put back
 3	info bones of Ada: there are none to look at
 1	info both players are down: the game ends
-19	info build #
-18	info camera # and the weapons: shots #, kicks #, shakes # (# of movements, # of the world), up to # cm and # degrees, # left out
+20	info build #
+19	info camera # and the weapons: shots #, kicks #, shakes # (# of movements, # of the world), up to # cm and # degrees, # left out
 1	info camera # has: chainsaw.FloatIconGuiBehavior
-15	info camera # has: via.render.LDRPostProcess
+16	info camera # has: via.render.LDRPostProcess
 1	info camera # has: via.render.VolumetricFogControl
-17	info camera # like the one of the game: its place
-16	info camera # like the one of the game: its place while aiming
-18	info camera # like the one of the game: lent # times, left there #; situations ; without numbers #; range # down and # up
+18	info camera # like the one of the game: its place
+17	info camera # like the one of the game: its place while aiming
+19	info camera # like the one of the game: lent # times, left there #; situations ; without numbers #; range # down and # up
 1	info camera # like the one of the game: lent to its arms and head
-17	info camera # like the one of the game: ten seconds without trouble
-18	info camera #: # of the way back, stopped # times; interfaces followed #, corrected # times
-17	info camera #: # settings, # failed
-15	info camera #: LDRPostProcess, # settings, # failed
+18	info camera # like the one of the game: ten seconds without trouble
+19	info camera #: # of the way back, stopped # times; interfaces followed #, corrected # times
+18	info camera #: # settings, # failed
+16	info camera #: LDRPostProcess, # settings, # failed
 1	info camera #: VolumetricFogControl, # settings, # failed
-17	info camera #: at # # #, rotation # # # #, fov #, near #, far #, aspect #, type #/#
-15	info camera #: color correction, # settings, # failed
-17	info camera #: output #, region # # # #, quality #, scale #, interleave false, own layer false, clipping false, manual aspect false, cutscene false
-17	info camera #: walls on layer #, mask #
-18	info camera type: #
-14	info case measured with fov #, screen # wide, corrected # times
+18	info camera #: at # # #, rotation # # # #, fov #, near #, far #, aspect #, type #/#
+16	info camera #: color correction, # settings, # failed
+18	info camera #: output #, region # # # #, quality #, scale #, interleave false, own layer false, clipping false, manual aspect false, cutscene false
+18	info camera #: walls on layer #, mask #
+19	info camera type: #
+15	info case measured with fov #, screen # wide, corrected # times
 3	info case of player # as it was: # taken out, # put in, # without room
 1	info case of player #: closed, by its player
 1	info case of player #: closed, not the moment
 1	info case of player #: item # (Ammunition), kind #, # x # at # #, turned false, #
 1	info case of player #: no getNameMsgID for item #: empty
 1	info case of player #: open, # x #, # things
-18	info case of player #: opened # times, # things, moved #, without picture #
-17	info chainsaw.FloatIconGuiBehavior: panel nil at # #, scaled true
-15	info color: on false, tables  |  | , blend #, #
-18	info context: chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
-18	info controller # given to user #: true
-18	info controller of player #: vibrations given #; kept from controller #: # and # + # recordings, speaker # times; in its own speaker #; the game: # vibrations, 
+19	info case of player #: opened # times, # things, moved #, without picture #
+18	info chainsaw.FloatIconGuiBehavior: panel nil at # #, scaled true
+16	info color: on false, tables  |  | , blend #, #
+19	info context: chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
+19	info controller # given to user #: true
+19	info controller of player #: vibrations given #; kept from controller #: # and # + # recordings, speaker # times; in its own speaker #; the game: # vibrations, 
+18	info controllers, one by one: # is a DualSense of user #, player #; # is a DualSense of user #, player #
+1	info controllers, one by one: # is a DualSense of user #, player #; # is a PS VR# Sense of user #, not for playing; # is a DualSense of user #, player #
+1	info controllers: connected #, #, #; user # has # (# devices), user # has # (# devices)
 18	info controllers: connected #, #; user # has # (# devices), user # has # (# devices)
 18	info controllers: connected #, #; user # has # (# devices), user # has nil (# devices)
 3	info costume of Ada: kind #, number #, # files, found: 
@@ -56,98 +61,98 @@ build 9, commit 94ed589
 1	info deadly attack of plñ😀#: # m from player #, # m from player #, hits # and # frames ago: it was player #
 1	info deadly grapple of the chainsaw on player # left out
 1	info death of a hit held back: player #, by nobody
-16	info door icon of player # at # #, # m away
-18	info doors: player # reached # areas, used #
+17	info door icon of player # at # #, # m away
+19	info doors: player # reached # areas, used #
 1	info endless ammunition: the game asks, and is told so
-17	info first shot of player #: kick true, shake true, its own numbers false, as the game says it
-18	info floor for player #: walls on layer #, mask #
+18	info first shot of player #: kick true, shake true, its own numbers false, as the game says it
+19	info floor for player #: walls on layer #, mask #
 1	info fog in the air, camera #/camera #: on false/false, running false/false, clouds #/#
-18	info fog in the air: player # has none
+19	info fog in the air: player # has none
 1	info fog of player #: ten seconds without trouble
 6	info full screen
 1	info grab ended: the player is down
 1	info grab of player # over after # frames, taken back # m in total
 1	info grab of player #, frame #: # m from the start, at # # #, enemy at # # #, grapple false
-17	info health bar of player # on screen
-18	info health: hits #, falls #, between players # left out and # not, down nil
+18	info health bar of player # on screen
+19	info health: hits #, falls #, between players # left out and # not, down nil
 6	info health: hits #, falls #, between players # left out and # not, down player #
-3	info hit between players left out: # to player #
-18	info interface # was already open
-17	info interface plñ😀#: output #, own texture false, screen # x #, scales # # | # #, size kept #; nil:none@#,#
-18	info interfaces of the case: plates, numbers and cursor not copied, shown # times, # things, told # times, failed #
-17	info interfaces on output #: #
-17	info interfaces outside output #: 
-14	info inventory asked for: full screen before it appears, fov # to #
-17	info inventory of player # kept apart: chainsaw.CsInventoryController
-18	info it took # s
-17	info items copied: #
-18	info items: player # took #, # more for player #, # out of sight
-17	info kick of player #, weapon #: up #, to the side #, # s, the stick may end it after # of it
+4	info hit between players left out: # to player #
+19	info interface # was already open
+18	info interface plñ😀#: output #, own texture false, screen # x #, scales # # | # #, size kept #; nil:none@#,#
+19	info interfaces of the case: plates, numbers and cursor not copied, shown # times, # things, told # times, failed #
+18	info interfaces on output #: #
+18	info interfaces outside output #: 
+15	info inventory asked for: full screen before it appears, fov # to #
+18	info inventory of player # kept apart: chainsaw.CsInventoryController
+19	info it took # s
+18	info items copied: #
+19	info items: player # took #, # more for player #, # out of sight
+18	info kick of player #, weapon #: up #, to the side #, # s, the stick may end it after # of it
 1	info kinds of character with a costume here: #
 2	info kinds of character with a costume here: # #
-15	info linear color steps: #
-17	info main camera after creating camera #: plñ😀#
+16	info linear color steps: #
+18	info main camera after creating camera #: plñ😀#
 1	info melee of player #: Finish offered (type #), enemy # m away
 1	info melee of player #: Kick offered (type #), enemy # m away
 1	info melee of player #: button pressed for Finish
 1	info melee of player #: button pressed for Kick
-18	info melee: offered to player # # times, asked #, behind a wall #
+19	info melee: offered to player # # times, asked #, behind a wall #
 3	info menu of the co-op opened by player #
-18	info menu open: #
-18	info menus closed
-18	info models of the case: off, copied not yet, # things known, # without model, asked #, shown # times, failed #
+19	info menu open: #
+19	info menus closed
+19	info models of the case: off, copied not yet, # things known, # without model, asked #, shown # times, failed #
 1	info panels of the case: name and description not made, opened # times; buttons not made, opened # times; options not made, opened # times; register shortcut no
-17	info pending weapons cleared: #
-18	info place # for player #: left, # m, its floor # from the one of player #; not good: right: a wall
-18	info places for player #: walls on layer #, mask #
-18	info player # after # s: at # # #, # m from where it was placed, on the floor true, body drawn false, # of # pieces drawn
-18	info player # button: #
+18	info pending weapons cleared: #
+19	info place # for player #: left, # m, its floor # from the one of player #; not good: right: a wall
+19	info places for player #: walls on layer #, mask #
+19	info player # after # s: at # # #, # m from where it was placed, on the floor true, body drawn false, # of # pieces drawn
+19	info player # button: #
 3	info player # can look like: Ada
-17	info player # carries now: equipped item #, ammunition #
-17	info player # carries: equipped item #, ammunition #
+18	info player # carries now: equipped item #, ammunition #
+18	info player # carries: equipped item #, ammunition #
 1	info player # changes without leaving
-18	info player # created: chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
-17	info player # had: equipped item #, ammunition #
+19	info player # created: chainsaw.PlayerBaseContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
+18	info player # had: equipped item #, ammunition #
 1	info player # has weapon # in hand
 1	info player # heals with item #: +#, health #
 1	info player # heals with player #: # to #
 2	info player # hit: # to # by nobody, reaction #
-3	info player # hit: # to # by plñ😀#, reaction #
+4	info player # hit: # to # by plñ😀#, reaction #
 3	info player # hit: # to # by something else, reaction #
 1	info player # hit: # to # by something else, reaction #, held
-18	info player # id: nil
-7	info player # is back on its feet (lifted by player #), health #/#
-5	info player # is down: deadly attack, kind #
-5	info player # is down: no health left
-18	info player # is here: #
-16	info player # is next to plñ😀#, chainsaw.InteractTriggerKey: chainsaw.GmDoorBase, check #, key #
+19	info player # id: nil
+8	info player # is back on its feet (lifted by player #), health #/#
+6	info player # is down: deadly attack, kind #
+6	info player # is down: no health left
+19	info player # is here: #
+17	info player # is next to plñ😀#, chainsaw.InteractTriggerKey: chainsaw.GmDoorBase, check #, key #
 1	info player # is warned: parry #, dodge nil, knife true
-18	info player # joins: #
+19	info player # joins: #
 1	info player # leaves
 2	info player # looks like Ada after # s, nil meshes
 1	info player # looks like Ada after # s, nil meshes, without leaving
-18	info player # looks like player # after # s, nil meshes
+19	info player # looks like player # after # s, nil meshes
 1	info player # picks up item # (Ammunition): # of #, carries #
 1	info player # picks up item # (Grenade): # of #, carries #
-18	info player # reads user #
+19	info player # reads user #
 1	info player # started the death of the game
-15	info player # uses the door or object plñ😀#: button, running false
-14	info player # uses the door or object plñ😀#: stick, running false
+16	info player # uses the door or object plñ😀#: button, running false
+16	info player # uses the door or object plñ😀#: stick, running false
 3	info player # will look like Ada
-18	info player #: chainsaw.ChCommonPlContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
-19	info pulse: frame #, co-op # ms (max #), hooks #, waits #, memory # KB
+19	info player #: chainsaw.ChCommonPlContext, valid true, head true, body true, health #/#, user #, stage #, at # # #
+20	info pulse: frame #, co-op # ms (max #), hooks #, waits #, memory # KB
 1	info ray tracing does not go off
-18	info ray tracing option: #
+19	info ray tracing option: #
 1	info removing player #: a deadly attack does not let it go
 2	info removing player #: another character
 1	info removing player #: it left
 1	info removing player #: player # is gone
 1	info removing player #: the game took it for dead
-18	info requested: head #, body #
-18	info requesting player #: kind #, costume #
+19	info requested: head #, body #
+19	info requesting player #: kind #, costume #
 2	info requesting player #: kind #, costume #, looking like Ada
-18	info reticle of player #: asked for # times, state already cleared #, kept on #, closed #
-17	info screen split
+19	info reticle of player #: asked for # times, state already cleared #, kept on #, closed #
+18	info screen split
 1	info second interface: action guide of the game in use for player #
 1	info second interface: action guide: chainsaw.ItemNoticeGuiControlBehavior, mould none, # panels, single #
 1	info second interface: action guide: panel chainsaw.FloatIconGuiBehavior, ready true
@@ -209,13 +214,12 @@ build 9, commit 94ed589
 1	info second interface: log: panel chainsaw.FloatIconGuiBehavior, ready true
 1	info second interface: log: phase #, drawn false
 1	info second interface: log: set up true, panels #
-1	info second interface: making; in use: ; not seen yet: health, ammunition, knife, weapon shortcuts, icon, item preview, action guide, large warning, grapple war
 1	info second interface: melee of the game in use for player #
 1	info second interface: melee: chainsaw.VitalGuiControlBehavior, mould none, # panels, single #
 1	info second interface: melee: panel chainsaw.FloatIconGuiBehavior, ready true
 1	info second interface: melee: phase #, drawn false
 1	info second interface: melee: set up true, panels #
-18	info second interface: off; in use: ; not seen yet: health, ammunition, knife, weapon shortcuts, icon, item preview, action guide, large warning, grapple warnin
+19	info second interface: off; in use: ; not seen yet: health, ammunition, knife, weapon shortcuts, icon, item preview, action guide, large warning, grapple warnin
 1	info second interface: on; in use: health, ammunition, knife, weapon shortcuts, icon, item preview, action guide, large warning, grapple warning, small warning,
 1	info second interface: panel put together: chainsaw.FloatIconGuiBehavior
 1	info second interface: reticle of the game in use for player #
@@ -251,17 +255,17 @@ build 9, commit 94ed589
 3	info the game loaded slot #: player # has a case of its own there
 3	info the game was saved in slot #: case of player # saved too
 1	info the interface of the game follows player #
-18	info the speaker of controller # is asked for: listener #, user #, settings abc
-18	info the speaker of controller # is on: listener #, device #, number #
+19	info the speaker of controller # is asked for: listener #, user #, settings abc
+19	info the speaker of controller # is on: listener #, device #, number #
 3	info this look comes without: Body, Head, Hair
 1	info trigger of player #, #: power #, rate #, from # to #
-16	info trigger: weapon #, gun false, equipped item #, ammunition #; shots #, sight #, skipped #; can shoot false/false, can fire false, gun empty false, holding f
+17	info trigger: weapon #, gun false, equipped item #, ammunition #; shots #, sight #, skipped #; can shoot false/false, can fire false, gun empty false, holding f
 1	info turning ray tracing off, requestSetCurrentOptionValue
 1	info turning ray tracing off, setCurrentOptionValue
 1	info vibration asked by a sound: plñ😀#, of player # false
 1	info vibration asked by a sound: plñ😀#, of player # true
-16	info vibration given to player #: a shot
-9	info vibration given to player #: a wound
-17	info view of player # after a shot: up # at frame #, # after #
+17	info vibration given to player #: a shot
+10	info vibration given to player #: a wound
+18	info view of player # after a shot: up # at frame #, # after #
 1	info warnings of player #: found
-17	info weapon handed over: #
+18	info weapon handed over: #

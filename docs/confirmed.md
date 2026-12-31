@@ -5,11 +5,15 @@ the checks that watch over it. `make regression` runs all the tests, goes throug
 what the script does in every test with what the last version played on a console did, call by call. A new version is not
 published if a line is lost, or if something is done differently that was not meant to be.
 
-Last version played on a console: build 9, commit 94ed589
+Last version played on a console: build 10, commit bdd21cf
 
-What was found broken in it, so what is done differently there is meant to be: putting a part on a gun of player 2 closed the
-game; the herbs of player 2 could not be used; and with the controllers of PlayStation VR2 turned on, one of those was taken
-for the second controller, so player 2 could not join or move.
+What was found broken in it, so what is done differently there is meant to be: holding the button to heal said that there was
+nothing to heal with when only mixed herbs that also raise the limit were left, and wrote on the screen how much it had healed;
+what could be kicked by player 2 was told with a drawn icon, and not at all while aiming; the list of parts was the drawn one,
+because the original had been left out after a closing of the game that was not its fault; throwing something away asked
+without a yes and a no; mixed herbs had a grey picture instead of their model, which was also seen over what was being
+examined; the picture and the light of the things nearby were not on the half of player 2; and only player 2 got parts for its
+gun with the supplies.
 
 | What | Seen in | Checked by |
 |---|---|---|
@@ -54,6 +58,10 @@ for the second controller, so player 2 could not join or move.
 | Supplies for both | build 9 | supply: both get things, and are told; supply: with room left to make them; supply: with little room it stops while there is still some; supply: asking again does not give more |
 | The list of recipes, whole | build 9 | panels: the recipes, from the first frame: every line whole, also what shows for how long the button is held; panels: with more recipes than what fits |
 | Making things with player 2, and mixing its herbs | build 9 | case: held: takes the materials and gives the result; case: with what it takes |
+| With the controllers of PlayStation VR2 turned on, player 2 has the other DualSense | build 10 | pads: with the ones of the headset in the middle, the second one is the other DualSense; pads: the headset is turned off: nothing changes; pads: the headset first; coop: controller 30 given to user 2: true |
+| Parts are put on a gun of player 2 and taken off it | build 10 | coop: a part was put on the gun of player 2; coop: gets an empty one for that; case: put on, and it is seen there; case: taken off; case: it closed: only this session goes without them |
+| The laser of its gun ends at what is under its crosshair | build 10 | coop: the laser of player 2 ends at what is under its crosshair |
+| Herbs of player 2 heal it, from the case and holding the button | build 10 | case: a herb can be used; case: that one, and it heals; herbs: 400 are missing: the smallest one that is enough; coop: player 2 heals with item 800: +300, health 800 |
 
 ## Not seen on a console yet
 
@@ -65,14 +73,15 @@ These have tests too, but nobody has told how they go in the real game.
 | The blood of low health on the half of whoever has it | twin: player 2 has little health: the blood is on its half; twin: a hit to player 2 is noted; twin: a hit to player 1 shows at once, on the other half |
 | Its look changes at once, without leaving | look: with the menu closed it looks like Ada in; look: it changes with the menu open; look: several in a row: the last one stays; look: it cannot change there: it leaves and comes back; coop: player 2 changes without leaving |
 | What player 2 picks up joins the piles it has | supply: what player 2 picks up joins what it had |
-| The list of parts of a gun | panels: the parts too; case: put on, and it is seen there |
-| Herbs of player 2 heal it | case: a herb can be used; case: that one, and it heals; herbs: 400 are missing: the smallest one that is enough; herbs: one that also raises the limit; coop: player 2 heals with item 800: +300, health 800 |
-| Parts are put on a gun of player 2 and taken off it | coop: a part was put on the gun of player 2; coop: gets an empty one for that; case: put on, and it is seen there; case: taken off; case: it closed: only this session goes without them |
-| The laser of its gun ends at what is under its crosshair | coop: the laser of player 2 ends at what is under its crosshair |
-| With the controllers of PlayStation VR2 turned on, player 2 has the other DualSense | pads: with the ones of the headset in the middle, the second one is the other DualSense; pads: the headset is turned off: nothing changes; pads: the headset first; coop: controller 30 given to user 2: true |
+| The list of parts of a gun, with the panel of the game | panels: the parts too; case: put on, and it is seen there; panels: what is changed from a list has a note of its own; panels: and then the list is not to blame |
+| Holding the button also uses the herbs that raise the limit, the last ones, and writes nothing | herbs: only the one that raises the limit is left: it is the one; herbs: it heals, and the limit of both goes up, as when it is used in the case; herbs: the one that raises the limit is the last one to go; herbs: without a word: the bar of the game is what says it |
+| What player 2 can kick or finish has the icon of the game, or its mark while it aims or is far | melee: an enemy to kick: the button of the game over it, and nothing drawn here:; melee: player 2 aims at it: the mark of the game, without the button:; melee: it stops aiming: the button is back; melee: too far to be kicked: the mark; melee: player 1 has its own enemy, on its half |
+| Mixed herbs with their model, and no picture over what is examined | models: and the models that the game has not loaded come up as well; models: with their files, in their place; models: its picture is only there when it takes too long |
 | A controller turned off and on again is still the one of the same player | pads: on again, it is the same one with another number; pads: both off, and the one of player 2 comes back first; pads: and player 1 gets back the one it had |
 | Any other controller can become the one of player 2 | pads: somebody asks to come in with the third: it does; pads: nobody has it in their hands; pads: the other one cannot take its place while it is played |
-| Throwing things away | case: it asks before throwing something away |
+| Throwing things away, asking with the question of the game | case: with a yes and a no, and it starts from no; case: the question of the game, with its own text, and no is lit; case: up: yes, and it sounds by itself; panels: the question is on the screen; panels: it closes, still without touching them, and now the note goes away |
+| Supplies: parts that go with the gun of each one | supply: player 1: two parts that go with its gun; supply: player 2: two parts that go with its gun; supply: nor another part to whoever throws it away |
+| A closing of the game leaves out only what had never been seen working | panels: only one that has never been seen is suspected, and only while it is on the screen:; panels: from then on there is nothing to note |
 | Player 1 hurting player 2, if they choose to | leave: unless they choose to |
 | The right stick does not move the camera while the case is open | case: both sticks do nothing here |
 | The picture and the name of what player 2 has at hand, on its half | preview: it is on the half of player 2; preview: over the item, as its camera sees it; preview: each player beside a different one: each half with its own; preview: a door has a button and no preview |
