@@ -38,6 +38,7 @@ The first public version. What has been played on a console and what has only be
 - Weapons, treasures, keys and money are picked up for player 1, who is the one with the save
 - Scenes, shops and the map are seen on the whole screen, by both
 - Ray tracing is off while there are two players
+- With High Frame Rate on in the options of the game, it closes when player 2 joins. Turn it off before loading
 - Player 2 has no motion aiming
 - The characters for player 2 are the ones that the game has loaded in that place
 

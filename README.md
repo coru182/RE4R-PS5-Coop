@@ -140,7 +140,7 @@ It checks the build before writing anything, reading data only, and on any other
 ## Getting started
 
 1. **Get the payload.** Take `re4coop.elf` from [Releases](../../releases), or [build it](docs/building.md).
-2. **Open the game** with both controllers on, and stay in the main menu.
+2. **Open the game** with both controllers on, and stay in the main menu. If **High Frame Rate** is on in its graphics options, turn it off: with it on, the game closes when player 2 joins ([#1](../../issues/1)).
 3. **Send `re4coop.elf`** to your ELF loader, usually on port 9021:
    ```sh
    nc -w 3 <console-ip> 9021 < re4coop.elf

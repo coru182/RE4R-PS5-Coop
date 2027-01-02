@@ -109,7 +109,7 @@ Antes de escribir nada comprueba la versión, leyendo solo datos, y con cualquie
 ## Cómo empezar
 
 1. **Bajá** `re4coop.elf` de [Releases](../../releases), o [compilalo](docs/building.md).
-2. **Abrí el juego** con los dos controles prendidos y quedate en el menú principal.
+2. **Abrí el juego** con los dos controles prendidos y quedate en el menú principal. Si en sus opciones gráficas está prendido **High Frame Rate**, apagalo: con eso prendido el juego se cierra cuando entra el jugador 2 ([#1](../../issues/1)).
 3. **Mandá `re4coop.elf`** a tu cargador de ELF, normalmente en el puerto 9021:
    ```sh
    nc -w 3 <ip-de-la-consola> 9021 < re4coop.elf
