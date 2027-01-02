@@ -55,6 +55,7 @@ test: re4host re4dump_pc re4hook_pc run_lua
 	./run_lua tests/test_bones.lua
 	./run_lua tests/test_hip.lua
 	./run_lua tests/test_eyes.lua
+	./run_lua tests/test_fast.lua
 	./run_lua tests/test_sign.lua
 	./run_lua tests/test_grab.lua
 	./run_lua tests/test_shape.lua
@@ -103,9 +104,10 @@ build/case.lua: ingame/case.json
 	{ printf '__case = [==['; cat $<; printf ']==]\n'; } > $@
 # One loader, two scripts: the co-op, which stays until the game closes, and a self test that detaches.
 BUILD := $(shell sed -n 's/^C\.VERSION, C\.BUILD = "[^"]*", \([0-9]*\).*/\1/p' ingame/coop.lua)
-COOP := -DNAME='"re4coop"' -DVERSION='"0.1.0-alpha"' -DBUILD='"$(BUILD)"' -DSCRIPT='"ingame/coop.lua"'
+VERSION := $(shell sed -n 's/^C\.VERSION, C\.BUILD = "Co-op \([0-9.]*\) alpha".*/\1-alpha/p' ingame/coop.lua)
+COOP := -DNAME='"re4coop"' -DVERSION='"$(VERSION)"' -DBUILD='"$(BUILD)"' -DSCRIPT='"ingame/coop.lua"'
 # The co-op with a shotgun, a submachine gun and endless ammunition for player 2, to try things faster.
-ARMS := -DNAME='"re4coop"' -DVERSION='"0.1.0-alpha"' -DBUILD='"$(BUILD)"' -DSCRIPT='"build/arsenal.lua"'
+ARMS := -DNAME='"re4coop"' -DVERSION='"$(VERSION)"' -DBUILD='"$(BUILD)"' -DSCRIPT='"build/arsenal.lua"'
 build/arsenal.lua: ingame/coop.lua
 	@mkdir -p build
 	{ printf '__arsenal = true '; cat $<; } > $@

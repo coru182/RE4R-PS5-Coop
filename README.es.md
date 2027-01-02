@@ -80,6 +80,7 @@ Un programa que se carga dentro del juego abierto, trae Lua 5.4 y ofrece funcion
 - La mano izquierda del jugador 2 en la escopeta, el rifle y las demás armas largas: con el arma baja, caminando y apuntando, igual que el jugador 1
 - Miras telescópicas y de hierro del jugador 2: con la telescópica tiene su propia imagen en el vidrio, nítida, y el jugador 1 le sigue viendo el rifle entero
 - Entrar lejos de la cámara del jugador 1, para que el jugador 2 se vea desde el primer momento
+- High Frame Rate en una PS5 Pro: puede quedar prendido, el juego no se cierra al entrar el jugador 2
 - La linterna y la luz suave de cada uno en lugares oscuros
 - Zafarse de un agarre con el cartel del juego
 - Lista de piezas original, y la pregunta antes de tirar algo
@@ -97,7 +98,7 @@ La lista completa, con las pruebas que cuidan cada cosa, está en [docs/confirme
 
 | | |
 |---|---|
-| **Consola** | Una PS5 que ya pueda ejecutar payloads ELF. Probado en una PS5 Pro con firmware 14.23 |
+| **Consola** | Una PS5 que ya pueda ejecutar payloads ELF. Probado en una PS5 Pro con firmware 14.23, y alguien avisó que anda en la 10.20 |
 | **Juego** | El remake de Resident Evil 4 para PS5, en la versión soportada: la de **176506 tipos**. `PPSA07411` (América) es la probada. `PPSA07412` (Europa) se acepta si es la misma versión, algo que todavía nadie confirmó |
 | **Controles** | Dos, cada uno con un usuario distinto (puede ser un invitado) |
 
@@ -109,15 +110,15 @@ Antes de escribir nada comprueba la versión, leyendo solo datos, y con cualquie
 ## Cómo empezar
 
 1. **Bajá** `re4coop.elf` de [Releases](../../releases), o [compilalo](docs/building.md).
-2. **Abrí el juego** con los dos controles prendidos y quedate en el menú principal. Si en sus opciones gráficas está prendido **High Frame Rate**, apagalo: con eso prendido el juego se cierra cuando entra el jugador 2 ([#1](../../issues/1)).
+2. **Abrí el juego** con los dos controles prendidos y quedate en el menú principal. Con la 0.1.0-alpha en una PS5 Pro, antes apagá **High Frame Rate** en sus opciones gráficas, porque si no el juego se cierra cuando entra el jugador 2 ([#1](../../issues/1)). Desde la 0.1.1-alpha puede quedar como esté.
 3. **Mandá `re4coop.elf`** a tu cargador de ELF, normalmente en el puerto 9021:
    ```sh
    nc -w 3 <ip-de-la-consola> 9021 < re4coop.elf
    ```
-4. **Esperá el aviso "Co-op 0.1.0 alpha is ready"** y cargá una partida que no te importe perder. El número después de `re4coop` en cada aviso es la versión de prueba (build) que está corriendo.
+4. **Esperá el aviso "Co-op 0.1.1 alpha is ready"** y cargá una partida que no te importe perder. El número después de `re4coop` en cada aviso es la versión de prueba (build) que está corriendo.
 5. **El jugador 2 entra** manteniendo el **panel táctil** y apretando **Options** en el segundo control.
 
-Los pasos 2 a 5 se repiten cada vez que se abre el juego. Mientras hay dos jugadores se apaga el trazado de rayos, porque dos cámaras no lo pueden usar a la vez.
+Los pasos 2 a 5 se repiten cada vez que se abre el juego. Mientras hay dos jugadores se apaga el trazado de rayos, porque dos cámaras no lo pueden usar a la vez. En una PS5 Pro, High Frame Rate sigue prendido, sin el escalador de la consola (PSSR), que solo sirve con la pantalla entera. Los dos vuelven a como estaban cuando se va el jugador 2.
 
 `re4coop_test.elf` es lo mismo, con un rifle con mira telescópica, una escopeta, una ametralladora y balas infinitas para el jugador 2, para probar cosas rápido. Con ese no se guarda lo que lleva el jugador 2.
 

@@ -15,7 +15,7 @@ local logs, spanish, values, done, C = {}, false, {}, {}, nil
 log = { info = function(s) logs[#logs + 1] = s end }
 os.clock = function() return now end
 local cam, S, cast = { on = false }, { stage = "ready" }, { list = { { name = "Ada" } }, look = nothing, pick = function(v) done.look = v or "none" end, changed = nil, settle = nothing }
-C = { n = 1000, BUILD = 14, VERSION = "Co-op 0.1.0 alpha", p1 = {}, p2 = {}, pad = {}, play = true, armed = 1, wanted = true, two = {}, one = {}, hands = {}, bag = { sound = nothing, close = nothing }, feel = { loosen = nothing },
+C = { n = 1000, BUILD = 14, VERSION = "Co-op 0.1.0 alpha", p1 = {}, p2 = {}, pad = {}, play = true, armed = 1, wanted = true, two = {}, one = {}, hands = {}, pssr = { working = function() return true end }, bag = { sound = nothing, close = nothing }, feel = { loosen = nothing },
     save_set = function() done.saved = (done.saved or 0) + 1 end, toggle = function() done.toggle = true end, forget = function() done.forget = true end, supply = function() done.supply = true end, state = function() logs[#logs + 1] = "THE STATE" end }
 local env = setmetatable({ C = C, S = S, cam = cam, cast = cast, min = math.min, max = math.max, RAYTRACE = 55, log = log, bring = function() done.bring = true end, SLOT = 1,
     try = function(name, f, ...) local ok, e = pcall(f, ...) if not ok then error(name .. ": " .. tostring(e), 0) end return e end,
@@ -101,7 +101,7 @@ check(find("Mark this moment"), "the option to mark a moment")
 press(2, CROSS)
 local text = table.concat(logs, "\n")
 check(menu.open == nil and text:find("MARK 1, at frame " .. C.n, 1, true) and text:find("THE STATE", 1, true), "the report says when, and what was going on")
-check(text:find("options of the game: priority 1, speed mode 0", 1, true) and text:find("options of the co-op: aim 100, alone 30, assist -1, auto false, camera 100, damage 2, endless 0, enemies 100", 1, true), "and how everything is set")
+check(text:find("options of the game: priority 1, speed mode 0", 1, true) and text:find("PSSR on", 1, true) and text:find("options of the co-op: aim 100, alone 30, assist -1, auto false, camera 100, damage 2, endless 0, enemies 100", 1, true), "and how everything is set")
 check(seen() == "Moment 1 marked in the report", "and so does the screen: " .. seen())
 now = now + 5 C.mark() check(seen() == "Moment 2 marked in the report", "each one has its number")
 ---- what the mod says about itself can be turned off

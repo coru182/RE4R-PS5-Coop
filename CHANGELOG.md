@@ -2,6 +2,11 @@
 
 The version and the build are on the screen when the payload starts, and at the top of the co-op menu.
 
+## 0.1.1-alpha
+
+- On a PS5 Pro with High Frame Rate on, the game closed when player 2 joined ([#1](https://github.com/coru182/RE4R-PS5-Coop/issues/1)). That option uses the upscaler of the console (PSSR), which only works with the whole screen. Now it is left out while the screen is split, as the game itself does when it opens the case. High Frame Rate stays on, and player 1 gets PSSR back when player 2 leaves. Only tried in a simulator so far
+- If ray tracing is turned on in the options of the game while two people are playing, it is turned off again before the screen is split
+
 ## 0.1.0-alpha
 
 The first public version. What has been played on a console and what has only been tried in a simulator is told apart in the [status](README.md#status).
@@ -38,7 +43,7 @@ The first public version. What has been played on a console and what has only be
 - Weapons, treasures, keys and money are picked up for player 1, who is the one with the save
 - Scenes, shops and the map are seen on the whole screen, by both
 - Ray tracing is off while there are two players
-- With High Frame Rate on in the options of the game, it closes when player 2 joins. Turn it off before loading
+- On a PS5 Pro with High Frame Rate on in the options of the game, it closes when player 2 joins. Solved in 0.1.1-alpha
 - Player 2 has no motion aiming
 - The characters for player 2 are the ones that the game has loaded in that place
 

@@ -16,6 +16,7 @@
 #include "game_version.h"
 static uint8_t *g;
 static const char *mode = "ok";
+static int coming_and_going(void) { return !strcmp(mode, "join") || !strcmp(mode, "fast"); }
 static int casting(void) { return !strcmp(mode, "cast") || !strcmp(mode, "fetch") || !strcmp(mode, "swap"); }
 static volatile unsigned long calls, bad, blows;
 static void *m_mmap(void *a, size_t n, int p, int f, int fd, long o) {
@@ -179,7 +180,7 @@ static uint64_t shared(uint32_t t) {                         /* always the same 
 }
 static uint64_t given_to[4]; static unsigned long in_since; static bool two_given(void);
 static uint64_t f_ask(void) {
-    if (!two_given() || (!strcmp(mode, "join") && in_since && calls - in_since > 510 && calls - in_since <= 900)) { puts("WRONG: NOBODY ASKED FOR PLAYER 2"); bad++; }
+    if (!two_given() || (coming_and_going() && in_since && calls - in_since > 510 && calls - in_since <= 900)) { puts("WRONG: NOBODY ASKED FOR PLAYER 2"); bad++; }
     asked = 1; if (casting()) ((void (*)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))(void *)(g + 0x2e5e7e0))(ctx, f_costumes(), obj(T_GO, 0x100), *(uint32_t *)(uintptr_t)(cond + 0x38), *(uint32_t *)(uintptr_t)(cond + 0x178), 0);      /* the body asks for its costume */
     uint64_t arr = *(uint64_t *)(uintptr_t)(plist + 0x10);
     w64(arr + 0x20, shared(T_P2)); w64(arr + 0x28, cond); *cm_count = 2; return 0;
@@ -240,10 +241,10 @@ static uint64_t hpp2;
 static bool menuing(void) { return casting() && calls > 2410 && calls < 3000; }      /* after the pause of the game, which is until 2400 */
 static unsigned long in_since;                                  /* it was seen: the controller is given to the second user */
 static bool coming(void) {
-    if (!two_given()) return calls % 100 < 5 && (strcmp(mode, "join") || calls > 400);
+    if (!two_given()) return calls % 100 < 5 && (!coming_and_going() || calls > 400);
     if (!in_since) in_since = calls;
     unsigned long n = calls - in_since;
-    return !strcmp(mode, "join") && ((n > 500 && n < 510) || (n > 900 && n < 910));       /* it leaves, and joins again */
+    return coming_and_going() && ((n > 500 && n < 510) || (n > 900 && n < 910));       /* it leaves, and joins again */
 }
 static bool stopping(void) { return !strcmp(mode, "ride") && calls > 2190 && calls < 2404; }        /* the button of the pause, and then its menu: it is open until 2399, and the script looks every two frames */
 static uint64_t f_button(void *c, uint64_t p) {
@@ -335,6 +336,26 @@ static void f_sasp(void *c, uint64_t x, float v) { (void)c; aspect[x != eye] = v
 static void f_sfov(void *c, uint64_t x, float v) { (void)c; fov[x != eye] = v; }
 static float f_last(void) { return measured; }
 static uint64_t f_region(void *c, uint64_t x, const float *r) { (void)c; (void)x; if (r[0] == 0 && r[2] > 0.4f) region_w = r[2]; return 0; }
+/* High Frame Rate on a PS5 Pro: the console makes the picture big (PSSR), prepared once for the whole screen. With half of it the
+   graphics processor falls. The game decides about it only when it is asked to, and leaves it out while the case is open */
+static uint64_t sharp_s, sharp_a; static int sharp, sharp_end = -99, sharp_wrong, sharp_wanted = 1;
+static uint8_t *b8(uint64_t a) { return (uint8_t *)(uintptr_t)a; }
+static uint64_t f_restrict(void *c, uint64_t s, uint64_t v) { (void)c; *b8(s + 0x20) = (uint8_t)v; *b8(s + 0x12) = 1; return 0; }
+static uint64_t f_sharp(void) { return sharp ? 9 : 0; }
+static uint64_t f_decide(void *c, uint64_t a) {
+    (void)c; int was = sharp; sharp = !*b8(*(uint64_t *)(uintptr_t)(a + 0x18) + 0x20);
+    if (was && !sharp) sharp_end = (int)calls;
+    if (was != sharp) printf("PSSR %s, half a screen: %s\n", sharp ? "on" : "off", region_w < 0.6f ? "yes" : "no");
+    return 0;
+}
+static void sharpen(void) {
+    if (!sharp_s) return;
+    if (!sharp_a) { sharp_a = obj(T_SHARPER, 0x40); w64(sharp_a + 0x18, sharp_s); *b8(sharp_s + 0x12) = 1; }
+    if (calling == 1 || calling == 100) { *b8(sharp_s + 0x20) = calling == 1; *b8(sharp_s + 0x12) = 1; sharp_wanted = calling != 1; }
+    if (*b8(sharp_s + 0x12)) { *b8(sharp_s + 0x12) = 0; ((uint64_t (*)(void *, uint64_t))(void *)(g + 0x214d900))(ctx, sharp_a); }
+    if (*b8(sharp_s + 0x20) == sharp_wanted && !sharp_wrong++) puts("WRONG: the switch of the game was touched");
+    if (region_w < 0.6f && (sharp || (int)calls - sharp_end < 3) && !sharp_wrong++) puts("WRONG: half a screen with PSSR on, the graphics processor falls");
+}
 static uint64_t f_measure(void) { if (calling == 3) { measured = fov[0]; if (measured < 70 || measured > 75) { printf("CASE MEASURED WRONG %.2f\n", measured); wrong_case++; } else right_case++; } return 0; }
 static void camera(void) {                                   /* one frame of the game: the case is asked for, set up and measured */
     static float seen = 1; static uint64_t me, arg;
@@ -592,7 +613,7 @@ static void feel(void) {
     if (n == 60) { printf("vibrations: of the game %d, recordings %d, triggers %d\n", shaken, waves, pulled); fflush(stdout); }
 }
 static int for_one;                             /* what player 1 gets of what player 2 picks up */
-static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (!strcmp(mode, "melee") && *(uint32_t *)(uintptr_t)(i + 0x28) == 800) { *(x == cases[0] ? &for_one : &stored) += 20; return 1; } if (arming()) { if (!nospace++) return 0; if (bagged < 4) bag[bagged++] = i; return 1; } if (casting() || !strcmp(mode, "join") || !strcmp(mode, "ride")) stored += 20; else if (i != bullet || !x) { puts("WRONG ITEM TAKEN"); bad++; } if (dropped_kind == 800) stored += 20; return 1; }
+static uint64_t f_into(void *c, uint64_t x, uint64_t i) { (void)c; if (!strcmp(mode, "melee") && *(uint32_t *)(uintptr_t)(i + 0x28) == 800) { *(x == cases[0] ? &for_one : &stored) += 20; return 1; } if (arming()) { if (!nospace++) return 0; if (bagged < 4) bag[bagged++] = i; return 1; } if (casting() || coming_and_going() || !strcmp(mode, "ride")) stored += 20; else if (i != bullet || !x) { puts("WRONG ITEM TAKEN"); bad++; } if (dropped_kind == 800) stored += 20; return 1; }
 static uint64_t f_sum(void *c, uint64_t x) { (void)c; return 21 + (uint64_t)(x && x == cases[0] ? for_one : stored); }
 static void pick(void) {
     static int step; static uint64_t info, who; if (step == 2) { ((int *)(uintptr_t)hpp2)[5] = 500; step++; } if (step > 1) return;
@@ -885,6 +906,7 @@ static void redirect(uint8_t *mt) {
         if (k == 'o' && v == T_MAINC) mainc = x;
         if (k == 'o' && v == T_GUIM) { guim = x; if (!strcmp(mode, "twin")) w64(x + 0x70, first_table = obj(T_TABLE, 0x80)); }
         if (k == 'o' && v == T_RECOIL) { float *r = (float *)(uintptr_t)(x + 0x18); r[0] = -1; r[1] = 2; r[2] = 3; r[3] = 1; r[6] = 0.4f; r[7] = 0.1f; }
+        if (k == 'o' && v == T_SHARP) sharp_s = x;
         if (k == 'o' && v == T_COLOR) w64(x + 0x18, obj(v, 0x100));
         if (k == 's') x = shared(v);
         if (k == 'd') x = obj(T_GO, 0x100);                  /* an object of its own */
@@ -894,7 +916,7 @@ static void redirect(uint8_t *mt) {
         else if (k == 'q') at = f_ctx;
         else if (k == 'c') at = f_comp;
         else if (k == 'w') at = f_vec;
-        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof, f_clone, f_change, f_contacts, f_padcount, f_padkind, f_shopitem, f_mount, f_mounted, f_bodyof, f_ctxof, f_outof, f_outto}; at = L[v]; }
+        else if (k == 'l') { static void *const L[] = {f_padat, f_uid, f_devs, f_dev, f_native, f_link, f_button, f_feed, f_open, f_case, f_save, f_twin, f_apply, f_equip, f_view, f_find, f_scale, f_rescale, f_cast, f_ray, f_hit, f_hand, f_gasp, f_gfov, f_sasp, f_sfov, f_last, f_region, f_measure, f_icon, f_striker, f_headof, f_place, f_foectx, f_foes, f_foecount, f_foeat, f_check, f_kindof, f_making, f_left, f_minus, f_into, f_sum, f_costumes, f_refitem, f_path, f_howmany, f_cures, f_bagsize, f_bagitem, f_itemid, f_weapon, f_bagslot, f_option, f_pull, f_control, f_iconset, f_curve, f_shaken, f_userof, f_idof, f_clone, f_change, f_contacts, f_padcount, f_padkind, f_shopitem, f_mount, f_mounted, f_bodyof, f_ctxof, f_outof, f_outto, f_restrict, f_sharp}; at = L[v]; }
         else if (k == 'h') at = f_addchild;
         else if (k == 'p') at = f_prio;
         else { made[0] = 0x48; made[1] = 0xB8; memcpy(made + 2, &x, 8); made[10] = 0xC3; made += 16; }
@@ -913,7 +935,7 @@ static void redirect(uint8_t *mt) {
     if (the_go) {                                            /* the ones the script hooks and that need more of the game than there is here */
         static const struct { uint32_t at; void *to; } own[] = {{0x4f57df0, f_observer}, {0x87d100, f_busy}, {0x60b8b80, f_shake}, {0x3a837f0, f_sound}, {0x60aaf80, f_nothing}, {0x7e45680, f_output}, {0x60bc200, f_wave}, {0x43f2c30, f_nothing}, {0x289ee90, f_iconasked}, {0x2a8ffc0, f_iconlate}, {0x1d972c0, f_sighted}, {0x3aa91b0, f_nothing}, {0x1e1a510, f_shortcuts}, {0x64f53d0, f_fired}, {0x4e9ebc0, f_shakeasked}, {0x3c1b490, f_nothing}, {0x2d19b50, f_nothing}, {0x212b330, f_tip}, {0x27c1600, f_aimray}, {0x61745a0, f_lookat}, {0x29df150, f_stickof}, {0x4679a20, f_options}, {0x50c3620, f_common},
             {0x21b41c0, f_slotof}, {0x493e650, f_gunof}, {0x2afb490, f_weaponof}, {0x4609e40, f_nothing}, {0x4982f90, f_nothing}, {0x3c37250, f_holder},
-            {0x2d1b8c0, f_dark}, {0x2d1bc50, f_bright}, {0x4e7cea0, f_bykind}, {0x6a67ce0, f_putsoft}, {0x6a68db0, f_turnsoft}, {0x48f7f40, f_state}, {0x69b5360, f_zero}, {0x43ccff0, f_nothing}, {0x23369d0, f_takes}};
+            {0x2d1b8c0, f_dark}, {0x2d1bc50, f_bright}, {0x4e7cea0, f_bykind}, {0x6a67ce0, f_putsoft}, {0x6a68db0, f_turnsoft}, {0x48f7f40, f_state}, {0x69b5360, f_zero}, {0x43ccff0, f_nothing}, {0x214d900, f_decide}, {0x23369d0, f_takes}};
         for (unsigned i = 0; i < sizeof own / sizeof *own; i++) {
             if (own[i].at == 0x23369d0 && strcmp(mode, "melee")) continue;
             uint8_t code[] = {0x55,0x48,0x89,0xE5,0x41,0x57,0x41,0x56, 0x48,0xB8,0,0,0,0,0,0,0,0, 0xFF,0xD0, 0x41,0x5E,0x41,0x5F,0x5D,0xC3};
@@ -954,6 +976,7 @@ static void *loop(void *x) {
         if (hp && i == 2400 && !strcmp(mode, "blow")) ((void (*)(void *, uint64_t, int))(void *)(g + 0x8170a0))(ctx, A(hp) - 0x10, 350);
         coop();
         if (update_at) camera();
+        sharpen();
         if (update_at && (headset() || !strcmp(mode, "aim")) && asked && calls % 400 == 200) parts();
         if (keys && (f_busy() || stopping())) for (uint64_t u = 0; u < 2; u++) ((void (*)(void *, uint64_t, uint64_t, uint64_t))(void *)(g + 0x29de830))(ctx, cmd[u], keys, u);      /* player 2 is not there, and the game goes on asking */
         if (update_at && strcmp(mode, "swap") && strcmp(mode, "aim")) door();        /* the made-up door takes both players for the same body */

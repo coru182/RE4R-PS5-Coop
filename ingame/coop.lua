@@ -9,7 +9,7 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.0 alpha", 18     -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.1 alpha", 19     -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other; share: what one picks up is for both;
 -- assist: aim assist, -1 as player 1 has it, 0 none, 1 when it starts to aim, 2 and it follows. guns: the new weapons of player 1 too; enemies: how much they take to fall, in %; alone: seconds to get up without help, 0 never.
@@ -2325,35 +2325,123 @@ local function build(mgo, mcam)
     local pv = native("get_MainView"):call("get_PrimaryCamera")
     log.info("main camera after creating camera 2: " .. tostring(pv and pv:call("get_GameObject"):call("get_Name")))
 end
-local rays = { t = 0, n = 0 }
-local function rays_off()                       -- true once ray tracing is off and some frames have passed
+-- Some options of the game do not go with two cameras. They are turned off before there is a camera 2, and player 1 gets
+-- them back as they were when player 2 leaves.
+local rays = { id = RAYTRACE, name = "ray tracing", t = 0, n = 0, sorry = { en = "Turn ray tracing off in the options of the game: the screen can not be split with it", es = "Apaguen el trazado de rayos en las opciones del juego: con él no se puede dividir la pantalla" } }
+local function option_off(w)                    -- true once it is off and some frames have passed
     local om = single("chainsaw.OptionManager")
     if not om then return false end
-    local v = om:call("getCurrentOptionValue(chainsaw.option.OptionID)", RAYTRACE)
-    if rays.v ~= v then rays.v = v log.info("ray tracing option: " .. tostring(v)) end
-    if v ~= 0 and C.n - rays.t > 60 then
-        rays.was = rays.was or v
-        if rays.n < 4 then
-            rays.t, rays.n = C.n, rays.n + 1
-            local how = rays.n <= 2 and "requestSetCurrentOptionValue" or "setCurrentOptionValue"
-            log.info("turning ray tracing off, " .. how)
-            om:call(how .. "(chainsaw.option.OptionID, System.Int32)", RAYTRACE, 0)
-        elseif not rays.told then
-            rays.told = true
-            log.info("ray tracing does not go off")
-            C.board.say({ en = "Turn ray tracing off in the options of the game: the screen can not be split with it", es = "Apaguen el trazado de rayos en las opciones del juego: con él no se puede dividir la pantalla" }, 12)
+    local v = om:call("getCurrentOptionValue(chainsaw.option.OptionID)", w.id)
+    if w.v ~= v then w.v = v log.info(w.name .. " option: " .. tostring(v)) end
+    if v ~= 0 and C.n - w.t > 60 then
+        w.was = w.was or v
+        if w.n < 4 then
+            w.t, w.n = C.n, w.n + 1
+            local how = w.n <= 2 and "requestSetCurrentOptionValue" or "setCurrentOptionValue"
+            log.info("turning " .. w.name .. " off, " .. how)
+            om:call(how .. "(chainsaw.option.OptionID, System.Int32)", w.id, 0)
+        elseif not w.told then
+            w.told = true
+            log.info(w.name .. " does not go off")
+            C.board.say(w.sorry, 12)
         end
     end
-    return v == 0 and (rays.n == 0 or C.n - rays.t > 45)
+    if v ~= 0 or w.n > 0 and C.n - w.t <= 45 then return false end
+    w.n = 0                                     -- somebody may turn it on again in the middle
+    return true
 end
-local function rays_back()                      -- player 2 is not there any more
-    local om = rays.was and single("chainsaw.OptionManager")
+local function option_back(w)                   -- player 2 is not there any more
+    local om = w.was and single("chainsaw.OptionManager")
     if not om then return end
-    if om:call("getCurrentOptionValue(chainsaw.option.OptionID)", RAYTRACE) == 0 then
-        log.info("ray tracing as it was: " .. tostring(rays.was))
-        om:call("requestSetCurrentOptionValue(chainsaw.option.OptionID, System.Int32)", RAYTRACE, rays.was)
+    if om:call("getCurrentOptionValue(chainsaw.option.OptionID)", w.id) == 0 then
+        log.info(w.name .. " as it was: " .. tostring(w.was))
+        om:call("requestSetCurrentOptionValue(chainsaw.option.OptionID, System.Int32)", w.id, w.was)
     end
-    rays = { t = 0, n = 0 }
+    w.t, w.n, w.was, w.told, w.v = 0, 0, nil, nil, nil
+end
+-- On a PS5 Pro, High Frame Rate makes the game draw a small picture that the console makes big (PSSR). The console prepares
+-- that once, for a picture of the whole screen. If half of it is handed over it works outside of the picture, and the
+-- graphics processor closes the game. The game itself leaves PSSR out whenever it draws with one more camera (the case, the
+-- figures, the results) by means of a switch of its own. Here the game is made to decide as if that switch were on, from
+-- before there is a camera 2 until a while after it has gone; the switch itself stays as the game has it, so nothing has to
+-- be guessed afterwards. This also holds when a case is closed or somebody turns High Frame Rate on in the middle. The
+-- option stays on. Only if the game closes all the same, the next time it is turned off as a whole while two play.
+;(function()
+    local big = { FILE = "re4coop_pssr.json", VERSION = 1, ALGORITHM = 9, t = 0, n = 0,
+        fast = { id = 141, name = "High Frame Rate", t = 0, n = 0, sorry = { en = "Turn High Frame Rate off in the options of the game: the screen can not be split with it", es = "Apaguen High Frame Rate en las opciones del juego: con eso no se puede dividir la pantalla" } } }
+    C.pssr = big
+    local OUT, ELEMENT = 0x20, 0x18             -- GraphicsSettingElementApplierPSSR._Restricted, GraphicsSettingAggregatorPSSR._RefPSSR
+    local k = json.load_file(big.FILE)
+    if k and k.version == big.VERSION then
+        big.sure, big.hard = k.fine == true, k.hard == true or k.trying == true
+        if big.hard then log.info((k.trying and "@" or "") .. "High Frame Rate is turned off while two play: the game closed once just after the screen was split with it.") end
+        if k.trying then json.dump_file(big.FILE, { version = big.VERSION, hard = true }) end
+    end
+    function big.working()
+        local u = sdk.find_type_definition("via.render.UpscalingInterface")
+        if not u or u:get_method("hasInstance"):call(nil) ~= true then return false end
+        return u:get_method("getUpscalingAlgorithm"):call(nil) == big.ALGORITHM
+    end
+    local function decide() big.s:call("set_Restricted(System.Boolean)", big.s:read_byte(OUT) ~= 0) end        -- the same as it was, which makes the game decide again
+    function big.off()                          -- true once it is out, and the pictures that were being made with it are over
+        if not big.hold then
+            local m = single("chainsaw.RenderingUtilityManager")
+            big.s = hold(m and m:call("get_SettingPSSR"))
+            if not big.s then return true end
+            big.hold, big.seen, big.gone, big.n, big.t, big.kept = true, nil, nil, 0, C.n - 61, 0
+        end
+        if big.working() then
+            big.seen, big.gone = big.seen or C.n, nil
+            if C.n - big.t > 60 then
+                big.t, big.n = C.n, big.n + 1
+                if big.n <= 3 then log.info("High Frame Rate is on: leaving PSSR out") decide()
+                elseif not big.hard then big.hard = true log.info("PSSR does not go out by itself") end
+            end
+            if big.n > 3 then option_off(big.fast) end
+            return false
+        end
+        if big.seen and not big.gone then big.gone = C.n log.info(string.format("PSSR is out after %d frames", C.n - big.seen)) end
+        if big.gone and C.n - big.gone < 45 then return false end
+        return not big.hard or option_off(big.fast)
+    end
+    function big.added()                        -- there is a camera 2, with PSSR just out
+        if not big.seen or big.sure or big.hard then return end
+        big.at = C.n
+        json.dump_file(big.FILE, { version = big.VERSION, trying = true })
+    end
+    function big.step()
+        if not big.at or C.n - big.at < 900 then return end
+        big.at, big.sure = nil, true
+        json.dump_file(big.FILE, { version = big.VERSION, fine = true })
+        log.info("High Frame Rate with two players: nine hundred frames without trouble")
+    end
+    function big.back()                         -- player 2 is not there any more, and its camera neither
+        if C.menu or C.n < (C.wait or 0) + 30 then return end
+        big.hold = nil
+        decide()
+        if big.seen then log.info(string.format("PSSR is up to the game again, which wanted it %d times meanwhile", big.kept)) end
+        option_back(big.fast)
+    end
+    local d = sdk.find_type_definition("chainsaw.GraphicsSettingAggregatorPSSR")
+    local m = d and d:get_method("doAggregateAndApply")
+    if m then
+        sdk.hook(m, function(args)
+            local st = thread.get_hook_storage()
+            st.big = big.hold and cast.at(sdk.to_managed_object(args[2]), ELEMENT)
+            if not st.big then return end
+            st.was = st.big:read_byte(OUT)
+            st.big:write_byte(OUT, 1)
+            if st.was == 0 then big.kept = big.kept + 1 end
+        end, function(r)
+            local st = thread.get_hook_storage()
+            if st.big then st.big:write_byte(OUT, st.was) st.big = nil end
+            return r
+        end)
+    end
+end)()
+local function clear_way()                      -- nothing is on that does not go with two cameras
+    local a, b = option_off(rays), C.pssr.off()
+    return a and b
 end
 local function outputs()                        -- for the report: which output each interface uses (31 = both halves)
     local sc = native("get_CurrentScene")
@@ -2675,6 +2763,7 @@ end
 local function whole(on)                        -- full screen for player 1, keeping camera 2 for later
     if cam.whole == on then return end
     if cam.go:call("get_Valid") ~= true or not cam.mro or cam.mgo:call("get_Valid") ~= true then return end
+    if not on and not clear_way() then return end       -- the menu may have been the one of the options
     cam.whole = on
     cam.at = C.n
     cam.wide = lens(cam.mcam, on and 16 / 9 or 8 / 9)
@@ -2691,14 +2780,14 @@ local function split(on)
         if not mro then return end
         if cam.go and cam.go:call("get_Valid") ~= true then cam = {} hud.forget() log.info("camera 2 went away with the scene") end
         if cam.whole then return end
-        if cam.fail or not cam.go and (C.menu or C.n < (C.wait or 0) or not rays_off()) then return end
+        if cam.fail or not cam.go and (C.menu or C.n < (C.wait or 0) or not clear_way()) then return end
         if not cam.go then
             -- the field of view is horizontal: half the width needs a narrower one to keep the same height
             local f, wide = mcam:call("get_FOV"), mcam:call("get_AspectRatio")
             cam.fov = wide > 1.2 and math.deg(2 * math.atan(math.tan(math.rad(f) / 2) / 2)) or f
             cam.usual = cam.fov
             local ok, e = pcall(build, mgo, mcam)
-            if not ok then
+            if ok then C.pssr.added() else
                 cam.fail = true
                 log.info("ERROR camera 2: " .. tostring(e))
                 log.info("@The camera of player 2 could not be made. The details are in /data/re4core/re4coop.txt.")
@@ -2731,7 +2820,8 @@ local function split(on)
     end
     if on or C.wanted then return end
     if cam.fail then cam = {} end               -- the next time somebody joins it is tried again
-    if rays.was then try("ray tracing", rays_back) end
+    if rays.was then try("ray tracing", option_back, rays) end
+    if C.pssr.hold then try("PSSR", C.pssr.back) end
 end
 -- The inventory and the map take several frames to appear, and before that the inventory measures the field of view to
 -- place the case. Waiting for the menu to be open is too late, so player 1 gets the whole screen when it is asked for.
@@ -11191,6 +11281,7 @@ function C.setup()                              -- how the game and the co-op ar
     for _, o in ipairs(om and ASKED or {}) do out[#out + 1] = o[2] .. " " .. tostring(om:call("getCurrentOptionValue(chainsaw.option.OptionID)", o[1])) end
     for n in pairs(C.USUAL) do mine[#mine + 1] = n .. " " .. tostring(C.set[n]) end
     table.sort(mine)
+    out[#out + 1] = "PSSR " .. (C.pssr.working() and "on" or "off")
     log.info("options of the game: " .. table.concat(out, ", "))
     log.info("options of the co-op: " .. table.concat(mine, ", "))
 end
@@ -11466,6 +11557,7 @@ re.on_application_entry("LateUpdateBehavior", function()
     try("inventory of player 2", C.bag.step)
     try("panels of the case", C.pane.step)
     try("fog", C.fog.step)
+    try("PSSR", C.pssr.step)
 end)
 local function half_two()                      -- what is drawn for player 2
     if not C.two.down and not C.bag.on then try("door icon", door_icon) try("melee prompt", melee.draw) try("warning", C.sign.draw) end

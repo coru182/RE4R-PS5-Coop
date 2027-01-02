@@ -102,6 +102,7 @@ Each thing that has been seen working on a console has checks that look after it
 | Long guns | The left hand of player 2 is on the shotgun, the rifle and the rest of them, lowered, walking and aiming, as it is with player 1 |
 | Scopes and iron sights | Player 2 looks along the gun. With a scope it has a picture of its own in the glass, sharp, and player 1 goes on seeing all of the rifle |
 | Joining | Player 2 comes in away from the camera of player 1, so it is seen from its first moment |
+| High Frame Rate on a PS5 Pro | It can stay on: the game does not close when player 2 joins |
 | Dark places | Each player with their own lamp and their own soft light |
 | Enemies | Breaking free of a grab with the sign of the game |
 | Items | Original list of parts, and the question before throwing something away |
@@ -122,7 +123,7 @@ Each thing that has been seen working on a console has checks that look after it
 
 | | |
 |---|---|
-| **Console** | A PS5 that can already run ELF payloads. Tested on a PS5 Pro with firmware 14.23 |
+| **Console** | A PS5 that can already run ELF payloads. Tested on a PS5 Pro with firmware 14.23, and reported to work on 10.20 |
 | **Game** | Resident Evil 4 remake for PS5, in the supported build (see below). `PPSA07411` (Americas) is the one that has been tested. `PPSA07412` (Europe) is accepted if it is the same build, which nobody has confirmed yet |
 | **Controllers** | Two, each one signed in with a different user (a guest is fine) |
 
@@ -140,15 +141,15 @@ It checks the build before writing anything, reading data only, and on any other
 ## Getting started
 
 1. **Get the payload.** Take `re4coop.elf` from [Releases](../../releases), or [build it](docs/building.md).
-2. **Open the game** with both controllers on, and stay in the main menu. If **High Frame Rate** is on in its graphics options, turn it off: with it on, the game closes when player 2 joins ([#1](../../issues/1)).
+2. **Open the game** with both controllers on, and stay in the main menu. With 0.1.0-alpha on a PS5 Pro, turn **High Frame Rate** off in its graphics options first, or the game closes when player 2 joins ([#1](../../issues/1)). From 0.1.1-alpha on it can stay as it is.
 3. **Send `re4coop.elf`** to your ELF loader, usually on port 9021:
    ```sh
    nc -w 3 <console-ip> 9021 < re4coop.elf
    ```
-4. **Wait for "Co-op 0.1.0 alpha is ready"** and load a save you can afford to lose. The number after `re4coop` in each message is the build that is running.
+4. **Wait for "Co-op 0.1.1 alpha is ready"** and load a save you can afford to lose. The number after `re4coop` in each message is the build that is running.
 5. **Player 2 joins** by holding the **touchpad** and pressing **Options** on the second controller.
 
-Repeat steps 2 to 5 each time you start the game. Its ray tracing option is turned off while there are two players, because two cameras cannot use it at once.
+Repeat steps 2 to 5 each time you start the game. Its ray tracing option is turned off while there are two players, because two cameras cannot use it at once. On a PS5 Pro, High Frame Rate stays on, without the upscaler of the console (PSSR), which only works with the whole screen. Both are as they were when player 2 leaves.
 
 `re4coop_test.elf` is the same, but player 2 comes with a rifle with its scope, a shotgun, a submachine gun and infinite ammo, to try things quickly. What player 2 carries is not saved with that one.
 
@@ -227,7 +228,7 @@ The report has no names, accounts or network addresses in it. More, with what ea
 | *... is left out this time: the game closed ...* | The last session ended while that part was in use, so this one goes without it, and the next one tries again. If it keeps happening, open an issue |
 | *There is no second controller* | Turn it on and sign in with another user or a guest. The ones of PlayStation VR2 do not count |
 | *Player 2 could not join* | Go on a little and try again |
-| *Turn ray tracing off in the options of the game* | Do that in the graphics options, and join again |
+| *Turn ray tracing off in the options of the game* | Do that in the graphics options, and join again. The same goes for *High Frame Rate* |
 
 With more than two controllers on, player 2 is whoever presses **touchpad + Options**. If something is stuck, player 2 can leave and join again. To start from nothing, delete `/data/re4core/data` with the game closed: it holds the options and what player 2 carries, never your saves.
 
