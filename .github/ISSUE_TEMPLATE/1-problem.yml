@@ -44,7 +44,7 @@ body:
     attributes:
       label: Version of the mod
       description: Co-op menu, page Report. It is also in the first line of the file.
-      placeholder: 0.1.1 alpha, build 19
+      placeholder: 0.1.1 alpha, build 20
     validations:
       required: true
   - type: input

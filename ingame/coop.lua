@@ -9,7 +9,7 @@ local RAYTRACE = 55                             -- OptionID.Tmp_RayTraceOnOff
 local C = { n = 0, x = 0, y = 0, m = 0, moves = 0, looks = 0, stolen = 0, swaps = 0, fed = 0, shots = 0, sights = 0, skipped = 0 }
 C.one, C.two = {}, {}                           -- health of each player: hp, down, last, shield, t, near, close, held
 __coop = C
-C.VERSION, C.BUILD = "Co-op 0.1.1 alpha", 19     -- the second one tells apart, in the reports, what was tried before it was published
+C.VERSION, C.BUILD = "Co-op 0.1.1 alpha", 20     -- the second one tells apart, in the reports, what was tried before it was published
 -- What the menu of the co-op can change, kept in a file of ours. Speeds in %; damage: 2 all of it, 1 half, 0 none;
 -- endless ammunition: 1 player 2, 2 both; friendly: the players hurt each other; share: what one picks up is for both;
 -- assist: aim assist, -1 as player 1 has it, 0 none, 1 when it starts to aim, 2 and it follows. guns: the new weapons of player 1 too; enemies: how much they take to fall, in %; alone: seconds to get up without help, 0 never.
@@ -2400,18 +2400,21 @@ end
             if big.n > 3 then option_off(big.fast) end
             return false
         end
-        if big.seen and not big.gone then big.gone = C.n log.info(string.format("PSSR is out after %d frames", C.n - big.seen)) end
-        if big.gone and C.n - big.gone < 45 then return false end
+        if big.seen and not big.gone then
+            big.gone, big.since = C.n, os.clock()
+            log.info(string.format("PSSR is out after %d frames", C.n - big.seen))
+            if not big.sure and not big.hard then           -- noted well before the picture is cut: afterwards there may be no time
+                big.noted = true
+                json.dump_file(big.FILE, { version = big.VERSION, trying = true })
+            end
+        end
+        if big.gone and (C.n - big.gone < 45 or big.noted and os.clock() - big.since < 0.7) then return false end
         return not big.hard or option_off(big.fast)
     end
-    function big.added()                        -- there is a camera 2, with PSSR just out
-        if not big.seen or big.sure or big.hard then return end
-        big.at = C.n
-        json.dump_file(big.FILE, { version = big.VERSION, trying = true })
-    end
+    function big.added() if big.noted then big.at = big.at or C.n end end              -- there is a camera 2, with PSSR just out
     function big.step()
         if not big.at or C.n - big.at < 900 then return end
-        big.at, big.sure = nil, true
+        big.at, big.noted, big.sure = nil, nil, true
         json.dump_file(big.FILE, { version = big.VERSION, fine = true })
         log.info("High Frame Rate with two players: nine hundred frames without trouble")
     end
@@ -2419,6 +2422,7 @@ end
         if C.menu or C.n < (C.wait or 0) + 30 then return end
         big.hold = nil
         decide()
+        if big.noted and not big.at then big.noted = nil json.dump_file(big.FILE, { version = big.VERSION }) end        -- it did not get that far
         if big.seen then log.info(string.format("PSSR is up to the game again, which wanted it %d times meanwhile", big.kept)) end
         option_back(big.fast)
     end

@@ -7,6 +7,7 @@ local function part(a, b, tail) local i = assert(src:find(a, 1, true), a) local 
 local function check(ok, what) if not ok then print("FAIL " .. what) print(debug.traceback()) os.exit(1) end print("ok   " .. what) end
 local OUT, ASKED, FAST, RAYS = 0x20, 0x12, 141, 55
 local game, files, logs, said, C, M = {}, {}, {}, {}, nil, nil
+local clock, noted = 0, nil                     -- a hundred and twenty frames per second; when the note was written
 local function obj(at, does) return setmetatable({ m = {}, at = at }, { __index = {
     get_address = function(o) return o.at end, add_ref = function(o) return o end,
     read_byte = function(o, i) return o.m[i] or 0 end, read_qword = function(o, i) return o.m[i] or 0 end,
@@ -30,13 +31,13 @@ local function start(what)                      -- the console is turned on; wha
     local env = setmetatable({ C = C, RAYTRACE = RAYS, single = function(n) return managers[n] end, hold = function(o) return o end,
         cast = { at = function(o, i) assert(o.m[i] == 0x1000) return switch end },
         log = { info = function(t) logs[#logs + 1] = t end }, thread = { get_hook_storage = function() return st end },
-        json = { load_file = function(f) return files[f] end, dump_file = function(f, t) files[f] = t end },
+        json = { load_file = function(f) return files[f] end, dump_file = function(f, t) files[f] = t if t.trying then noted = clock end end }, os = { clock = function() return clock end },
         sdk = { find_type_definition = function(t) return types[t] and { get_method = function(_, n) local f = types[t][n] return f and (f == true and n or { call = function() return f() end }) or nil end } end,
             hook = function(m, a, b) assert(m == "doAggregateAndApply") hook = { a, b } end, to_managed_object = function(a) assert(a == 0x2000) return decides end } }, { __index = _G })
     M = assert(load(part("-- Some options of the game do not go with two cameras.", "local function outputs()", "\nreturn { rays = rays, clear = clear_way, back = option_back }"), "fast", "t", env))()
     function game.frame(n)                      -- the game at the end of a frame
         for _ = 1, n or 1 do
-            C.n = C.n + 1
+            C.n, clock = C.n + 1, clock + 1 / 120
             if switch.m[ASKED] == 1 then
                 switch.m[ASKED] = 0
                 if not game.deaf then hook[1]({ 7, 0x2000 }) end
@@ -71,9 +72,10 @@ check(joins() == 0, "a game without that part is left alone")
 start({ fast = true })
 check(game.algorithm == 9, "with High Frame Rate the console makes the picture big for one player")
 local n = joins()
-check(n and n >= 45 and n < 60 and game.algorithm == 0, "it is out before the picture is cut in two, and the pictures on their way have gone")
+check(n and n >= 45 and n < 100 and game.algorithm == 0, "it is out before the picture is cut in two, and the pictures on their way have gone")
 check(all("High Frame Rate is on: leaving PSSR out") and all("PSSR is out after"), "and the report says so")
 check(files["re4coop_pssr.json"].trying and not files["re4coop_pssr.json"].fine, "it is written down before, in case the game closes")
+check(clock - noted > 0.6, "and there is time for that note to get to the disk: " .. string.format("%.2f s", clock - noted))
 check(game.options[FAST] == 1 and not game.sets, "High Frame Rate itself stays on")
 check(game.switch:read_byte(OUT) == 0, "the switch of the game stays as the game has it")
 game.frame(300)
@@ -97,10 +99,16 @@ game.switch:call("set_Restricted", false) game.frame(3)
 check(game.algorithm == 9 and not game.fell, "until the game takes its switch back")
 
 start({ fast = true })
-n = joins() leaves() C.wanted = true
+n = joins()
+check(n >= 45 and n < 60, "from then on it takes less")
+leaves() C.wanted = true
 check(M.clear() and joins() == 0 and not game.fell, "player 2 leaves and joins again at once: nothing to wait for")
 
-files = {} start({ fast = true }) joins() game.frame(20)        -- and here the game closes
+files = {} start({ fast = true }) M.clear() game.frame(10) M.clear()
+check(files["re4coop_pssr.json"].trying, "player 2 leaves before the picture is cut")
+leaves() after(90)
+check(not files["re4coop_pssr.json"].trying and not files["re4coop_pssr.json"].fine and joins() and files["re4coop_pssr.json"].trying, "then nothing is known yet, and it is noted again the next time")
+files = {} start({ fast = true }) joins() game.frame(2)         -- and here the game closes
 start({ fast = true })
 check(all("@High Frame Rate is turned off while two play") and files["re4coop_pssr.json"].hard, "if the game closed just after the picture was cut, it is told at the next start")
 n = joins()
